@@ -1,0 +1,230 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+name: build
+
+on:
+  push:
+  pull_request:
+  # release.yml calls this workflow as its publish gate: a tag (or a manual
+  # run) must not publish unless the tests, clippy, audit and deny jobs here
+  # passed on the same ref.
+  workflow_call:
+
+# SPEC §14: permissions read-all. Linux and macOS run cargo audit, cargo deny,
+# clippy -D warnings, and npm audit --omit=dev. Windows builds and runs the
+# unit and integration tests, including ovms-mqtt, the rmqtt fork tests, and
+# the ovms-server-x router and limit tests. Two MQTT stall assertions
+# (limit_mqtt_write_timeout_30s, limit_mqtt_queue_bytes_8mib) and
+# limit_ws_outbound_queue_bytes need a tiny SO_RCVBUF, which Windows ignores,
+# so those assertions are cfg(unix). The smoke script is Unix-only: Git Bash
+# on windows-latest has no usable curl/openssl pairing for MQTT/TLS and
+# /mqtt-on-HTTPS. The compiler is stable. The msrv job checks Cargo.toml
+# rust-version (1.94) on Linux. Per SPEC 18 and 26, Linux builds, lints and tests
+# twice, with the default features and with the site, forum and support
+# features (the openvehicles.com build); macOS and Windows stay on the
+# default feature set to keep CI
+# time down. UNVERIFIED: the workflow has not run on a real runner (the
+# repository is never pushed).
+permissions: read-all
+
+jobs:
+  build:
+    name: ${{ matrix.os }}${{ matrix.cargo_features && ' +site+forum+support' || '' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - ubuntu-latest
+          - windows-latest
+        # SPEC 18 and 26: the Linux job runs the build, clippy and test
+        # steps a second time with the site, forum and support features
+        # (the openvehicles.com build). macOS
+        # and Windows keep the default feature set to keep CI time down;
+        # the include entry merges into the ubuntu-latest combination, so
+        # cargo_features is empty on every other combination.
+        include:
+          - os: ubuntu-latest
+            cargo_features: --features ovms-server-x/site,ovms-server-x/forum,ovms-server-x/support
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Development certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Git Bash on the Windows runner. OpenSSL ships in Git's usr/bin.
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            export PATH="/usr/bin:${PATH}"
+          fi
+          tools/dev-cert.sh
+      - name: Web
+        working-directory: web
+        run: npm ci && npm test && npm run build
+      - name: Build
+        run: cargo build --workspace --locked ${{ matrix.cargo_features }}
+      - name: Clippy
+        # Vendored rmqtt keeps its upstream style, so it is not held to -D warnings.
+        run: cargo clippy --workspace --all-targets --locked --exclude rmqtt --exclude rmqtt-net --no-deps ${{ matrix.cargo_features }} -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked ${{ matrix.cargo_features }}
+      - name: rmqtt fork
+        run: cargo test -p rmqtt --test fork --locked
+      - name: API docs
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/api-docs.sh lint
+      - name: Golden replay
+        # The offline corpus. The live comparison needs the Perl server and
+        # DBD::mysql, which a runner cannot install, so it stays in
+        # tools/ci-local.sh (SKIP when either is absent).
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python3 checks/golden/golden_v1.py replay checks/golden/corpus.json
+      - name: Audit
+        if: runner.os != 'Windows'
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          # cargo-deny 0.22 needs rustc 1.95. 0.21.0 stays pinned so this
+          # install does not depend on how new stable is.
+          cargo install cargo-deny --version 0.21.0 --locked
+          cargo audit
+          cargo deny check
+          npm audit --omit=dev --prefix web
+      - name: Smoke
+        # MQTT/TLS and /mqtt-on-HTTPS need the development CA and curl. Git
+        # Bash on windows-latest does not provide that pairing.
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tools/ci-smoke.sh
+
+  mysql:
+    name: mysql
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    # MySQL 8.0 generates TLS certificates at first start. The store suite
+    # connects with ssl_mode = Required, which encrypts and does not verify
+    # the CA, so the service is left on that default (no --skip-ssl).
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ovms-ci
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -povms-ci --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Store suite
+        env:
+          MYSQL_PWD: ovms-ci
+          OVMS_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/mysql
+          OVMS_TEST_MYSQL_REQUIRED: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$MYSQL_PWD" > "$RUNNER_TEMP/mysql.password"
+          export OVMS_TEST_MYSQL_PASSWORD_FILE="$RUNNER_TEMP/mysql.password"
+          cargo test -p ovms-store --test suite --locked -- --nocapture >mysql-suite.log 2>&1 || status=$?
+          status=${status:-0}
+          tail -n 50 mysql-suite.log
+          test "$status" -eq 0
+          grep -q "ovms-store: mysql suite ran" mysql-suite.log
+
+  # Cargo.toml rust-version matches the vendored rmqtt crates (1.94).
+  # Linux only, and the UI embed is skipped so this stays a compiler check.
+  msrv:
+    name: msrv
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check
+        env:
+          OVMS_SKIP_WEB_BUILD: "1"
+          RUSTUP_TOOLCHAIN: 1.94.0
+        run: cargo check --workspace --locked
+
+  # Round A2 (the other lane) owns tools/loadgen/ and the ovms-loadgen
+  # crate; this job consumes those paths and subcommands exactly as the
+  # round defines them. UNVERIFIED: the workflow has not run on a real
+  # runner. The job starts a real server on the load config and runs a
+  # 500-connection scenario against it through the one load-smoke driver
+  # tools/ci-local.sh also calls, so CI and the local replay cannot drift;
+  # the driver fails the job on server ERROR or unexpected WARN lines and
+  # stops the server itself.
+  loadgen-smoke:
+    name: loadgen smoke
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Build
+        run: cargo build --release --locked -p ovms-server-x -p ovms-loadgen
+      - name: Load smoke
+        # The driver rebuilds nothing here (the release build above is the
+        # same one it would run), starts the server from a scratch
+        # directory, runs the scenario, applies the server-log gate, stops
+        # the server, and copies the log into the output directory.
+        run: tools/loadgen-smoke.sh tools/loadgen/scenarios/ci-500.toml "$RUNNER_TEMP/load"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: loadgen-output
+          path: ${{ runner.temp }}/load/
+          if-no-files-found: error
+
+  # systemd-analyze verify resolves the unit's ExecStart and refuses a
+  # missing binary, so a stub executable is installed at the ExecStart path
+  # first. The unit's User= is created the same way the header comment tells
+  # operators to, so verify has nothing to complain about.
+  systemd:
+    name: systemd
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify
+        run: |
+          set -euo pipefail
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin ovms-server-x
+          sudo install -m 0755 /dev/null /usr/local/bin/ovms-server-x
+          systemd-analyze verify packaging/systemd/ovms-server-x.service

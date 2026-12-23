@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+<!--
+  Copyright (C) 2026 Open Vehicles Limited.
+  SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+  Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+-->
+{#- Every discussion page renders through this template (SPEC section
+  26.3). With a list it takes the split view of SPEC section 26.10 (the
+  body is the right pane); without one it is a single column. -#}
+{% import "split.html" as split %}
+{% block body %}
+{%- match page.list_html %}
+{%- when Some with (list_html) %}
+{% call split::grid(list_html, page.body_html) %}{% endcall %}
+{%- when None %}
+<main class="content">
+{{ page.body_html | safe }}
+</main>
+{%- endmatch %}
+{% endblock %}

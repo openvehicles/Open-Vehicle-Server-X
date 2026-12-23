@@ -1,0 +1,38 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# The soak-10k mix against a MariaDB-backed server: the same clients,
+# with every module also writing one history record a minute, thirty
+# minutes. The server config comes from `ovms-loadgen mariadb create`.
+# Addresses match tools/loadgen/server-load.toml.
+
+name = "soak-mariadb-10k"
+mp = "127.0.0.1:16867"
+mqtt = "127.0.0.1:11883"
+http = "127.0.0.1:18688"
+initial_admin_password_file = "./data/initial-admin-password"
+
+mp_modules = 4000
+mqtt_modules = 3000
+mp_apps = 2000
+mqtt_apps = 0
+ws_subscribers = 800
+v1_pollers = 200
+
+ramp_per_second = 200
+max_inflight_connects = 256
+update_interval_seconds = 10
+duration_seconds = 1800
+v1_poll_seconds = 10
+v1_session_seconds = 300
+app_ping_seconds = 300
+history_interval_seconds = 60
+
+reconnect = false
+reconnect_first_max_seconds = 10
+
+vehicles_per_user = 5
+setup_concurrency = 16
+setup_logins_per_minute = 3000

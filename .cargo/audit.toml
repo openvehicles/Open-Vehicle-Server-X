@@ -1,0 +1,33 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# Every ignore has a reason. deny.toml carries the same set (cargo audit does
+# not read deny.toml). None of these is reachable from network input; checked
+# with `cargo tree -i <crate> --edges normal` and by reading the callers.
+[advisories]
+ignore = [
+  # libsqlite3-sys 0.30.1 via sqlx-sqlite; fix is 0.39 but sqlx 0.8.6 pins ^0.30.1. Needs a crafted ovms.db plus -wal planted in the 0700 data dir (local only, not network).
+  "RUSTSEC-2026-0459",
+  # rsa 0.9.10 via sqlx-mysql (not jsonwebtoken). It only encrypts the MariaDB password with the server's public key (Oaep encrypt); no private-key decrypt or sign, so the Marvin timing attack does not apply.
+  "RUSTSEC-2023-0071",
+  # rustls-pemfile: unmaintained; only parses the operator's own PEM files on disk, never network input.
+  "RUSTSEC-2025-0134",
+  # atomic-polyfill: unmaintained; via heapless 0.7 / postcard / rmqtt; no fixed upgrade.
+  "RUSTSEC-2023-0089",
+  # instant: unmaintained; via rmqtt (futures-lite / task-exec-queue); no fixed upgrade.
+  "RUSTSEC-2024-0384",
+  # chrono via rmqtt, rmqtt-codec and rmqtt-utils; no fixed upgrade.
+  "RUSTSEC-2026-0543",
+  # heapless 0.7.17 via postcard, box-counter, task-exec-queue and rust-box (rmqtt). Nothing in rmqtt or this repo uses a heapless type; postcard only de/serialises std types (to_stdvec/from_bytes). Not reachable.
+  "RUSTSEC-2026-0574",
+  "RUSTSEC-2026-0575",
+  "RUSTSEC-2026-0576",
+  "RUSTSEC-2026-0577",
+  "RUSTSEC-2026-0578",
+  "RUSTSEC-2026-0579",
+  "RUSTSEC-2026-0580",
+  "RUSTSEC-2026-0581",
+  "RUSTSEC-2026-0582",
+]

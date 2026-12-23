@@ -1,0 +1,28 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-mockoidc"
+description = "Test fixture: a local mock OIDC issuer for the OIDC sign-in tests and the e2e gate"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+parking_lot.workspace = true
+ring.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "io-util"] }
+
+[[bin]]
+name = "mock-oidc"
+path = "src/main.rs"
+
+[dev-dependencies]
+jsonwebtoken.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+.DS_Store
+config/
+databases/
+/data/
+*.db
+*.db-wal
+*.db-shm
+web/node_modules/
+web/dist/
+__pycache__/
+/ovms-server-x.toml

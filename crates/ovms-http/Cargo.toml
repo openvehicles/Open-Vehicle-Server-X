@@ -1,0 +1,55 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-http"
+description = "HTTP listeners: v1, v2, WebSocket, and the web UI"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+ovms-auth.workspace = true
+ovms-core.workspace = true
+ovms-mail.workspace = true
+ovms-push.workspace = true
+ovms-store.workspace = true
+ovms-v2.workspace = true
+futures-util = "0.3"
+lettre.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+rust-embed = "8"
+
+[features]
+# The landing pages (SPEC §15.1, §26.14): the sitemap's landing list and,
+# in a build without `forum`, the landing head of `/` and `/aboutus`…
+# (the discussion SSR claims the paths where it is mounted). Off by
+# default; the `site` feature of `ovms-server-x` turns it on.
+site = []
+
+[dev-dependencies]
+base64.workspace = true
+# The passkey re-auth test (review 2, R2-1) drives the same P-256 ceremony
+# simulator `ovms-auth`'s tests use; the crates are already in the graph as
+# webauthn-rs crypto-glue, so no new dependency enters the build.
+ecdsa = { version = "0.17", features = ["digest", "der", "pem"] }
+p256 = { version = "0.14", features = ["ecdh", "pem"] }
+serde_cbor_2 = "0.13"
+jsonschema = "0.33"
+ovms-mockoidc.workspace = true
+serde_norway = "0.9"
+tokio.workspace = true
+totp-rs.workspace = true

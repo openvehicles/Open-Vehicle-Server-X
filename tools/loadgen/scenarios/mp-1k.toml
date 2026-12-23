@@ -1,0 +1,31 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# One thousand MP clients: 800 modules, 200 apps, two minutes.
+# Addresses match tools/loadgen/server-load.toml. Edit
+# initial_admin_password_file to point at the server's
+# <data_dir>/initial-admin-password.
+
+name = "mp-1k"
+mp = "127.0.0.1:16867"
+http = "127.0.0.1:18688"
+initial_admin_password_file = "./data/initial-admin-password"
+
+mp_modules = 800
+mp_apps = 200
+
+# Parsed this round, implemented in round A2b; must stay 0 for now.
+mqtt_modules = 0
+mqtt_apps = 0
+ws_subscribers = 0
+v1_pollers = 0
+
+ramp_per_second = 200
+max_inflight_connects = 256
+update_interval_seconds = 10
+duration_seconds = 120
+
+vehicles_per_user = 5
+setup_concurrency = 16

@@ -1,0 +1,38 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-mqtt"
+description = "Embedded MQTT broker, listeners, and access rules"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+async-trait = "0.1"
+bytes = "1.10"
+bytestring = "1.4"
+ovms-auth.workspace = true
+ovms-core.workspace = true
+ovms-mail.workspace = true
+ovms-push.workspace = true
+ovms-store.workspace = true
+parking_lot.workspace = true
+rmqtt = { version = "0.24", features = ["retain"] }
+rustls.workspace = true
+rustls-pemfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+argon2.workspace = true
+libc.workspace = true
+rcgen = "0.14"
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

@@ -1,0 +1,38 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# Restart storm: the 10k mix with firmware-style reconnect, ten minutes.
+# The orchestrator kills and restarts the server under full load; the
+# generator reconnects like the firmware and measures the recovery
+# (acceptance 3: 95 % of sessions back within 120 s, no authentication
+# refusal to a device). Addresses match tools/loadgen/server-load.toml.
+
+name = "storm-10k"
+mp = "127.0.0.1:16867"
+mqtt = "127.0.0.1:11883"
+http = "127.0.0.1:18688"
+initial_admin_password_file = "./data/initial-admin-password"
+
+mp_modules = 4000
+mqtt_modules = 3000
+mp_apps = 2000
+mqtt_apps = 0
+ws_subscribers = 800
+v1_pollers = 200
+
+ramp_per_second = 200
+max_inflight_connects = 256
+update_interval_seconds = 10
+duration_seconds = 600
+v1_poll_seconds = 10
+v1_session_seconds = 300
+app_ping_seconds = 300
+
+reconnect = true
+reconnect_first_max_seconds = 10
+
+vehicles_per_user = 5
+setup_concurrency = 16
+setup_logins_per_minute = 3000

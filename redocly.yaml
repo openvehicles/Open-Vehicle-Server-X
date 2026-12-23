@@ -1,0 +1,26 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# REDOCLY_TELEMETRY=off is also set by scripts/api-docs.sh.
+# @redocly/cli 2.91.0 reads both: lib/chunks/R2KG3SJU.js function qe
+# returns process.env.REDOCLY_TELEMETRY !== "off" && resolvedConfig.telemetry !== "off".
+telemetry: off
+
+extends:
+  - recommended
+
+# operation-2xx-response stays on for HTTP v2.
+# HTTP v1 501 Not yet implemented routes have no 2xx by design (SPEC §8.3).
+# In @redocly/cli 2.91.0 the rule (lib/chunks/4DONIGSZ.js, visitor vm) accepts
+# only validateWebhooks and disallowDefault, so a single operation cannot be
+# exempted here. The two HTTP v2 OIDC redirects, which succeed with 302 and
+# have no 2xx, are listed in .redocly.lint-ignore.yaml.
+apis:
+  http-v1:
+    root: docs/api/http-v1.openapi.yaml
+    rules:
+      operation-2xx-response: off
+  http-v2:
+    root: docs/api/http-v2.openapi.yaml

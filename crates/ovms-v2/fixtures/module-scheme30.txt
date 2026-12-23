@@ -1,0 +1,17 @@
+# Bytes from Perl Digest::HMAC, MIME::Base64, and Crypt::RC4::XS.
+# Password carpass, client token abcdefghijklmnopqrstuv, server token 0123456789ABCDEFGHIJKL.
+# The four wire lines are one session, in order, on one primed RC4 stream (ApiV2.pm:521-524, :852).
+client_digest 9NWSAkCgEi3mMK3TXeADOA==
+server_digest hkYv0JARp5JZ11k1HJy4Fg==
+session_key 91bf1910ea75eb3120c80350731266e2
+wire_s u+ja/pgXePiHT9/L4b/08dEwfeGC0rHV59k=
+payload_s 80,M,240,10,charging
+wire_l eHehx04l/yOIyF8RGg==
+payload_l 1.2,3.4
+wire_a UYk+QQFv
+payload_a
+module_password modulepw
+paranoid_token PARANoidTOKEN123456789
+paranoid_payload 80,M,240
+paranoid_inner tNYCHA8WTV0=
+paranoid_wire tesq2rcY8a74uMGURxJZ4Bhrqjw=

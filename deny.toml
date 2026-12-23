@@ -1,0 +1,70 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# Licences compatible with the MIT licence in Cargo.toml.
+# cargo-deny checks advisories, licences, and (as a warning) duplicate versions.
+# Sources are crates.io only. Add a git exception here if a [patch] is introduced.
+
+[advisories]
+version = 2
+yanked = "warn"
+ignore = [
+  # atomic-polyfill (RUSTSEC-2023-0089) and instant (RUSTSEC-2024-0384) are
+  # ignored in .cargo/audit.toml only: cargo deny does not report them.
+  # libsqlite3-sys 0.30.1 via sqlx-sqlite; fix is 0.39 but sqlx 0.8.6 pins ^0.30.1. Needs a crafted ovms.db plus -wal planted in the 0700 data dir (local only, not network).
+  { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 via sqlx-sqlite; fix is 0.39 but sqlx 0.8.6 pins ^0.30.1. Needs a crafted ovms.db plus -wal planted in the 0700 data dir (local only, not network)." },
+  # rsa 0.9.10 via sqlx-mysql (not jsonwebtoken). It only encrypts the MariaDB password with the server's public key (Oaep encrypt); no private-key decrypt or sign, so the Marvin timing attack does not apply.
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9.10 via sqlx-mysql (not jsonwebtoken). It only encrypts the MariaDB password with the server's public key (Oaep encrypt); no private-key decrypt or sign, so the Marvin timing attack does not apply." },
+  # rustls-pemfile: unmaintained; only parses the operator's own PEM files on disk, never network input.
+  { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile: unmaintained; only parses the operator's own PEM files on disk, never network input." },
+  # chrono via rmqtt, rmqtt-codec and rmqtt-utils; no fixed upgrade.
+  { id = "RUSTSEC-2026-0543", reason = "chrono via rmqtt, rmqtt-codec and rmqtt-utils; no fixed upgrade." },
+  # heapless 0.7.17 via postcard, box-counter, task-exec-queue and rust-box (rmqtt). Nothing in rmqtt or this repo uses a heapless type; postcard only de/serialises std types (to_stdvec/from_bytes). Not reachable.
+  { id = "RUSTSEC-2026-0574", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0575", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0576", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0577", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0578", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0579", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0580", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0581", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+  { id = "RUSTSEC-2026-0582", reason = "heapless 0.7.17 via postcard/rmqtt; no heapless type is used; not reachable" },
+]
+
+[licenses]
+version = 2
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  # webpki-roots ships the public CA set under the Community Data License
+  # Agreement, Permissive 2.0. It is a permissive data licence (no copyleft)
+  # and is compatible with MIT.
+  "CDLA-Permissive-2.0",
+  # systemstat (rmqtt's host-stats dependency) is the Unlicense, a public-domain
+  # dedication. It is permissive and compatible with MIT.
+  "Unlicense",
+  # crypto-glue (webauthn-rs's attestation dependency) is MPL-2.0, a
+  # file-level copyleft. It is OSI approved and FSF Free, and only the
+  # passkey attestation path links it.
+  "MPL-2.0",
+  # quoted_printable (email_address, pulled in by webauthn-rs-proto) is the
+  # BSD Zero Clause licence, a public-domain dedication.
+  "0BSD",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

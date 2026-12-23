@@ -1,0 +1,15 @@
+<!--
+  Copyright (C) 2026 Open Vehicles Limited.
+  SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+  Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+-->
+
+{#- An event post (SPEC section 26.5): one line per event kind. -#}
+{% macro line(kind, by) %}
+{%- if kind == "opened" %}{{ by }} reopened the ticket
+{%- else if kind == "reopened" %}{{ by }} reopened the ticket
+{%- else if kind == "answered" %}{{ by }} answered
+{%- else if kind == "closed" %}{{ by }} closed the ticket
+{%- else %}{{ by }} updated the ticket
+{%- endif %}
+{% endmacro %}

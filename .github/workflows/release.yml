@@ -1,0 +1,294 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# Release workflow (owner A8, stage 4). UNVERIFIED: the repository is local
+# only (no remote), so none of this has run on a real runner.
+#
+# Builds the web UI first in every job (the binary embeds web/dist via
+# rust-embed), then the server with `-p ovms-server-x` so the load generator
+# never lands in a release artifact. Linux targets are musl static with
+# rustls only (the workspace has no openssl dependency). Artifacts are named
+# ovms-server-x-<version>-<os>-<arch>.tar.gz (.zip on Windows) with a
+# .sha256 sidecar each; the publish job combines the sidecars into one
+# SHA256SUMS and creates the GitHub release.
+#
+# Version: <version> comes from the binary's --version output (SPEC 18)
+# wherever the runner can execute the freshly built binary (linux-x86_64,
+# macos, windows). The aarch64 musl binary cannot run on the x86_64 runner,
+# so that job falls back to the ref name (the tag on a tag push).
+#
+# The cross builds use cargo-zigbuild, not Docker or cross: zig acts as the
+# linker for musl targets that the host toolchain cannot link. ziglang is
+# pinned and hash-checked (--require-hashes) so the linker for the Linux
+# release binaries cannot be swapped under us.
+#
+# The gate job calls build.yml (workflow_call) and the publish job needs it:
+# a release only goes out when the tests, clippy, cargo audit, cargo deny,
+# npm audit, smoke and msrv jobs passed on the same ref. A tag push
+# also triggers build.yml on its own; the nested call is what gates a
+# workflow_dispatch run. rust-cache is off in every release job, so no
+# cache written by another run can feed a release build.
+#
+# The publish job also runs actions/attest-build-provenance on the
+# archives: it signs the build provenance with the run's OIDC token and
+# needs no repository secret. Users verify with `gh attestation verify`.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Read is enough for the build jobs; the nested workflow_call needs actions:
+# read. The publish job narrows its own grants below.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  gate:
+    # The full test/audit matrix from build.yml runs on this ref before
+    # anything is published.
+    name: test and audit
+    uses: ./.github/workflows/build.yml
+
+  linux:
+    name: linux (${{ matrix.name }})
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            name: linux-x86_64
+            # The x86_64 musl binary runs on the runner: version from --version.
+            version-from-binary: true
+          - target: aarch64-unknown-linux-musl
+            name: linux-aarch64
+            # Cannot execute an aarch64 binary here: version from the ref name.
+            version-from-binary: false
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Install cargo-zigbuild
+        run: |
+          set -euo pipefail
+          # zig is the cross-linker; cargo-zigbuild drives it. ziglang is
+          # pinned and hash-checked (--require-hashes), so the download
+          # cannot be swapped under us. The hash list carries every
+          # 0.17.0.post0 wheel on PyPI, so any runner platform gets a
+          # checked download (the Linux job pulls the manylinux x86_64 one).
+          python3 -m pip install --require-hashes \
+            ziglang==0.17.0.post0 \
+            --hash sha256:72bb975f5d23e526f3f2aa58ff0c35d6cad3572e5158b59357a9219cb34a8fca \
+            --hash sha256:f237b44f2c19dad54f1f6cb98dcc6f52c19d38384db16f744735f0db57cc2673 \
+            --hash sha256:b1e264fdebb9476c9cef4dbae4add5b027616b82e457cec6681e396e3ca6f97a \
+            --hash sha256:c9528d6a2cdf56a701bb8cafbc9967f59d88ecc8bb42b87ec2f9693418f69ce3 \
+            --hash sha256:0e0177dc1886e4b6bc48471353ffe539668d88ecc05dd7d7f928915dcdfe6232 \
+            --hash sha256:14b1d2304e99927391ac2cfae6e12bf713f59eefc005789876571b165f7d3290 \
+            --hash sha256:90275f66e18751c51e475defc49f820cd0dc369233ffbb3980323aa931403ac9 \
+            --hash sha256:b425d09488d884810b7430e4ea2044013c9197a8f789ca7790cd1c9ce3c17c29 \
+            --hash sha256:64fde2f2d50644a7011e3684a7049c3f5628883e4661f8e39e4a463ef0127923 \
+            --hash sha256:98fc865743c1c9724b317bfe89cdc2e796a2128ec50601f0d6d0ae32f82c29df \
+            --hash sha256:bb0eeecea548d8653a96ce4165a462962687e4f0dcea81cba8345ae97b635ee3 \
+            --hash sha256:e9ebec62ad37d93abe3ff69e1bc94bf9b8338ed289bf90497c1f58d5d93a6347
+          cargo install cargo-zigbuild --locked --version 0.25.0
+      - name: Build
+        run: cargo zigbuild --release --locked --target "$TARGET" -p ovms-server-x
+      - name: Package
+        run: |
+          set -euo pipefail
+          # tools/package.sh stages the release content and writes the
+          # tarball plus the .sha256 sidecar. --skip-build keeps the zigbuild
+          # binary from the previous step (plain cargo cannot link musl
+          # cross here); --name makes the archive name os-arch instead of
+          # the raw triple.
+          if [ "${{ matrix.version-from-binary }}" = "true" ]; then
+            tools/package.sh --target "$TARGET" --skip-build --name "${{ matrix.name }}"
+          else
+            # The runner cannot execute this binary, so hand package.sh the
+            # ref name (the tag on a tag push) instead of --version output.
+            tools/package.sh --target "$TARGET" --skip-build --name "${{ matrix.name }}" --version "$GITHUB_REF_NAME"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            target/package/*.tar.gz
+            target/package/*.tar.gz.sha256
+          if-no-files-found: error
+
+  macos:
+    name: macos (aarch64)
+    timeout-minutes: 60
+    runs-on: macos-latest
+    env:
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Package
+        # macos-latest is an arm64 runner, so it links the target natively
+        # and can run the binary: package.sh builds and reads --version
+        # itself.
+        run: tools/package.sh --target "$TARGET" --name macos-aarch64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-aarch64
+          path: |
+            target/package/*.tar.gz
+            target/package/*.tar.gz.sha256
+          if-no-files-found: error
+
+  windows:
+    name: windows (x86_64)
+    timeout-minutes: 60
+    runs-on: windows-latest
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p ovms-server-x
+      - name: Version
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The msvc binary runs on the windows runner, so the version comes
+          # from the binary itself (SPEC 18).
+          version="$(./target/x86_64-pc-windows-msvc/release/ovms-server-x.exe --version)"
+          # The version lands in a file name; make it filename-safe.
+          printf '%s' "${version//\//_}" > "$RUNNER_TEMP/safe-version.txt"
+      - name: Stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Exactly what tools/package.sh stages. package.sh itself is
+          # POSIX-only (bash cannot build a zip portably), so Windows stages
+          # here and the next step zips with PowerShell.
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage"
+          cp target/x86_64-pc-windows-msvc/release/ovms-server-x.exe "$stage/"
+          cp ovms-server-x.sample.toml "$stage/"
+          cp LICENSE "$stage/"
+          cp -R packaging "$stage/packaging"
+          if [ -d docs/deploy ]; then
+            mkdir -p "$stage/docs"
+            cp -R docs/deploy "$stage/docs/deploy"
+          fi
+      - name: Zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content "$env:RUNNER_TEMP\safe-version.txt" -Raw).Trim()
+          New-Item -ItemType Directory -Force target/package | Out-Null
+          Compress-Archive -Path "$env:RUNNER_TEMP\stage\*" -DestinationPath "target/package/ovms-server-x-$version-windows-x86_64.zip"
+      - name: Sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/package
+          # Same sidecar shape `shasum -a 256` writes: "<hash>  <name>".
+          for file in ovms-server-x-*-windows-x86_64.zip; do
+            sha256sum "$file" > "$file.sha256"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x86_64
+          path: |
+            target/package/*.zip
+            target/package/*.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    timeout-minutes: 10
+    # Nothing is published until the gate (build.yml: tests, clippy, audit,
+    # deny, npm audit, smoke, msrv) and the three build jobs passed.
+    needs: [gate, linux, macos, windows]
+    # A manual run may build artifacts but never publishes; only a v* tag
+    # does.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # Only this job may write; everything above is read-only. The
+    # attestation action signs with the run's OIDC token and needs
+    # id-token and attestations; no repository secret is involved.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          # All three build jobs upload into one flat directory.
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          # One combined checksum file over all artifacts; the sidecars stay
+          # uploaded next to their tarballs. The sidecars carry the bare
+          # file names, so -c verifies in place.
+          cat ./*.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A tag push names the release after the tag. A workflow_dispatch
+          # run has no tag: the release takes the current ref name and gh
+          # tags the SHA that triggered the run.
+          args=("$GITHUB_REF_NAME" --generate-notes)
+          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
+            args+=(--target "$GITHUB_SHA")
+          fi
+          gh release create "${args[@]}" --repo "$GITHUB_REPOSITORY" ./dist/*

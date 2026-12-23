@@ -1,0 +1,840 @@
+diff -ruN a/rmqtt/Cargo.toml b/rmqtt/Cargo.toml
+--- a/rmqtt/Cargo.toml	2006-07-24 09:21:28
++++ b/rmqtt/Cargo.toml	2026-12-13 12:37:18
+@@ -23,7 +23,7 @@
+ autolib = false
+ autobins = false
+ autoexamples = false
+-autotests = false
++autotests = true
+ autobenches = false
+ description = "MQTT Server for v3.1, v3.1.1 and v5.0 protocols"
+ readme = "README.md"
+@@ -233,3 +233,11 @@
+ 
+ [build-dependencies.rustc_version]
+ version = "0.4"
++
++[dev-dependencies]
++async-trait = "0.1"
++bytes = "1.10"
++bytestring = "1.4"
++futures = "0.3"
++tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
++tokio-util = { version = "0.7", features = ["codec"] }
+diff -ruN a/rmqtt/src/context.rs b/rmqtt/src/context.rs
+--- a/rmqtt/src/context.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/context.rs	2026-12-14 10:30:33
+@@ -56,6 +56,7 @@
+ use std::fmt;
+ use std::iter::Sum;
+ use std::ops::Deref;
++use std::sync::atomic::AtomicUsize;
+ use std::sync::Arc;
+ use std::time::Duration;
+ 
+@@ -250,6 +251,8 @@
+                 handshakings: Counter::new(),
+                 connections: Counter::new(),
+                 sessions: Counter::new(),
++                qos0_mqueue_drops: AtomicUsize::new(0),
++                mqueue_overflow_disconnects: AtomicUsize::new(0),
+ 
+                 task_exec_workers: self.task_exec_workers,
+                 task_exec_queue_max: self.task_exec_queue_max,
+@@ -304,6 +307,13 @@
+     pub connections: Counter,
+     /// Active session counter
+     pub sessions: Counter,
++    /// QoS 0 publishes dropped from a full session queue. The dropped
++    /// publish is the oldest QoS 0 one. A byte-cap eviction of a QoS 1 or 2
++    /// publish is not counted: it disconnects the subscriber instead.
++    pub qos0_mqueue_drops: AtomicUsize,
++    /// Subscribers disconnected because their queue held only QoS 1 and 2
++    /// and still exceeded the byte cap.
++    pub mqueue_overflow_disconnects: AtomicUsize,
+ 
+     task_exec_workers: usize,
+     task_exec_queue_max: usize,
+diff -ruN a/rmqtt/src/fitter.rs b/rmqtt/src/fitter.rs
+--- a/rmqtt/src/fitter.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/fitter.rs	2026-12-13 12:37:06
+@@ -207,8 +207,9 @@
+             expiry_interval()
+         };
+ 
++        // A zero cap keeps no session. A positive cap is min(client, cap).
+         if self.listen_cfg.max_session_expiry_interval.is_zero() {
+-            interval
++            Duration::ZERO
+         } else {
+             interval.min(self.listen_cfg.max_session_expiry_interval)
+         }
+diff -ruN a/rmqtt/src/hook.rs b/rmqtt/src/hook.rs
+--- a/rmqtt/src/hook.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/hook.rs	2026-12-13 12:37:06
+@@ -732,6 +732,30 @@
+         let (bad_user_or_pass, not_auth) = match result {
+             Some(HookResult::AuthResult(AuthResult::BadUsernameOrPassword)) => (true, false),
+             Some(HookResult::AuthResult(AuthResult::NotAuthorized)) => (false, true),
++            Some(HookResult::AuthResult(AuthResult::ServerUnavailable)) => {
++                return (
++                    match proto_ver {
++                        MQTT_LEVEL_31 => ConnectAckReason::V3(v3::ConnectAckReason::ServiceUnavailable),
++                        MQTT_LEVEL_311 => ConnectAckReason::V3(v3::ConnectAckReason::ServiceUnavailable),
++                        MQTT_LEVEL_5 => ConnectAckReason::V5(v5::ConnectAckReason::ServerUnavailable),
++                        _ => ConnectAckReason::V3(v3::ConnectAckReason::ServiceUnavailable),
++                    },
++                    false,
++                    None,
++                );
++            }
++            Some(HookResult::AuthResult(AuthResult::IdentifierRejected)) => {
++                return (
++                    match proto_ver {
++                        MQTT_LEVEL_31 => ConnectAckReason::V3(v3::ConnectAckReason::IdentifierRejected),
++                        MQTT_LEVEL_311 => ConnectAckReason::V3(v3::ConnectAckReason::IdentifierRejected),
++                        MQTT_LEVEL_5 => ConnectAckReason::V5(v5::ConnectAckReason::ClientIdentifierNotValid),
++                        _ => ConnectAckReason::V3(v3::ConnectAckReason::IdentifierRejected),
++                    },
++                    false,
++                    None,
++                );
++            }
+             Some(HookResult::AuthResult(AuthResult::Allow(superuser, auth_info))) => {
+                 return (ok(), superuser, auth_info)
+             }
+diff -ruN a/rmqtt/src/lib.rs b/rmqtt/src/lib.rs
+--- a/rmqtt/src/lib.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/lib.rs	2026-12-13 12:49:39
+@@ -41,7 +41,6 @@
+ //!    MqttServer::new(scx)
+ //!       .listener(Builder::new().name("external/tcp").laddr(([0, 0, 0, 0], 1883).into()).bind()?.tcp()?)
+ //!       .listener(Builder::new().name("internal/tcp").laddr(([0, 0, 0, 0], 11883).into()).bind()?.tcp()?)
+-//!       .listener(Builder::new().name("external/ws").laddr(([0, 0, 0, 0], 8080).into()).bind()?.ws()?)
+ //!       .build()
+ //!       .run()
+ //!       .await?;
+diff -ruN a/rmqtt/src/queue.rs b/rmqtt/src/queue.rs
+--- a/rmqtt/src/queue.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/queue.rs	2026-12-14 09:37:35
+@@ -38,8 +38,9 @@
+ use std::collections::vec_deque::VecDeque;
+ use std::num::NonZeroU32;
+ use std::pin::Pin;
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::Arc;
+-use std::task::{Context, Poll};
++use std::task::{Context, Poll, Waker};
+ use std::time::Duration;
+ 
+ use anyhow::Result;
+@@ -141,6 +142,20 @@
+     /// or `Err(T)` with the rejected item.
+     #[inline]
+     pub async fn send(&self, v: T) -> Result<(), T> {
++        if self.queue.budget_on() {
++            return match self.queue.admit(v) {
++                Ok(evicted) => {
++                    for item in &evicted {
++                        self.queue.note_evict(item);
++                    }
++                    if let Err(e) = self.tx.clone().try_send(()) {
++                        log::warn!("channel is full, {e}");
++                    }
++                    Ok(())
++                }
++                Err(v) => Err(v),
++            };
++        }
+         if let Err(v) = self.queue.push(v) {
+             match (self.policy_fn)(&v) {
+                 Policy::Current => return Err(v),
+@@ -180,6 +195,10 @@
+ impl<T> Stream for ReceiverStream<T> {
+     type Item = Option<T>;
+     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
++        self.queue.set_waker(cx.waker().clone());
++        if let Some(item) = self.queue.pop() {
++            return Poll::Ready(Some(Some(item)));
++        }
+         let result: Option<_> = futures::ready!(Pin::new(&mut self.rx).poll_next(cx));
+         Poll::Ready(match result {
+             Some(_) => Some(self.queue.pop()),
+@@ -242,6 +261,16 @@
+     inner: Mutex<VecDeque<T>>,
+     on_push_fn: Option<Arc<dyn OnEventFn>>,
+     on_pop_fn: Option<Arc<dyn OnEventFn>>,
++    /// Byte cap. 0 means the count cap is the only limit.
++    byte_cap: AtomicUsize,
++    bytes: std::sync::atomic::AtomicUsize,
++    weight: Option<Arc<dyn Fn(&T) -> usize + Send + Sync>>,
++    on_evict: Option<Arc<dyn Fn(&T) + Send + Sync>>,
++    /// True when a byte-pass eviction would have to drop a message the
++    /// caller asked to keep. The session loop reads this and disconnects.
++    overflow: AtomicBool,
++    /// Wakes the deliver receiver without holding the signal channel open.
++    waker: Mutex<Option<Waker>>,
+ }
+ 
+ impl<T> Drop for Queue<T> {
+@@ -254,10 +283,146 @@
+ impl<T> Queue<T> {
+     #[inline]
+     pub fn new(cap: usize) -> Self {
+-        Self { cap, inner: Mutex::new(VecDeque::new()), on_push_fn: None, on_pop_fn: None }
++        Self {
++            cap,
++            inner: Mutex::new(VecDeque::new()),
++            on_push_fn: None,
++            on_pop_fn: None,
++            byte_cap: AtomicUsize::new(0),
++            bytes: std::sync::atomic::AtomicUsize::new(0),
++            weight: None,
++            on_evict: None,
++            overflow: AtomicBool::new(false),
++            waker: Mutex::new(None),
++        }
+     }
+ 
+     #[inline]
++    pub fn set_waker(&self, waker: Waker) {
++        *self.waker.lock() = Some(waker);
++    }
++
++    /// Wake a receiver parked in [`ReceiverStream`].
++    #[inline]
++    pub fn wake(&self) {
++        if let Some(waker) = self.waker.lock().take() {
++            waker.wake();
++        }
++    }
++
++    /// Drop the oldest items until `weight(incoming)` fits in `cap` bytes.
++    #[inline]
++    pub fn set_budget<W, E>(&mut self, cap: usize, weight: W, evict: E)
++    where
++        W: Fn(&T) -> usize + Send + Sync + 'static,
++        E: Fn(&T) + Send + Sync + 'static,
++    {
++        self.byte_cap.store(cap, Ordering::Relaxed);
++        self.weight = Some(Arc::new(weight));
++        self.on_evict = Some(Arc::new(evict));
++    }
++
++    #[inline]
++    pub fn bytes(&self) -> usize {
++        self.bytes.load(std::sync::atomic::Ordering::Relaxed)
++    }
++
++    fn weigh(&self, item: &T) -> usize {
++        self.weight.as_ref().map(|weight| weight(item)).unwrap_or(0)
++    }
++
++    /// Push `v`, evicting the oldest items until the byte cap holds.
++    /// `Err` means `v` itself does not fit and was not stored.
++    ///
++    /// `keep` names items the byte pass must not drop. When only those remain
++    /// and the cap still does not hold, `overflowed` becomes true and `v` is
++    /// not stored. The count cap still drops the oldest of any kind.
++    #[inline]
++    pub fn admit_keeping(&self, v: T, keep: impl Fn(&T) -> bool) -> Result<Vec<T>, T> {
++        if self.byte_cap.load(Ordering::Relaxed) == 0 {
++            return match self.push(v) {
++                Ok(()) => Ok(Vec::new()),
++                Err(v) => Err(v),
++            };
++        }
++        let mut evicted = Vec::new();
++        let weight = self.weigh(&v);
++        let cap = self.byte_cap.load(Ordering::Relaxed);
++        if weight > cap {
++            if keep(&v) {
++                self.overflow.store(true, Ordering::Relaxed);
++                self.wake();
++            }
++            return Err(v);
++        }
++        let mut inner = self.inner.lock();
++        while self.bytes.load(Ordering::Relaxed).saturating_add(weight) > cap {
++            let Some(pos) = inner.iter().position(|old| !keep(old)) else {
++                self.overflow.store(true, Ordering::Relaxed);
++                self.wake();
++                return Err(v);
++            };
++            let Some(old) = inner.remove(pos) else {
++                break;
++            };
++            let old_weight = self.weigh(&old);
++            self.bytes.fetch_sub(old_weight, Ordering::Relaxed);
++            if let Some(f) = self.on_pop_fn.as_ref() {
++                f();
++            }
++            evicted.push(old);
++        }
++        if inner.len() >= self.cap {
++            let Some(old) = inner.pop_front() else {
++                return Err(v);
++            };
++            let old_weight = self.weigh(&old);
++            self.bytes.fetch_sub(old_weight, Ordering::Relaxed);
++            if let Some(f) = self.on_pop_fn.as_ref() {
++                f();
++            }
++            evicted.push(old);
++        }
++        if let Some(f) = self.on_push_fn.as_ref() {
++            f();
++        }
++        self.bytes.fetch_add(weight, Ordering::Relaxed);
++        inner.push_back(v);
++        Ok(evicted)
++    }
++
++    /// [`admit_keeping`] that drops the oldest of every kind.
++    #[inline]
++    pub fn admit(&self, v: T) -> Result<Vec<T>, T> {
++        self.admit_keeping(v, |_| false)
++    }
++
++    /// Set by [`admit_keeping`] when the byte cap could not be met without
++    /// dropping an item `keep` refused. Stays set until the session reads it.
++    #[inline]
++    pub fn overflowed(&self) -> bool {
++        self.overflow.load(Ordering::Relaxed)
++    }
++
++    #[inline]
++    pub fn budget_on(&self) -> bool {
++        self.byte_cap.load(Ordering::Relaxed) != 0
++    }
++
++    /// Lower the byte cap of a live session. Tests use this; production sets it once.
++    #[inline]
++    pub fn set_byte_cap(&self, cap: usize) {
++        self.byte_cap.store(cap, Ordering::Relaxed);
++    }
++
++    #[inline]
++    pub fn note_evict(&self, item: &T) {
++        if let Some(hook) = self.on_evict.as_ref() {
++            hook(item);
++        }
++    }
++
++    #[inline]
+     pub fn on_push<F>(&mut self, f: F)
+     where
+         F: OnEventFn,
+@@ -290,6 +455,10 @@
+     pub fn pop(&self) -> Option<T> {
+         let mut inner = self.inner.lock();
+         if let Some(v) = inner.pop_front() {
++            let weight = self.weigh(&v);
++            if weight > 0 {
++                self.bytes.fetch_sub(weight, std::sync::atomic::Ordering::Relaxed);
++            }
+             if let Some(f) = self.on_pop_fn.as_ref() {
+                 f();
+             }
+diff -ruN a/rmqtt/src/server.rs b/rmqtt/src/server.rs
+--- a/rmqtt/src/server.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/server.rs	2026-12-13 12:49:39
+@@ -79,7 +79,6 @@
+ //!     // Build MQTT server with multiple listeners
+ //!     let server = MqttServer::new(scx)
+ //!         .listener(Builder::new().name("external/tcp").laddr(([0, 0, 0, 0], 1883).into()).bind()?.tcp()?)
+-//!         .listener(Builder::new().name("external/ws").laddr(([0, 0, 0, 0], 8080).into()).bind()?.ws()?)
+ //!         .build().run().await?;
+ //!     Ok(())
+ //! }
+diff -ruN a/rmqtt/src/session.rs b/rmqtt/src/session.rs
+--- a/rmqtt/src/session.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/session.rs	2026-12-14 10:30:33
+@@ -211,6 +211,30 @@
+         }
+         self.scx.connections.dec();
+ 
++        // Reason is already stored by run_loop. MQTT 5 writes and flushes
++        // DISCONNECT before the sink is closed. MQTT 3 has no server DISCONNECT.
++        let reason = if self.disconnected_reason_has().await {
++            self.disconnected_reason().await.unwrap_or_default()
++        } else {
++            if let Err(e) = self.disconnected_reason_add(Reason::ConnectRemoteClose).await {
++                log::warn!("{:?} disconnected reason add error: {:?}", self.id, e);
++            }
++            Reason::ConnectRemoteClose
++        };
++
++        if let Sink::V5(s) = &mut sink {
++            let d = if let Reason::ConnectDisconnect(Some(Disconnect::V5(d))) = &reason {
++                d.clone()
++            } else {
++                v5::Disconnect {
++                    reason_code: reason.to_reason_code(),
++                    reason_string: Some(reason.to_string().into()),
++                    ..Default::default()
++                }
++            };
++            let _ = s.send_disconnect(d).await;
++        }
++
+         if let Err(e) = sink.close().await {
+             log::info!("{} close io error, {e}", self.id);
+         }
+@@ -254,28 +278,6 @@
+         };
+ 
+         //hook, client_disconnected
+-        let reason = if self.disconnected_reason_has().await {
+-            self.disconnected_reason().await.unwrap_or_default()
+-        } else {
+-            if let Err(e) = self.disconnected_reason_add(Reason::ConnectRemoteClose).await {
+-                log::warn!("{:?} disconnected reason add error: {:?}", self.id, e);
+-            }
+-            Reason::ConnectRemoteClose
+-        };
+-
+-        if let Sink::V5(s) = &mut sink {
+-            let d = if let Reason::ConnectDisconnect(Some(Disconnect::V5(d))) = &reason {
+-                d.clone()
+-            } else {
+-                v5::Disconnect {
+-                    reason_code: reason.to_reason_code(),
+-                    reason_string: Some(reason.to_string().into()),
+-                    ..Default::default()
+-                }
+-            };
+-            let _ = s.send_disconnect(d).await;
+-        }
+-
+         self.hook.client_disconnected(reason).await;
+ 
+         if flags.contains(StateFlags::Kicked) {
+@@ -333,12 +335,16 @@
+ 
+         let deliver_timeout_delay = tokio::time::sleep(Duration::from_secs(60));
+ 
++        let overflow_delay = tokio::time::sleep(Duration::from_millis(50));
++
+         log::debug!("{:?} there are {} offline messages ...", state.id, state.deliver_queue().len());
+ 
+         tokio::pin!(keep_alive_delay);
+ 
+         tokio::pin!(deliver_timeout_delay);
+ 
++        tokio::pin!(overflow_delay);
++
+         loop {
+             log::debug!("{:?} tokio::select! loop", state.id);
+             deliver_timeout_delay.as_mut().reset(
+@@ -353,6 +359,10 @@
+ 
+             tokio::select! {
+                  _ = &mut keep_alive_delay => {
++                    if state.deliver_queue().overflowed() {
++                        state.scx.mqueue_overflow_disconnects.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                        return Err(Reason::MessageQueueFull)
++                    }
+                     return Err(Reason::ConnectKeepaliveTimeout)
+                 },
+ 
+@@ -363,8 +373,20 @@
+                     }
+                 },
+ 
++                _ = &mut overflow_delay => {
++                    overflow_delay.as_mut().reset(Instant::now() + Duration::from_millis(50));
++                    if state.deliver_queue().overflowed() {
++                        state.scx.mqueue_overflow_disconnects.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                        return Err(Reason::MessageQueueFull)
++                    }
++                },
++
+                 deliver_packet = deliver_queue_rx.next(), if state.out_inflight().read().await.has_credit() => {
+                     log::debug!("{:?} deliver_packet: {:?}", state.id, deliver_packet);
++                    if state.deliver_queue().overflowed() {
++                        state.scx.mqueue_overflow_disconnects.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                        return Err(Reason::MessageQueueFull)
++                    }
+                     match deliver_packet {
+                         Some(Some((from, p))) => {
+                             state.deliver(sink, from, p).await?;
+@@ -440,6 +462,9 @@
+ 
+                                 if let Err((from, p)) = deliver_queue_tx.send((from, p)).await {
+                                     log::debug!("{:?} offline deliver_dropped, from: {:?}, {:?}", self.id, from, p);
++                                    if let QoS::AtMostOnce = p.qos {
++                                        self.scx.qos0_mqueue_drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                                    }
+                                     //hook, message_dropped
+                                    self.scx.extends.hook_mgr().message_dropped(Some(self.id.clone()), from, p, Reason::MessageQueueFull).await;
+                                 }
+@@ -464,6 +489,9 @@
+                                         self.hook.offline_message(from.clone(), &p).await;
+                                         if let Err((from, p)) = deliver_queue_tx.send((from, p)).await {
+                                             log::debug!("{:?} offline deliver_dropped, from: {:?}, {:?}", self.id, from, p);
++                                            if let QoS::AtMostOnce = p.qos {
++                                                self.scx.qos0_mqueue_drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                                            }
+                                             self.scx
+                                                 .extends
+                                                 .hook_mgr()
+@@ -605,6 +633,9 @@
+             Message::Forward(from, p) => {
+                 if let Err((from, p)) = deliver_queue_tx.send((from, p)).await {
+                     log::debug!("{:?} deliver_dropped, from: {:?}, {:?}", self.id, from, p);
++                    if let QoS::AtMostOnce = p.qos {
++                        self.scx.qos0_mqueue_drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    }
+                     //hook, message_dropped
+                     self.scx
+                         .extends
+@@ -1303,14 +1334,9 @@
+         limiter: &'a Limiter,
+     ) -> (queue::Sender<(From, Publish)>, queue::Receiver<'a, (From, Publish)>) {
+         let (deliver_queue_tx, deliver_queue_rx) = limiter.channel(self.deliver_queue().clone());
+-        //When the message queue is full, the message dropping policy is implemented
+-        let deliver_queue_tx = deliver_queue_tx.policy(|(_, p): &(From, Publish)| -> Policy {
+-            if let QoS::AtMostOnce = p.qos {
+-                Policy::Current
+-            } else {
+-                Policy::Early
+-            }
+-        });
++        // A full session queue drops the oldest message at every QoS,
++        // so the newest publish is the one kept. QoS 1 and 2 already did.
++        let deliver_queue_tx = deliver_queue_tx.policy(|_: &(From, Publish)| -> Policy { Policy::Early });
+         (deliver_queue_tx, deliver_queue_rx)
+     }
+ 
+@@ -1686,6 +1712,31 @@
+ 
+     #[inline]
+     pub(crate) async fn forward(&self, from: From, p: Publish) {
++        // A slow socket blocks the session loop inside `deliver`, so forwards
++        // used to pile up on the unbounded mailbox. The deliver queue is the
++        // capped one; admit there directly while that cap is installed.
++        let queue = self.deliver_queue().clone();
++        if queue.budget_on() {
++            match queue.admit_keeping((from, p), |item| !matches!(item.1.qos, QoS::AtMostOnce)) {
++                Ok(evicted) => {
++                    for item in &evicted {
++                        queue.note_evict(item);
++                    }
++                    queue.wake();
++                }
++                Err((from, p)) => {
++                    if let QoS::AtMostOnce = p.qos {
++                        self.scx.qos0_mqueue_drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    }
++                    self.scx
++                        .extends
++                        .hook_mgr()
++                        .message_dropped(Some(self.id.clone()), from, p, Reason::MessageQueueFull)
++                        .await;
++                }
++            }
++            return;
++        }
+         let res = if let Err(e) = self.tx.unbounded_send(Message::Forward(from, p)) {
+             if let Message::Forward(from, p) = e.into_inner() {
+                 Err((from, p, Reason::from("Send Publish message error, Tx is closed")))
+@@ -2162,6 +2213,23 @@
+     }
+ }
+ 
++/// Bytes a forwarded publish occupies: topic, payload, and the MQTT 5
++/// properties. The codec's size helpers are crate-private, so this sums the
++/// same fields the encoder writes.
++fn message_weight(publish: &Publish) -> usize {
++    let mut weight = publish.payload.len().saturating_add(publish.topic.len());
++    let Some(props) = publish.properties.as_ref() else {
++        return weight;
++    };
++    weight = weight.saturating_add(props.correlation_data.as_ref().map(|data| data.len()).unwrap_or(0));
++    weight = weight.saturating_add(props.content_type.as_ref().map(|text| text.len()).unwrap_or(0));
++    weight = weight.saturating_add(props.response_topic.as_ref().map(|text| text.len()).unwrap_or(0));
++    for (key, value) in &props.user_properties {
++        weight = weight.saturating_add(key.len()).saturating_add(value.len());
++    }
++    weight
++}
++
+ impl Session {
+     #[inline]
+     #[allow(clippy::too_many_arguments)]
+@@ -2191,6 +2259,17 @@
+         let message_expiry_interval = listen_cfg.message_expiry_interval.as_millis() as TimestampMillis;
+         #[allow(unused_mut)]
+         let mut deliver_queue = MessageQueue::new(max_mqueue_len);
++        // Proposed SPEC §14 row: 8 MiB per session, beside max_mqueue_len.
++        let scx_bytes = scx.clone();
++        deliver_queue.set_budget(
++            8 * 1024 * 1024,
++            |item: &(From, Publish)| message_weight(&item.1),
++            move |item: &(From, Publish)| {
++                if let QoS::AtMostOnce = item.1.qos {
++                    scx_bytes.qos0_mqueue_drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
++            },
++        );
+ 
+         #[cfg(feature = "stats")]
+         {
+diff -ruN a/rmqtt/src/shared.rs b/rmqtt/src/shared.rs
+--- a/rmqtt/src/shared.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/shared.rs	2026-12-14 09:21:57
+@@ -908,9 +908,7 @@
+             }
+             // p.properties.subscription_ids = sub_ids;
+ 
+-            let (tx, to) = if let Some((tx, to)) = self.tx(&client_id) {
+-                (tx, to)
+-            } else {
++            let Some(peer) = self.peers.get(&client_id) else {
+                 log::debug!(
+                     "forwards_to failed, from:{:?}, to:{:?}, topic_filter:{:?}, topic:{:?}, reason: the client has disconnected.",
+                     from,
+@@ -926,6 +924,38 @@
+                 ));
+                 continue;
+             };
++            let queue = peer.s.deliver_queue().clone();
++            let to = peer.s.id.clone();
++            let tx = peer.tx.clone();
++            drop(peer);
++            // The session loop blocks inside a socket write. Admit onto the
++            // byte-capped deliver queue instead of the unbounded mailbox.
++            if queue.budget_on() {
++                match queue.admit_keeping((from.clone(), p), |item| !matches!(item.1.qos, QoS::AtMostOnce)) {
++                    Ok(evicted) => {
++                        for item in &evicted {
++                            queue.note_evict(item);
++                        }
++                        queue.wake();
++                    }
++                    Err((from, p)) => {
++                        errs.push((to, from, p, Reason::MessageQueueFull));
++                        continue;
++                    }
++                }
++                if let Some((group, _, cids)) = &group_shared {
++                    for g_cid in cids {
++                        if g_cid == &client_id {
++                            ok_recipients.push((g_cid.clone(), Some((topic_filter.clone(), group.clone()))));
++                        } else {
++                            ok_recipients.push((g_cid.clone(), None));
++                        }
++                    }
++                } else {
++                    ok_recipients.push((client_id, None));
++                }
++                continue;
++            }
+ 
+             if let Err(e) = tx.unbounded_send(Message::Forward(from.clone(), p)) {
+                 log::warn!(
+diff -ruN a/rmqtt/src/types.rs b/rmqtt/src/types.rs
+--- a/rmqtt/src/types.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/types.rs	2026-12-13 17:09:18
+@@ -430,7 +430,8 @@
+ ///
+ /// Indicates whether the client was authenticated (`Allow` with optional superuser
+ /// and ACL rules), or the reason for rejection (`NotFound`, `BadUsernameOrPassword`,
+-/// `NotAuthorized`).
++/// `NotAuthorized`). `ServerUnavailable` is v3 CONNACK `0x03` / v5 `0x88`.
++/// `IdentifierRejected` is v3 CONNACK `0x02` / v5 `0x85`.
+ #[derive(Debug, Clone)]
+ pub enum AuthResult {
+     Allow(Superuser, Option<AuthInfo>),
+@@ -438,6 +439,10 @@
+     NotFound,
+     BadUsernameOrPassword,
+     NotAuthorized,
++    /// Throttle or overload. Not a credential failure.
++    ServerUnavailable,
++    /// Client id is not acceptable for this connection.
++    IdentifierRejected,
+ }
+ 
+ /// Result of checking whether a publish message has expired.
+@@ -2567,7 +2572,8 @@
+                 if *is_admin {
+                     DisconnectReasonCode::AdministrativeAction
+                 } else {
+-                    DisconnectReasonCode::NotAuthorized
++                    // A new connection took this client id.
++                    DisconnectReasonCode::SessionTakenOver
+                 }
+             }
+             Reason::HandshakeRateExceeded => DisconnectReasonCode::ConnectionRateExceeded,
+@@ -2735,6 +2741,11 @@
+ 
+     #[inline]
+     pub async fn set_and_get(&self, alias: Option<NonZeroU16>, topic: TopicName) -> Result<TopicName> {
++        if let Some(alias) = alias {
++            if alias.get() as usize > self.max_topic_aliases {
++                return Err(MqttError::TopicAliasInvalid.into());
++            }
++        }
+         match (alias, topic.len()) {
+             (Some(alias), 0) => {
+                 self.aliases.read().await.get(&alias).ok_or_else(|| {
+diff -ruN a/rmqtt/src/v3.rs b/rmqtt/src/v3.rs
+--- a/rmqtt/src/v3.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/v3.rs	2026-12-13 12:37:06
+@@ -61,7 +61,7 @@
+ /// * `scx` - Server context for accessing shared state
+ /// * `sink` - MQTT v3.1.1 stream for I/O operations
+ /// * `lid` - Listener port identifier
+-pub(crate) async fn process<Io>(
++pub async fn process<Io>(
+     scx: ServerContext,
+     mut sink: v3::MqttStream<Io>,
+     lid: ListenerId,
+diff -ruN a/rmqtt/src/v5.rs b/rmqtt/src/v5.rs
+--- a/rmqtt/src/v5.rs	2006-07-24 09:21:28
++++ b/rmqtt/src/v5.rs	2026-12-13 22:41:48
+@@ -77,7 +77,7 @@
+ /// * `scx` - Server context for accessing shared state
+ /// * `sink` - MQTT v5.0 stream for I/O operations
+ /// * `lid` - Listener port identifier
+-pub(crate) async fn process<Io>(
++pub async fn process<Io>(
+     scx: ServerContext,
+     mut sink: v5::MqttStream<Io>,
+     lid: ListenerId,
+@@ -403,8 +403,9 @@
+     );
+ 
+     let session_expiry_interval = state.fitter.session_expiry_interval(None).as_secs() as u32;
+-    let session_expiry_interval_secs =
+-        if session_expiry_interval > 0 { Some(session_expiry_interval) } else { None };
++    // MQTT-3.2.2-16: omitting Session Expiry Interval lets the client keep
++    // the value it sent. A zero cap has to be present on the wire.
++    let session_expiry_interval_secs = Some(session_expiry_interval);
+     let max_qos = state.listen_cfg().max_qos_allowed;
+     let retain_available = {
+         #[cfg(feature = "retain")]
+diff -ruN a/rmqtt-net/src/builder.rs b/rmqtt-net/src/builder.rs
+--- a/rmqtt-net/src/builder.rs	2006-07-24 09:21:28
++++ b/rmqtt-net/src/builder.rs	2026-12-13 12:37:06
+@@ -130,7 +130,7 @@
+     /// Duration before inactive sessions expire
+     pub session_expiry_interval: Duration,
+     /// The upper limit for how long a session can remain valid before it must expire,
+-    /// regardless of the client's requested session expiry interval. (0 = unlimited)
++    /// regardless of the client's requested session expiry interval. (0 = no session is kept)
+     pub max_session_expiry_interval: Duration,
+     /// Retry interval for unacknowledged messages
+     pub message_retry_interval: Duration,
+diff -ruN a/rmqtt-net/src/error.rs b/rmqtt-net/src/error.rs
+--- a/rmqtt-net/src/error.rs	2006-07-24 09:21:28
++++ b/rmqtt-net/src/error.rs	2026-12-13 17:09:17
+@@ -57,6 +57,8 @@
+     PacketIdInUse(NonZeroU16),
+     #[error("Is None")]
+     None,
++    #[error("topic alias invalid")]
++    TopicAliasInvalid,
+ }
+ 
+ impl ToReasonCode for MqttError {
+@@ -71,7 +73,7 @@
+             | MqttError::WriteTimeout
+             | MqttError::FlushTimeout
+             | MqttError::CloseTimeout => DisconnectReasonCode::KeepAliveTimeout,
+-            MqttError::PublishAckReason(_, _) => DisconnectReasonCode::ImplementationSpecificError,
++            MqttError::PublishAckReason(reason, _) => reason.to_reason_code(),
+             MqttError::ServiceUnavailable => DisconnectReasonCode::ServerBusy,
+             MqttError::InvalidProtocol => DisconnectReasonCode::ProtocolError,
+             MqttError::TooManySubscriptions => DisconnectReasonCode::QuotaExceeded,
+@@ -80,6 +82,7 @@
+             MqttError::IdentifierRejected => DisconnectReasonCode::NotAuthorized,
+             MqttError::PacketIdInUse(_) => DisconnectReasonCode::UnspecifiedError,
+             MqttError::None => DisconnectReasonCode::UnspecifiedError,
++            MqttError::TopicAliasInvalid => DisconnectReasonCode::TopicAliasInvalid,
+         }
+     }
+ }
+diff -ruN a/rmqtt-net/src/lib.rs b/rmqtt-net/src/lib.rs
+--- a/rmqtt-net/src/lib.rs	2006-07-24 09:21:28
++++ b/rmqtt-net/src/lib.rs	2026-12-13 12:37:06
+@@ -63,7 +63,7 @@
+ pub use rustls::crypto::ring as tls_provider;
+ 
+ /// MQTT protocol implementations and stream handling
+-pub use stream::{v3, v5, MqttStream};
++pub use stream::{v3, v5, Dispatcher, MqttStream};
+ 
+ /// Convenience type alias for generic errors
+ pub type Error = anyhow::Error;
+diff -ruN a/rmqtt-net/src/stream.rs b/rmqtt-net/src/stream.rs
+--- a/rmqtt-net/src/stream.rs	2006-07-24 09:21:28
++++ b/rmqtt-net/src/stream.rs	2026-12-13 17:09:28
+@@ -42,7 +42,7 @@
+     Io: AsyncRead + AsyncWrite + Unpin,
+ {
+     /// Creates a new Dispatcher instance
+-    pub(crate) fn new(
++    pub fn new(
+         io: Io,
+         remote_addr: SocketAddr,
+         cert_info: Option<CertInfo>,
+@@ -150,7 +150,6 @@
+     ///     io: Framed::new(stream, MqttCodec::V3(Default::default())),
+     ///     remote_addr: addr,
+     ///     cfg: Arc::new(Builder::default()),
+-    ///     cert_info: None,
+     /// };
+     ///
+     /// // Send a PING request
+@@ -321,7 +320,7 @@
+             Poll::Ready(match futures::ready!(next) {
+                 Some(Ok((MqttPacket::V3(packet), _))) => Some(Ok(packet)),
+                 Some(Ok(_)) => Some(Err(MqttError::Decode(DecodeError::MalformedPacket).into())),
+-                Some(Err(e)) => Some(Err(Error::from(e))),
++                Some(Err(e)) => Some(Err(Error::from(MqttError::Decode(e)))),
+                 None => None,
+             })
+         }
+@@ -378,7 +377,6 @@
+     ///     io: Framed::new(stream, MqttCodec::V5(Default::default())),
+     ///     remote_addr: addr,
+     ///     cfg: Arc::new(Builder::default()),
+-    ///     cert_info: None
+     /// };
+     ///
+     /// // Send authentication packet
+@@ -393,10 +391,17 @@
+         /// Sends DISCONNECT packet with reason code
+         #[inline]
+         pub async fn send_disconnect(&mut self, disc: Disconnect) -> Result<()> {
+-            self.send(PacketV5::Disconnect(disc)).await?;
+-            self.flush().await?;
+-            tokio::time::sleep(Duration::from_millis(500)).await;
+-            Ok(())
++            // A closed peer must not hold the session entry. The old 500 ms
++            // sleep made an immediate MQTT 5 reconnect return 0x88.
++            match tokio::time::timeout(Duration::from_millis(50), async {
++                self.send(PacketV5::Disconnect(disc)).await?;
++                self.flush().await
++            })
++            .await
++            {
++                Ok(result) => result,
++                Err(_) => Ok(()),
++            }
+         }
+ 
+         /// Publishes a message to the broker
+@@ -548,7 +553,7 @@
+             Poll::Ready(match futures::ready!(next) {
+                 Some(Ok((MqttPacket::V5(packet), _))) => Some(Ok(packet)),
+                 Some(Ok(_)) => Some(Err(MqttError::Decode(DecodeError::MalformedPacket).into())),
+-                Some(Err(e)) => Some(Err(Error::from(e))),
++                Some(Err(e)) => Some(Err(Error::from(MqttError::Decode(e)))),
+                 None => None,
+             })
+         }

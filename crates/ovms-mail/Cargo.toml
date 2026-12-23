@@ -1,0 +1,25 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-mail"
+description = "Outgoing mail: an SMTP relay or the development sink"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+lettre.workspace = true
+parking_lot.workspace = true
+# Review S4: the mail outbox is a tokio task over a bounded queue.
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing-subscriber.workspace = true

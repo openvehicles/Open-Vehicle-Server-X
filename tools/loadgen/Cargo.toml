@@ -1,0 +1,36 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-loadgen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Load generator for stage 4 (hardening). Not in `default-members`, so
+# `cargo build --release` (tools/package.sh) never builds or ships it;
+# `--workspace` (CI, tests, clippy) still covers it.
+
+[[bin]]
+name = "ovms-loadgen"
+path = "src/main.rs"
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+ovms-v2.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rumqttc = { version = "0.25.1", default-features = false }
+serde.workspace = true
+sqlx.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite = "0.28"
+toml = "1"
+
+[dev-dependencies]
+ovms-server-x = { path = "../../crates/ovms-server-x" }

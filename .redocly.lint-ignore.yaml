@@ -1,0 +1,21 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# This file instructs Redocly's linter to ignore the rules contained for specific parts of your API.
+# See https://redocly.com/docs/cli/ for more information.
+#
+# auth.oidc.start and auth.oidc.callback succeed with 302 and have no 2xx.
+# operation-2xx-response cannot be limited to two operations inside redocly.yaml.
+#
+# The POST on the OIDC callback has no operationId of its own: it is the
+# same operation as the GET (SPEC section 9.2; the router folds the form
+# body into the query and answers as the GET), and an operationId may not
+# repeat (operation-operationId-unique, scripts/check-operation-ids.py).
+docs/api/http-v2.openapi.yaml:
+  operation-2xx-response:
+    - '#/paths/~1api~1v2~1auth~1oidc~1{provider}/get/responses'
+    - '#/paths/~1api~1v2~1auth~1oidc~1{provider}~1callback/get/responses'
+  operation-operationId:
+    - '#/paths/~1api~1v2~1auth~1oidc~1{provider}~1callback/post/operationId'

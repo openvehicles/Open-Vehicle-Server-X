@@ -1,0 +1,75 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-discuss"
+description = "Forum and support threads: categories, posts, Markdown, follows, mail, attachments (features forum, support)"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ammonia = "4.2"
+# SPEC section 26.3: the pages are server-rendered with askama templates.
+askama = "0.16"
+# URL-safe base64 for the one-click unsubscribe tokens (SPEC section 26.6).
+base64.workspace = true# SPEC section 26.4: Markdown in, HTML out. `getopts` is the binary-only feature.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# Image decoding and re-encoding (SPEC section 26.8). Only the four
+# formats an upload may be; every other codec stays out of the build.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# The avatar RAM cache (SPEC §26.12, §30 D15): an LRU already in the
+# dependency graph (ovms-auth uses it); no new crate enters the build.
+hashlink = "0.10"
+# The Gravatar fetcher (SPEC §26.12, §30 D15). Already in the dependency
+# graph (ovms-auth, ovms-push); no new crate enters the build.
+reqwest.workspace = true
+# EXIF orientation, read from the upload before it is re-encoded.
+kamadak-exif = "0.6"
+# The HMAC-SHA-256 that signs the unsubscribe tokens (SPEC section 26.6).
+hmac.workspace = true
+# The bounded mail path (SPEC sections 11, 26.6).
+ovms-mail.workspace = true
+ovms-store.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+# The streamed attachment download (SPEC section 26.8, review SCL-06):
+# `ReaderStream` turns the async file into the response body. Already in
+# the dependency graph (tokio's own workspace); no new crate enters the build.
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+# RFC 822 dates of the feeds and W3C datetimes of the sitemap (SPEC §26.14).
+# Already in the dependency graph; no new crate enters the build.
+time = { version = "0.3", default-features = false, features = ["std", "formatting"] }
+axum = { workspace = true, features = ["macros"] }
+http.workspace = true
+serde.workspace = true
+# Multipart bodies (SPEC section 26.8): the crate axum's `Multipart` uses,
+# fed from the already-read bytes.
+multer = "3"
+# Urlencoded bodies: the crate axum and `url` already pull in.
+serde_urlencoded = "0.7"
+# The stream `multer` reads the buffered bytes from.
+futures-util = "0.3"
+ovms-auth.workspace = true
+ovms-core.workspace = true
+ovms-http.workspace = true
+linkify = "0.12.0"
+
+[features]
+# The landing pages (SPEC §15.1, §26.14). Turned on by the `site` feature
+# of `ovms-server-x`; it implies `ovms-http/site`, so the landing head is
+# always available where the crate is compiled with `site`.
+site = ["ovms-http/site"]
+
+[dev-dependencies]
+serde_norway = "0.9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# The mail tests read `discuss_reads.mailed` and the follows through a raw
+# SQLite pool over the same file the stores use.
+sqlx.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

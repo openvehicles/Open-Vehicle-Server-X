@@ -1,0 +1,87 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# ovms-server-x configuration for load runs driven by tools/loadgen.
+#
+# Copy this file next to the release binary, edit [server] data_dir to a
+# scratch directory, then:
+#
+#   target/release/ovms-server-x --config server-load.toml
+#
+# The addresses match tools/loadgen/scenarios/*.toml. Four limits differ
+# from the defaults, all load-test-only settings:
+#
+# - [server] trusted_proxies: the v1 pollers present themselves as distinct
+#   clients with X-Forwarded-For in the RFC 2544 range 198.18.0.0/15, so
+#   the v1 per-address rate limit applies per simulated client as in
+#   production; only a trusted proxy makes the server read that header.
+# - [limits] exempt_cidrs: every loadgen connection comes from 127.0.0.1,
+#   and SPEC section 14 exempts listed CIDRs from the per-address
+#   connection caps (64 concurrent, 20/s).
+# - [limits] login_per_minute: a load-test-only raise. Owner-only
+#   `vehicle.password.reveal` (SPEC section 8.4) forces `setup` to log in
+#   once per user, and the 10k scenarios need ~1,400 users; at the default
+#   10/min that login alone would take hours. Never copy this value to a
+#   production config.
+# - [history] backend "sqlite" (instead of the default "none") so the load
+#   modules' history records are actually stored during a load run; the
+#   history.db lands in the scratch data dir. `ovms-loadgen mariadb
+#   create` rewrites this file with MariaDB backends instead.
+#
+# No other limit is raised; if another limit blocks a load run, report it.
+#
+# The operator may need a higher file-descriptor limit first (`ulimit -n`):
+# the server logs one startup WARN when the limit is below twice the sum
+# of the connection caps (SPEC section 14).
+
+[server]
+
+# EDIT: a scratch directory for load runs, never the repository.
+data_dir = "./data"
+
+# The v1 pollers' X-Forwarded-For is read only from this proxy.
+trusted_proxies = ["127.0.0.1/32"]
+
+[v2]
+
+# MP on a high port. TLS listener not opened.
+listen = "127.0.0.1:16867"
+tls_listen = ""
+
+[mqtt]
+
+# Plain MQTT on a high port for the MQTT modules and apps. TLS listener
+# not opened.
+listen = "127.0.0.1:11883"
+tls_listen = ""
+
+[http]
+
+# HTTP on a high port. HTTPS listener not opened.
+listen = "127.0.0.1:18688"
+tls_listen = ""
+
+[history]
+
+# Load-test-only: store what the modules send, in the scratch dir.
+backend = "sqlite"
+
+[limits]
+
+exempt_cidrs = ["127.0.0.0/8"]
+
+# Load-test-only raise; see the comment at the top of this file.
+login_per_minute = 6000
+
+[log]
+
+level = "info"
+format = "text"
+
+# Load-test-only: the history writer's 10 s rate line (round A15
+# instrumentation) — arrivals by kind against the drain.
+[log.component]
+
+history = "debug"

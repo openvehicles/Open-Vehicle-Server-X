@@ -1,0 +1,1316 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+asyncapi: 3.0.0
+
+info:
+  title: OVMS MQTT (protocol v3 convention)
+  version: 0.1.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  description: |
+    The OVMS v3 topic convention as served by the embedded broker. This file implements SPEC §8.2 and is the single source for MQTT.
+
+    A topic is `ovms/<username>/<vehicleid>/…` unless it is a user-level topic `ovms/<username>/<x>`. `<username>` is the account's canonical name. Examples use user `demo` and vehicle `DEMO`. The metric name `v.b.soc` is the topic path `v/b/soc` (`ovms_utils.cpp:624-638`).
+
+    ## Access control
+
+    Subscribe is allowed only for a filter that starts with the literal `ovms/<canonical-username>/`. `#`, `$SYS/#`, and any other filter are refused in SUBACK. For a principal that is not an admin, a filter whose user level (level 2) is a literal `+` or `#` is refused too. The connection stays up (SPEC §8.2, security review sec0, SEC0-1).
+
+    Publish is allowed under `ovms/<u>/<v>/` when `<v>` is a vehicle owned by `<u>`, and under `ovms/<u>/<x>` when `<x>` is not an existing vehicle id. Any other publish is rejected:
+
+    - Outside the user's tree, the client is disconnected. SPEC §8.2 names MQTT 5 reason `0x87`. MQTT 3.1 and 3.1.1 have no reason code on DISCONNECT; this broker closes those connections. SPEC does not name a 3.1 code.
+    - Under another user's vehicle, or past a limit, the publish is dropped and the connection stays up. It is logged once per session (SPEC §8.2).
+
+    This is stricter than the legacy Mosquitto ACL. `ApiHttpMqapi.pm:167-168` allows any topic whose text starts with `ovms/` plus the username as submitted, plus `/`. It does not check vehicle ownership, and it does not distinguish read from write (D §1.7). A superuser in `[mqtt] superuser` was allowed everything (`ApiHttpMqapi.pm:158-164`). This broker has no superuser.
+
+    A username that differs only in case still authenticates. A topic (publish, subscribe filter, will) that differs from the canonical username or one of the principal's own vehicle ids only in ASCII case is accepted and rewritten to the canonical spelling; deliveries use the spelling the session subscribed with (SPEC §8.2, §9.1). The legacy check uses the submitted spelling (`ApiHttpMqapi.pm:167-168`).
+
+    ## CONNECT
+
+    The password is the account password, or an API key or legacy token with permission `mqtt` or `v3` (SPEC §8.2, §9.2). A JWT is refused. An anonymous CONNECT is refused. The vehicle password is not an MQTT credential (`v3.cpp:1122-1123` reads `password/server.v3`, which is the account secret).
+
+    A client id equal to a vehicle id is accepted only from that vehicle's owner. The firmware's client id defaults to the vehicle id (`ovms_server_v3.cpp:1127-1130`, config `server.v3 clientid`). A client id that is already live for a different user is refused. SPEC §8.2 names MQTT 5 reason `0x85`. On MQTT 3.1 and 3.1.1 the CONNACK code for a rejected identifier is `0x02`, which SPEC §8.2 also names. The same user taking over its own client id is standard MQTT and is logged at WARN.
+
+    Keepalive must be at least 30 s (SPEC §14). The embedded rmqtt acts as follows (spike C6–C8). On MQTT 5 a keepalive below the minimum is clamped and the CONNECT is accepted, and keepalive 0 is refused with `0x88`. On MQTT 3.1 and 3.1.1 a keepalive of 0 or below the minimum is refused with CONNACK `0x03`. The firmware default is 1740 s (`v3.cpp:300`, `:1464`). Topic aliases are 32 in each direction. The maximum packet is 256 KiB. `max_session_expiry_interval` is 0, so a session is not resumed; vehicles resend their metrics (SPEC §14). `cleanSession: true` in the server bindings below describes this server's behaviour: with `max_session_expiry_interval` 0 the server treats every session as clean, whatever the client asks. The firmware's own clean-session flag is not set in this tree (`v3.cpp:110-120` sets only `MG_MQTT_WILL_RETAIN`); SPEC §20 keeps that as an open item. It is unverified here.
+
+    A throttle or an overload is not reported as bad credentials. The CONNACK is `0x03` on MQTT 3.1 and 3.1.1, and `0x88` on MQTT 5 (SPEC §9.2). The firmware treats server-unavailable as a retry and every other CONNACK error as fatal: it stops reconnecting (`v3.cpp:154-167`).
+
+    The listeners accept MQTT 3.1, 3.1.1 and 5 (SPEC §4 decision 7, §5). The module's Mongoose handshake does not name a protocol level in this tree (D §3). Which level the firmware sends is unverified.
+
+    ## Module uplink
+
+    A session is vehicle `V`'s module uplink when its will topic is `ovms/<u>/V/metric/s/v3/connected` and `V` belongs to `<u>`. Any other session is an app. An app may still publish `metric/` for its own vehicles. That updates the store and does not create an uplink (SPEC §8.2).
+
+    The firmware will is payload `no`, retained, QoS 0 (`v3.cpp:115-117`, `:1147-1148`). On a clean loss the will publishes. The server writes `s/v3/connected` = `no` only for an MQTT module that has timed out, with the same retain and QoS. It owns `metric/s/v2/connected` for MP modules (SPEC §7.2).
+
+    The firmware allows an empty `vehicle id` and a `server.v3` `topic.prefix` that replaces the whole prefix (`v3.cpp:1133-1145`). Such a module would publish under `ovms/<u>/metric/…` (a user-level topic, SPEC §8.2) or elsewhere, and it never matches the uplink will rule. This is unsupported: the module must set `vehicle id` and leave `topic.prefix` at its default.
+
+    While an MQTT uplink is up, an MP module session is still accepted. Its metrics are ignored, commands go to MQTT, and the vehicle counts as online through MQTT. When MQTT drops, the MP session becomes the uplink (SPEC §7.2).
+
+    ## Retained storage
+
+    The broker's retained store is the LiveStore. A metric is delivered to a new subscriber as retained QoS 0 with no properties, from one shared system identity. One subscribe returns at most `limits.retained_per_subscribe` (default 5,000) entries. A Message Expiry Interval on a retained publish is accepted and ignored. The listener's `message_expiry_interval` is 30 days so it does not expire the store (SPEC §8.2).
+
+    A metric value is UTF-8, at most 4096 octets, in the firmware `AsString` form: km, km/h, °C, kPa, booleans `yes`/`no` (`ovms_metrics.cpp:2068-2075`), comma-joined vectors. A longer value is cut on a UTF-8 boundary. Each path segment matches `[A-Za-z0-9_-]+`. An empty retained payload deletes the metric. When the module uplink drops, the vehicle's metrics are marked stale and kept. After `metrics.forget_after` (default 7 days) offline, they are deleted (SPEC §7.1).
+
+    Topics outside `…/metric/` are also retained. Their payload maximum is 16 KiB, and a user may have 10,000 of them (SPEC §7.1, §14).
+
+    ## Ingest and projection
+
+    The publish hook is the only path into the core. It calls `apply()` with source `mqtt` (SPEC §8.2). rmqtt runs its `MessagePublish` hook before the publish ACL, so ingest applies the publish ACL itself before it calls `apply()`. A retained metric publish uses topic aliases only when it carries an empty properties object.
+
+    - `metric/…` updates the store whether or not the publish was retained. Subscribers see it as retained.
+    - `notify/info`, `notify/error` and `notify/alert` become a notification `{type, subtype, text, at}`. An error whose text contains `: DMC:` is dropped (SPEC §7.3). Perl's test is `/:\sDMC:/` (`Push.pm:86`).
+    - `notify/data/…` becomes a history record. The record is the payload, not the topic: `<type>,<recordnumber>,<lifetime>,<data>`; the topic gives only the timestamp offset. The firmware publishes it at QoS 2 and waits for PUBREC (`v3.cpp:712-713`, `:864-878`).
+    - `client/<cid>/active` sets app presence. The firmware keeps the peer for 120 s (`v3.cpp:1057`).
+    - `client/<cid>/command/<id>` from an app is audited. On an MQTT uplink the module answers it. On an MP uplink the core runs it and publishes the result on `client/<cid>/response/<id>`.
+    - `client/<cid>/push` registers push. The payload is `pushtype,pushkeytype,token`. An empty payload, `0` or `-` deletes it (SPEC §8.2). Type `mail` is stored unverified and delivered only after the confirmation link (SPEC §11). The firmware has no such topic (D §6 item 7).
+
+    The adapter publishes core changes whose source is not `mqtt`, retained, from the system identity `ovms-server-x`. That write does not announce again. Changes that already came from MQTT are not projected. The server receives `client/ovms-server-x/response/<id>` through the publish hook, not through a subscription (SPEC §8.2).
+
+    ## What the firmware sends
+
+    These rates are the module's, so a server should expect them. They are not server timers.
+
+    After CONNACK the module subscribes at QoS 1 to `client/+/active`, `client/+/command/+`, `client/+/request/metric`, `client/+/request/config` and `client/+/jscommand/+` (`v3.cpp:1152-1156`, `:1708-1714`), then publishes every defined metric, 100 per tick (`queue.sendall`, `v3.cpp:1472`, `:1721`). A full resend repeats every 1200 s (`v3.cpp:1463`, `:1730-1736`). Modified metrics go out every 600 s idle, 5 s when the vehicle is on, 10 s when charging, 10 s when a peer is active, and 60 s when awake (`v3.cpp:1458-1462`, `:1694-1702`). Undefined metrics are not sent (`TransmitMetric` is only called for defined ones). `events.legacy_topic` defaults to true (`v3.cpp:1468`).
+
+defaultContentType: text/plain
+
+servers:
+  mqtt:
+    host: "{host}:1883"
+    protocol: mqtt
+    description: |
+      Plaintext MQTT on 1883 (SPEC §5). The listener accepts PROXY protocol v1 and v2 from `[server] trusted_proxies`. An untrusted peer is recorded as the socket address.
+
+      Protocol levels 3.1, 3.1.1 and 5. CONNECT password is the account password, an API key, or a legacy token with `mqtt` or `v3`. A JWT is refused. Anonymous is refused. The vehicle password is not a credential.
+
+      Username match is case-insensitive. Topics may use the canonical name or a case variant of it, which is rewritten to canonical (SPEC §8.2). Client id equal to a vehicle id is accepted only from that vehicle's owner. A client id live under another user is refused with MQTT 5 `0x85` (MQTT 3.1/3.1.1 CONNACK `0x02`; SPEC §8.2 names `0x85` and `0x02`). Takeover of the same user's own client id is logged at WARN.
+
+      MQTT 3.1 and 3.1.1: keepalive below 30 s, and keepalive 0, are refused with CONNACK `0x03`. MQTT 5: keepalive below 30 s is clamped and accepted, and keepalive 0 is refused with `0x88`. The firmware sends 1740 s by default (`v3.cpp:118`, `:300`). `max_session_expiry_interval` is 0: a CONNECT with session expiry above 0 is accepted, but no session is kept after disconnect. A reconnect gets `session_present` false and nothing is queued while the client is away. Topic aliases: 32 each way. Maximum packet: 256 KiB.
+
+      Throttle and overload answer CONNACK `0x03` (3.1 and 3.1.1) or `0x88` (5), which the firmware treats as "server unavailable" and retries (`v3.cpp:154-158`). Any other error makes the firmware stop reconnecting (`v3.cpp:160-167`).
+
+      A module uplink is identified by will topic `ovms/<u>/<v>/metric/s/v3/connected`, payload `no`, retained, QoS 0 (`v3.cpp:115-117`).
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        cleanSession: true
+        keepAlive: 30
+        sessionExpiryInterval: 0
+        maximumPacketSize: 262144
+        lastWill:
+          topic: ovms/demo/DEMO/metric/s/v3/connected
+          qos: 0
+          retain: true
+          message: "no"
+    security:
+      - $ref: "#/components/securitySchemes/userPassword"
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  mqtts:
+    host: "{host}:8883"
+    protocol: secure-mqtt
+    description: |
+      TLS MQTT on 8883 (SPEC §5). Same protocol levels, CONNECT rules, client-id rules, keepalive floor, session expiry, topic aliases, packet size and throttle CONNACK codes as `mqtt`. One certificate chain from `[tls]`. PROXY v1/v2 from `trusted_proxies` only.
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        cleanSession: true
+        keepAlive: 30
+        sessionExpiryInterval: 0
+        maximumPacketSize: 262144
+        lastWill:
+          topic: ovms/demo/DEMO/metric/s/v3/connected
+          qos: 0
+          retain: true
+          message: "no"
+    security:
+      - $ref: "#/components/securitySchemes/userPassword"
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  mqtt-ws:
+    host: "{host}:6868"
+    protocol: ws
+    pathname: /mqtt
+    description: |
+      MQTT over WebSocket on the plaintext HTTP port. Subprotocol `mqtt`, binary frames (SPEC §5). axum upgrades the request and the byte stream is handed to the broker. Authentication and access rules match `mqtt`. The HTTP listener uses `X-Forwarded-For` from `trusted_proxies`, not PROXY v1/v2.
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        cleanSession: true
+        keepAlive: 30
+        sessionExpiryInterval: 0
+        maximumPacketSize: 262144
+        lastWill:
+          topic: ovms/demo/DEMO/metric/s/v3/connected
+          qos: 0
+          retain: true
+          message: "no"
+    security:
+      - $ref: "#/components/securitySchemes/userPassword"
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  mqtt-wss:
+    host: "{host}:6869"
+    protocol: wss
+    pathname: /mqtt
+    description: |
+      MQTT over WebSocket on the HTTPS port. Same framing and CONNECT rules as `mqtt-ws`.
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        cleanSession: true
+        keepAlive: 30
+        sessionExpiryInterval: 0
+        maximumPacketSize: 262144
+        lastWill:
+          topic: ovms/demo/DEMO/metric/s/v3/connected
+          qos: 0
+          retain: true
+          message: "no"
+    security:
+      - $ref: "#/components/securitySchemes/userPassword"
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+
+channels:
+  metric:
+    address: ovms/{username}/{vehicleid}/metric/{path}
+    title: Metric
+    description: |
+      One metric. The module publishes QoS 0, retained (`v3.cpp:551`, `:554-555`). Payload is `AsString()` with no unit suffix (`v3.cpp:538`). Dots in the metric name are slashes (`ovms_utils.cpp:627-638`).
+
+      The server applies the value with source `mqtt` even when the client did not set retain. Subscribers then see it retained (SPEC §8.2). An empty retained payload deletes it (SPEC §7.1). Path `s/v3/connected` is the module will and the timeout marker. Path `s/v2/connected` is written only by the server, for an MP module.
+
+      A publish from an app for its own vehicle is stored and does not make that session the uplink.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      path:
+        $ref: "#/components/parameters/path"
+    messages:
+      metricValue:
+        $ref: "#/components/messages/metricValue"
+  event:
+    address: ovms/{username}/{vehicleid}/event
+    title: Legacy event
+    description: |
+      Firmware publishes the event name here when `server.v3` `events.legacy_topic` is true, which is the default (`v3.cpp:917-921`, `:1468`). QoS 0, not retained. The server does not put this in the LiveStore. It is delivered to subscribers only.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+    messages:
+      legacyEvent:
+        $ref: "#/components/messages/legacyEvent"
+  eventPath:
+    address: ovms/{username}/{vehicleid}/event/{eventpath}
+    title: Event topic
+    description: |
+      Firmware publishes an empty payload on `event/<name>` with dots turned into slashes, QoS 0, not retained (`v3.cpp:924-928`). The server does not store it. Event names are not restricted to the metric segment charset (see `eventpath`); a publish is refused only if the topic breaks MQTT rules or the access rules above.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      eventpath:
+        $ref: "#/components/parameters/eventpath"
+    messages:
+      eventTopic:
+        $ref: "#/components/messages/eventTopic"
+  notifyInfo:
+    address: ovms/{username}/{vehicleid}/notify/info/{subtype}
+    title: Info notification
+    description: |
+      Module to broker, QoS 1, not retained (`v3.cpp:636-644`). The server makes a notification of type `info` and also delivers the publish to subscribers. For an MP module, the server is the publisher (SPEC §7.3).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      subtype:
+        $ref: "#/components/parameters/subtype"
+    messages:
+      notifyText:
+        $ref: "#/components/messages/notifyText"
+  notifyError:
+    address: ovms/{username}/{vehicleid}/notify/error/{subtype}
+    title: Error notification
+    description: |
+      Module to broker, QoS 1, not retained (`v3.cpp:655-663`). Type `error`. Text that contains `: DMC:` is dropped and not stored (SPEC §7.3, `Push.pm:86`).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      subtype:
+        $ref: "#/components/parameters/subtype"
+    messages:
+      notifyText:
+        $ref: "#/components/messages/notifyText"
+  notifyAlert:
+    address: ovms/{username}/{vehicleid}/notify/alert/{subtype}
+    title: Alert notification
+    description: |
+      Module to broker, QoS 1, not retained (`v3.cpp:674-682`). Type `alert`. Delivered to push registrations as well as subscribers (SPEC §7.3, §11).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      subtype:
+        $ref: "#/components/parameters/subtype"
+    messages:
+      notifyText:
+        $ref: "#/components/messages/notifyText"
+  notifyData:
+    address: ovms/{username}/{vehicleid}/notify/data/{subtype}/{id}/{age}
+    title: History notification
+    description: |
+      Module to broker, QoS 2, not retained (`v3.cpp:692-713`). The payload is the MP history record, cut at the first LF: `<type>,<recordnumber>,<lifetime>,<data>` (for example `*-OVM-DebugCrash,0,2592000,…`; firmware `ovms_notify.cpp:469`, `ovms_boot.cpp:828`). The MP twin sends the same record as `h<id>,<-age>,<msg>` (`v2.cpp:1982-2020`). The topic `{subtype}` is only a routing name (for example `debug/crash`); `{id}` is the notify entry id. `{age}` is negative seconds since the entry was created (`v3.cpp:701`). The module waits for PUBREC, sends PUBREL, and then marks the entry read (`v3.cpp:864-878`).
+
+      The server splits the payload on its first three commas into `type`, `record_number`, `lifetime` and `data`, and stores `{vehicle, type, record_number, timestamp, lifetime, data}` (SPEC §7.5). The timestamp is the server clock plus `{age}` seconds (`{age}` is negative). Expiry is now + (lifetime - `{age}`), as for MP `h` (`ApiV2.pm:1212`). `{subtype}` and `{id}` are not used for storage; `{id}` is only used for the QoS 2 flow. A payload with fewer than four fields is dropped and logged. With `history.backend` `none`, the record is dropped.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      subtype:
+        $ref: "#/components/parameters/subtype"
+      id:
+        $ref: "#/components/parameters/id"
+      age:
+        $ref: "#/components/parameters/age"
+    messages:
+      notifyData:
+        $ref: "#/components/messages/notifyData"
+  clientActive:
+    address: ovms/{username}/{vehicleid}/client/{cid}/active
+    title: App presence
+    description: |
+      An app publishes a non-empty payload other than `0` to say it is watching. The firmware remembers that client id for 120 s and must see a refresh (`v3.cpp:837-842`, `:1057`). An empty payload or `0` removes it. The module subscribes at QoS 1 (`v3.cpp:1712`). The app's own publish QoS is not set by the firmware.
+
+      This drives `s.v3.peers` and the faster update rate (`v3.cpp:1699-1700`). The server records an app peer on interface `mqtt` (SPEC §7.2).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+    messages:
+      active:
+        $ref: "#/components/messages/active"
+  clientCommand:
+    address: ovms/{username}/{vehicleid}/client/{cid}/command/{id}
+    title: Command to the module
+    description: |
+      Payload is console command text. The firmware runs it on a secure shell and answers on `response/{id}` (`v3.cpp:844-847`, `:944-964`). The module subscribes at QoS 1. The publish QoS of an app is not set by the firmware.
+
+      The server audits the command. In logs, the audit, and the command view, the command is stored in full and only the secret value is replaced with `***`. Matching is case-insensitive, after leading whitespace, per line. The console accepts a unique abbreviation of each word (`ovms_command.cpp:200`, `FindUniquePrefix`), so the first word matches `lock`, `unlock`, `valet` or `unvalet` as a prefix, and `config set` matches when the first word is a prefix of `config` and the second a prefix of `set`. For those verbs the value is the second word onward (`lock ***`, `l ***`, `UNL ***`). For `config set` the value is the fifth word onward, so the parameter and instance stay (`config set vehicle id ***`, `conf set password server.v3 ***`); a four-word line hides its fourth word; a line with no value (`lock`, `config set foo`) is unchanged. Whitespace between kept words is kept as typed. Codes `2` and `4` hide the value after the first comma and keep the key (`ovms_server_v2.cpp:465-477`, `:502-514`). Codes `20`–`23`, `40`, `41` and `49` hide the whole parameter (`:680-715`, `:754-755`, `:757-763`, `:783-790`): the PIN, the SMS number and text, the USSD code, the AT command. The code is always kept (`C40,***`). Code `24` (a button index) is not secret and stays. Audit text is limited to 512 characters; log lines cut redacted peer text at 128 characters (SPEC §13). (SPEC §7.4). When the uplink is MQTT, the module answers directly. When the uplink is MP, the core runs the command and publishes the result itself (SPEC §8.2). A code command is translated to console text first (`docs/api/mp-v2.asyncapi.yaml`). Code 7 is its own text. A code with no verified text is answered `c<code>,3` and is not published. When the vehicle has no module uplink (neither MQTT nor MP), the command is not queued and not published: the server answers at once on `client/<cid>/response/<id>` with the text `ERROR: vehicle offline`. This follows the `ERROR: ` prefix this contract uses for a failure on `jscommand` responses, because a response topic carries text and not a `c<code>,<result>` line. The same rule gives MP `c<code>,1` and HTTP v2 `409` `vehicle_offline`. SPEC §7.4 sets this text. Commanding needs a session that may command: an account-password session, or an API key with `command` permission in addition to `mqtt`. Otherwise the server answers `ERROR: forbidden` on the response topic (SPEC §8.2).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+      id:
+        $ref: "#/components/parameters/id"
+    messages:
+      commandText:
+        $ref: "#/components/messages/commandText"
+  clientResponse:
+    address: ovms/{username}/{vehicleid}/client/{cid}/response/{id}
+    title: Command response
+    description: |
+      The module publishes the shell output at QoS 1, not retained (`v3.cpp:958-964`). When the uplink is MP, the server publishes this topic with the command result. The server reads `client/ovms-server-x/response/{id}` from the publish hook (SPEC §8.2).
+
+      The server itself publishes these texts here when it cannot run an app command: `ERROR: vehicle offline`, `ERROR: forbidden` (the session may not command), `ERROR: invalid id`, `ERROR: duplicate id`, `ERROR: rate limited`, `ERROR: queue full` and `ERROR: expired` (no module response within the command timeout). They are upper-case `ERROR: `; firmware's own failures print `Error: …` (mixed case). When the uplink is MQTT, a code command whose response text begins `Error:` is result 1 for an MP app, otherwise 0; text commands are always 0 (SPEC §7.4).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+      id:
+        $ref: "#/components/parameters/id"
+    messages:
+      commandOutput:
+        $ref: "#/components/messages/commandOutput"
+  clientJsCommand:
+    address: ovms/{username}/{vehicleid}/client/{cid}/jscommand/{id}
+    title: JavaScript command
+    description: |
+      Payload is JavaScript source. The firmware queues a Duktape job (`v3.cpp:849-852`, `:968-1000`). The module subscribes at QoS 1. SPEC §8.2 does not list this topic in the ingest rules, and it does not define an MP translation. The broker delivers it to an MQTT module. The core does not run it.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+      id:
+        $ref: "#/components/parameters/id"
+    messages:
+      jsSource:
+        $ref: "#/components/messages/jsSource"
+  clientJsResponse:
+    address: ovms/{username}/{vehicleid}/client/{cid}/jsresponse/{id}
+    title: JavaScript response
+    description: |
+      The module publishes the script output, or `ERROR: …`, at QoS 1 (`v3.cpp:1011`, `:1034-1035`). Not retained. The server delivers it to subscribers and does not store it.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+      id:
+        $ref: "#/components/parameters/id"
+    messages:
+      jsOutput:
+        $ref: "#/components/messages/jsOutput"
+  clientRequestMetric:
+    address: ovms/{username}/{vehicleid}/client/{cid}/request/metric
+    title: Metric request
+    description: |
+      Payload is an include filter (`*`, `prefix*`). The firmware republishes each matching defined metric (`v3.cpp:854-858`, `:1896-1910`). Subscription QoS is 1. The app publish QoS is not set by the firmware. The server does not invent metrics in response; the module does.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+    messages:
+      metricFilter:
+        $ref: "#/components/messages/metricFilter"
+  clientRequestConfig:
+    address: ovms/{username}/{vehicleid}/client/{cid}/request/config
+    title: Config request
+    description: |
+      Payload is `<param>/<instance>`. The firmware reads that config value and publishes `client/<cid>/config/…` (`v3.cpp:859-860`, `:1915-1942`). Subscription QoS is 1. SPEC §8.2 does not ingest this topic. The broker delivers it to the module.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+    messages:
+      configRequest:
+        $ref: "#/components/messages/configRequest"
+  clientConfig:
+    address: ovms/{username}/{vehicleid}/client/{cid}/config/{param}/{instance}
+    title: Config value
+    description: |
+      The module publishes the config value at QoS 0, not retained (`v3.cpp:1937-1942`). Dots in the parameter and instance become slashes. The server delivers it and does not store it as a metric.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+      param:
+        $ref: "#/components/parameters/param"
+      instance:
+        $ref: "#/components/parameters/instance"
+    messages:
+      configValue:
+        $ref: "#/components/messages/configValue"
+  serverActive:
+    address: ovms/{username}/{vehicleid}/client/ovms-server-x/active
+    title: Server watching
+    description: |
+      While at least one non-MQTT app peer is attached and the uplink is MQTT, the server publishes `1` at least every 60 s, and `0` when the last such peer leaves (SPEC §7.2). The firmware treats any client id, including `ovms-server-x`, as a peer for 120 s (`v3.cpp:1057`). SPEC §8.2 sets QoS 1 and no retain for this topic, so a stale `1` does not survive the server, and a single lost packet does not drop the presence (the firmware subscribes at QoS 1, `v3.cpp:1150-1156`, and keeps a peer for 120 s).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+    messages:
+      active:
+        $ref: "#/components/messages/active"
+  serverRequestMetric:
+    address: ovms/{username}/{vehicleid}/client/ovms-server-x/request/metric
+    title: Server metric request
+    description: |
+      On the first attach of a non-MQTT app peer, the server publishes `*` so the module sends every metric (SPEC §7.2, firmware filter at `v3.cpp:1896-1910`). SPEC §8.2 sets QoS 0 and no retain for this topic.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+    messages:
+      metricFilter:
+        $ref: "#/components/messages/metricFilter"
+  serverCommand:
+    address: ovms/{username}/{vehicleid}/client/ovms-server-x/command/{id}
+    title: Server command
+    description: |
+      A text command from another interface, while the uplink is MQTT, is published here (SPEC §7.4). The module's subscription `client/+/command/+` includes this client id (`v3.cpp:1153`). The payload is console text. `{id}` correlates the reply on `client/ovms-server-x/response/{id}`.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      id:
+        $ref: "#/components/parameters/id"
+    messages:
+      commandText:
+        $ref: "#/components/messages/commandText"
+  serverResponse:
+    address: ovms/{username}/{vehicleid}/client/ovms-server-x/response/{id}
+    title: Reply to a server command
+    description: |
+      The module answers a server command here, QoS 1, not retained, the same way it answers any other client (`v3.cpp:958-964`). The server takes the payload from the publish hook and does not subscribe (SPEC §8.2).
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      id:
+        $ref: "#/components/parameters/id"
+    messages:
+      commandOutput:
+        $ref: "#/components/messages/commandOutput"
+  clientPush:
+    address: ovms/{username}/{vehicleid}/client/{cid}/push
+    title: Push registration
+    description: |
+      Server extension. Not published or read by the firmware (D §6 item 7). Payload `pushtype,pushkeytype,token` registers push for this vehicle (SPEC §8.2, §11). An empty payload, `0` or `-` deletes that client id's registration. The push type is compared without regard to case. A registration of type `mail` is stored unverified and gets the one-use confirmation mail of `vehicle.push.create` (same budgets, `limits.push_confirm_per_hour`); nothing is delivered to the address until its confirmation link is used (SPEC §8.2, §11, security review sec0, SEC0-2, SEC0-3). There is no QoS in the firmware. SPEC §8.2 sets QoS 1 and no retain for this topic, so a registration is not replayed as a retained message.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      vehicleid:
+        $ref: "#/components/parameters/vehicleid"
+      cid:
+        $ref: "#/components/parameters/cid"
+    messages:
+      pushRegistration:
+        $ref: "#/components/messages/pushRegistration"
+  userTopic:
+    address: ovms/{username}/{x}
+    title: User-level topic
+    description: |
+      A topic under the user that is not `ovms/<u>/<vehicleid>/…` for any existing vehicle id. Home Assistant discovery is the example SPEC gives (SPEC §8.2). The broker retains it. The payload maximum is 16 KiB, and the user may have 10,000 such topics (SPEC §7.1, §14). The core does not interpret the payload. QoS is the client's. This contract does not force a QoS.
+    servers:
+      - $ref: "#/servers/mqtt"
+      - $ref: "#/servers/mqtts"
+      - $ref: "#/servers/mqtt-ws"
+      - $ref: "#/servers/mqtt-wss"
+    parameters:
+      username:
+        $ref: "#/components/parameters/username"
+      x:
+        $ref: "#/components/parameters/x"
+    messages:
+      userPayload:
+        $ref: "#/components/messages/userPayload"
+
+operations:
+  receiveMetric:
+    action: receive
+    title: Ingest a metric
+    description: |
+      A module or an app publishes a metric. The server calls `apply()` with source `mqtt`.
+    channel:
+      $ref: "#/channels/metric"
+    messages:
+      - $ref: "#/channels/metric/messages/metricValue"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: true
+  sendMetric:
+    action: send
+    title: Deliver a metric
+    description: |
+      The broker delivers the metric, including the retained copy, to subscribers. Server projections of non-MQTT changes use the same retained QoS 0 form.
+    channel:
+      $ref: "#/channels/metric"
+    messages:
+      - $ref: "#/channels/metric/messages/metricValue"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: true
+  receiveEvent:
+    action: receive
+    title: Receive a legacy event
+    description: The module publishes an event name. The server does not store it.
+    channel:
+      $ref: "#/channels/event"
+    messages:
+      - $ref: "#/channels/event/messages/legacyEvent"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  sendEvent:
+    action: send
+    title: Deliver a legacy event
+    description: The broker delivers the event name to subscribers.
+    channel:
+      $ref: "#/channels/event"
+    messages:
+      - $ref: "#/channels/event/messages/legacyEvent"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  receiveEventPath:
+    action: receive
+    title: Receive an event topic
+    description: The module publishes an empty payload on the event's topic.
+    channel:
+      $ref: "#/channels/eventPath"
+    messages:
+      - $ref: "#/channels/eventPath/messages/eventTopic"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  sendEventPath:
+    action: send
+    title: Deliver an event topic
+    description: The broker delivers the empty event publish to subscribers.
+    channel:
+      $ref: "#/channels/eventPath"
+    messages:
+      - $ref: "#/channels/eventPath/messages/eventTopic"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  receiveNotifyInfo:
+    action: receive
+    title: Ingest an info notification
+    description: The module, or the server on behalf of an MP module, publishes info text.
+    channel:
+      $ref: "#/channels/notifyInfo"
+    messages:
+      - $ref: "#/channels/notifyInfo/messages/notifyText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  sendNotifyInfo:
+    action: send
+    title: Deliver an info notification
+    description: Subscribers receive the info text. Push is also attempted (SPEC §11).
+    channel:
+      $ref: "#/channels/notifyInfo"
+    messages:
+      - $ref: "#/channels/notifyInfo/messages/notifyText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveNotifyError:
+    action: receive
+    title: Ingest an error notification
+    description: "The module publishes error text. Text containing `: DMC:` is dropped."
+    channel:
+      $ref: "#/channels/notifyError"
+    messages:
+      - $ref: "#/channels/notifyError/messages/notifyText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  sendNotifyError:
+    action: send
+    title: Deliver an error notification
+    description: Subscribers receive an error that was not filtered out.
+    channel:
+      $ref: "#/channels/notifyError"
+    messages:
+      - $ref: "#/channels/notifyError/messages/notifyText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveNotifyAlert:
+    action: receive
+    title: Ingest an alert
+    description: The module publishes alert text.
+    channel:
+      $ref: "#/channels/notifyAlert"
+    messages:
+      - $ref: "#/channels/notifyAlert/messages/notifyText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  sendNotifyAlert:
+    action: send
+    title: Deliver an alert
+    description: Subscribers and push registrations receive the alert.
+    channel:
+      $ref: "#/channels/notifyAlert"
+    messages:
+      - $ref: "#/channels/notifyAlert/messages/notifyText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveNotifyData:
+    action: receive
+    title: Ingest a history notification
+    description: The module publishes a data record at QoS 2. The server writes history.
+    channel:
+      $ref: "#/channels/notifyData"
+    messages:
+      - $ref: "#/channels/notifyData/messages/notifyData"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 2
+        retain: false
+  sendNotifyData:
+    action: send
+    title: Deliver a history notification
+    description: Subscribers receive the data payload. The module completes its own QoS 2 handshake with the broker.
+    channel:
+      $ref: "#/channels/notifyData"
+    messages:
+      - $ref: "#/channels/notifyData/messages/notifyData"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 2
+        retain: false
+  receiveClientActive:
+    action: receive
+    title: Receive app presence
+    description: An app publishes `active`. The firmware's publish QoS is not specified. The module's subscription is QoS 1.
+    channel:
+      $ref: "#/channels/clientActive"
+    messages:
+      - $ref: "#/channels/clientActive/messages/active"
+  sendClientActive:
+    action: send
+    title: Deliver app presence
+    description: The broker delivers `active` to the module at the subscription QoS, which the firmware sets to 1.
+    channel:
+      $ref: "#/channels/clientActive"
+    messages:
+      - $ref: "#/channels/clientActive/messages/active"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveClientCommand:
+    action: receive
+    title: Receive a command
+    description: An app publishes console text. The server audits it and, on an MP uplink, runs it.
+    channel:
+      $ref: "#/channels/clientCommand"
+    messages:
+      - $ref: "#/channels/clientCommand/messages/commandText"
+  sendClientCommand:
+    action: send
+    title: Deliver a command
+    description: The broker delivers the command to the module. The firmware subscription is QoS 1.
+    channel:
+      $ref: "#/channels/clientCommand"
+    messages:
+      - $ref: "#/channels/clientCommand/messages/commandText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveClientResponse:
+    action: receive
+    title: Receive a command response
+    description: The module publishes shell output. On an MP uplink this publish is the server's.
+    channel:
+      $ref: "#/channels/clientResponse"
+    messages:
+      - $ref: "#/channels/clientResponse/messages/commandOutput"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  sendClientResponse:
+    action: send
+    title: Deliver a command response
+    description: The app that used `{cid}` and `{id}` receives the output.
+    channel:
+      $ref: "#/channels/clientResponse"
+    messages:
+      - $ref: "#/channels/clientResponse/messages/commandOutput"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveJsCommand:
+    action: receive
+    title: Receive JavaScript
+    description: An app publishes script source. The core does not run it.
+    channel:
+      $ref: "#/channels/clientJsCommand"
+    messages:
+      - $ref: "#/channels/clientJsCommand/messages/jsSource"
+  sendJsCommand:
+    action: send
+    title: Deliver JavaScript
+    description: The broker delivers the script to the module at subscription QoS 1.
+    channel:
+      $ref: "#/channels/clientJsCommand"
+    messages:
+      - $ref: "#/channels/clientJsCommand/messages/jsSource"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveJsResponse:
+    action: receive
+    title: Receive JavaScript output
+    description: The module publishes script output or an ERROR line.
+    channel:
+      $ref: "#/channels/clientJsResponse"
+    messages:
+      - $ref: "#/channels/clientJsResponse/messages/jsOutput"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  sendJsResponse:
+    action: send
+    title: Deliver JavaScript output
+    description: The broker delivers the script output to subscribers.
+    channel:
+      $ref: "#/channels/clientJsResponse"
+    messages:
+      - $ref: "#/channels/clientJsResponse/messages/jsOutput"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveRequestMetric:
+    action: receive
+    title: Receive a metric request
+    description: An app asks the module to republish metrics. The server does not answer this itself.
+    channel:
+      $ref: "#/channels/clientRequestMetric"
+    messages:
+      - $ref: "#/channels/clientRequestMetric/messages/metricFilter"
+  sendRequestMetric:
+    action: send
+    title: Deliver a metric request
+    description: The broker delivers the filter to the module at subscription QoS 1.
+    channel:
+      $ref: "#/channels/clientRequestMetric"
+    messages:
+      - $ref: "#/channels/clientRequestMetric/messages/metricFilter"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveRequestConfig:
+    action: receive
+    title: Receive a config request
+    description: An app asks the module for one config value. The core does not answer it.
+    channel:
+      $ref: "#/channels/clientRequestConfig"
+    messages:
+      - $ref: "#/channels/clientRequestConfig/messages/configRequest"
+  sendRequestConfig:
+    action: send
+    title: Deliver a config request
+    description: The broker delivers the request to the module at subscription QoS 1.
+    channel:
+      $ref: "#/channels/clientRequestConfig"
+    messages:
+      - $ref: "#/channels/clientRequestConfig/messages/configRequest"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveConfig:
+    action: receive
+    title: Receive a config value
+    description: The module publishes one config value.
+    channel:
+      $ref: "#/channels/clientConfig"
+    messages:
+      - $ref: "#/channels/clientConfig/messages/configValue"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  sendConfig:
+    action: send
+    title: Deliver a config value
+    description: The broker delivers the config value to subscribers.
+    channel:
+      $ref: "#/channels/clientConfig"
+    messages:
+      - $ref: "#/channels/clientConfig/messages/configValue"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  sendServerActive:
+    action: send
+    title: Tell the module the server is watching
+    description: |
+      The server publishes `1` or `0` on `client/ovms-server-x/active`. QoS 1, not retained. SPEC §8.2 sets those flags (QoS 1, not retained), as on `serverActive`.
+    channel:
+      $ref: "#/channels/serverActive"
+    messages:
+      - $ref: "#/channels/serverActive/messages/active"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  sendServerRequestMetric:
+    action: send
+    title: Ask the module for every metric
+    description: The server publishes `*` once when the first non-MQTT app peer attaches.
+    channel:
+      $ref: "#/channels/serverRequestMetric"
+    messages:
+      - $ref: "#/channels/serverRequestMetric/messages/metricFilter"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 0
+        retain: false
+  sendServerCommand:
+    action: send
+    title: Send a command to the MQTT module
+    description: The server publishes console text for a command that arrived on another interface.
+    channel:
+      $ref: "#/channels/serverCommand"
+    messages:
+      - $ref: "#/channels/serverCommand/messages/commandText"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveServerResponse:
+    action: receive
+    title: Receive the module's reply to the server
+    description: The publish hook reads this response. The server does not subscribe.
+    channel:
+      $ref: "#/channels/serverResponse"
+    messages:
+      - $ref: "#/channels/serverResponse/messages/commandOutput"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receivePush:
+    action: receive
+    title: Register or delete push
+    description: An app publishes a push registration, or deletes it with an empty payload, `0` or `-`.
+    channel:
+      $ref: "#/channels/clientPush"
+    messages:
+      - $ref: "#/channels/clientPush/messages/pushRegistration"
+    bindings:
+      mqtt:
+        bindingVersion: "0.2.0"
+        qos: 1
+        retain: false
+  receiveUserTopic:
+    action: receive
+    title: Store a user-level publish
+    description: A client publishes under its own username, outside any vehicle id. The broker retains it and the core ignores the payload.
+    channel:
+      $ref: "#/channels/userTopic"
+    messages:
+      - $ref: "#/channels/userTopic/messages/userPayload"
+  sendUserTopic:
+    action: send
+    title: Deliver a user-level topic
+    description: Subscribers under the same canonical username receive the retained payload.
+    channel:
+      $ref: "#/channels/userTopic"
+    messages:
+      - $ref: "#/channels/userTopic/messages/userPayload"
+
+components:
+  securitySchemes:
+    userPassword:
+      type: userPassword
+      description: |
+        CONNECT username is the account name. CONNECT password is the account password, an API key (`ovk_<id>_<secret>`), or a legacy token whose permit maps to `mqtt` (SPEC §9.2). A JWT is refused. An empty username or password is refused. The vehicle password is not accepted.
+  parameters:
+    username:
+      description: |
+        Canonical account name. CONNECT may match any case. Stored data uses the canonical spelling (SPEC §9.1); a session may use an ASCII case variant of its own name, which is rewritten (SPEC §8.2). It follows the Drupal 7 username rule (SPEC §9.1): a space, `@`, `'` and non-ASCII are written as they are in the topic, and `+` is written `%2B` (SPEC §7.1); the server reads `%2B` back to `+`.
+      examples:
+        - demo
+    vehicleid:
+      description: |
+        Vehicle id owned by `{username}`. The firmware copies `vehicle` `id` into the prefix (`v3.cpp:1120`, `:1140-1143`). A session may use an ASCII case variant of its own vehicle id, which is rewritten to the canonical id (SPEC §8.2). It is 1 to 32 characters with no whitespace, `,`, `/`, `+`, `#` or control character (SPEC §9.1), so it needs no encoding.
+      examples:
+        - DEMO
+    path:
+      description: |
+        Remainder of a metric name. Each segment matches `[A-Za-z0-9_-]+`, and segments are separated by `/`. The firmware only replaces `.` with `/` and does not check the other characters (`ovms_utils.cpp:634-636`). This server refuses a segment outside that set on `metric/` (SPEC §7.1).
+      examples:
+        - v/b/soc
+        - s/v3/connected
+    eventpath:
+      description: |
+        Remainder of an event name. Segments are separated by `/` and are non-empty. The firmware only replaces `.` with `/` (`v3.cpp:924-928`). The `metric/` character restriction does not apply to events, so legitimate event names are not refused. The server does not store them.
+      examples:
+        - vehicle/charge/start
+    cid:
+      description: |
+        Client id of an app, as the module parses the topic (`v3.cpp:834`). It matches `^[A-Za-z0-9._-]{1,128}$`. The server's own id is the fixed string `ovms-server-x`, on the server channels, not this parameter.
+      examples:
+        - demo-phone
+    id:
+      description: |
+        Correlation id. For a command or script it is chosen by the sender and echoed in the response topic (`v3.cpp:846`, `:961`). For `notify/data` it is the firmware notify entry id (`v3.cpp:698`). It matches `^[A-Za-z0-9._-]{1,64}$`.
+      examples:
+        - "1"
+    subtype:
+      description: |
+        Notification subtype. Dots in the firmware subtype become slashes (`v3.cpp:638`). Each segment matches `[A-Za-z0-9_-]+`. The server uses `-` for an MP module notification (no subtype) and for an invalid subtype (SPEC §7.3).
+      examples:
+        - charge
+        - server/v3/auth/failure
+    age:
+      description: |
+        Negative age in seconds, as the firmware appends it (`v3.cpp:701`). Zero is allowed when the entry was just created. The text matches `^(0|-[0-9]+)$`.
+      examples:
+        - "-12"
+    param:
+      description: |
+        Config parameter name. The firmware replaces dots with slashes (`v3.cpp:1939`). Each segment matches `[A-Za-z0-9_-]+`.
+      examples:
+        - vehicle
+    instance:
+      description: |
+        Config instance name, with dots turned into slashes (`v3.cpp:1939`). Each segment matches `[A-Za-z0-9_-]+`.
+      examples:
+        - units/distance
+    x:
+      description: |
+        The rest of a user-level topic, including further slashes. It must not be an existing vehicle id (SPEC §8.2).
+      examples:
+        - homeassistant/sensor/demo_soc/config
+  messages:
+    metricValue:
+      name: metricValue
+      title: Metric value
+      contentType: text/plain
+      description: |
+        UTF-8 `AsString` text, at most 4096 octets. Booleans are `yes` or `no` (`ovms_metrics.cpp:2072-2075`). Distances are kilometres, speeds km/h, temperatures °C, pressures kPa. An empty string deletes the metric. `s/v3/connected` is `yes` while the module session is up and `no` on the will or on timeout. `s/v2/connected` is `yes` or `no` and is written only by the server.
+      payload:
+        type: string
+        description: The metric text, or empty to delete.
+        examples:
+          - "80"
+          - "yes"
+          - "no"
+    legacyEvent:
+      name: legacyEvent
+      title: Legacy event name
+      contentType: text/plain
+      description: |
+        The event name, for example `vehicle.charge.start` (`v3.cpp:920-921`). Published only when `events.legacy_topic` is true.
+      payload:
+        type: string
+        description: Event name, with dots still in the payload.
+        examples:
+          - vehicle.charge.start
+    eventTopic:
+      name: eventTopic
+      title: Empty event payload
+      contentType: text/plain
+      description: |
+        Empty payload. The event name is the topic (`v3.cpp:927-928`).
+      payload:
+        type: string
+        description: Empty string.
+        examples:
+          - ""
+    notifyText:
+      name: notifyText
+      title: Notification text
+      contentType: text/plain
+      description: |
+        Notification body (`v3.cpp:640`). For `notify/error`, a body containing `: DMC:` is dropped.
+      payload:
+        type: string
+        description: Notification text.
+        examples:
+          - Charge started
+    notifyData:
+      name: notifyData
+      title: History data
+      contentType: text/plain
+      description: |
+        The MP history record `<type>,<recordnumber>,<lifetime>,<data>`, with the first LF and everything after it removed (`v3.cpp:703-707`, `ovms_notify.cpp:469`). QoS 2.
+      payload:
+        type: string
+        description: One history record line, `<type>,<recordnumber>,<lifetime>,<data>`.
+        examples:
+          - "*-OVM-Utilisation,1,86400,2026-12-12,12"
+    active:
+      name: active
+      title: Presence flag
+      contentType: text/plain
+      description: |
+        Any payload other than empty or `0` means the client is watching. Empty or `0` means it has gone (`v3.cpp:839-842`). The server publishes `1` and `0` on its own topic.
+      payload:
+        type: string
+        description: Presence token.
+        examples:
+          - "1"
+          - "0"
+    commandText:
+      name: commandText
+      title: Console command
+      contentType: text/plain
+      description: |
+        Console command text, including a translated MP code (`v3.cpp:950`). Not JSON.
+      payload:
+        type: string
+        description: One console command.
+        examples:
+          - stat
+    commandOutput:
+      name: commandOutput
+      title: Command output
+      contentType: text/plain
+      description: |
+        Shell output, which may contain newlines (`v3.cpp:952-964`).
+      payload:
+        type: string
+        description: Command output text.
+        examples:
+          - "SOC: 80%"
+    jsSource:
+      name: jsSource
+      title: JavaScript source
+      contentType: text/plain
+      description: |
+        Script source passed to Duktape (`v3.cpp:983`).
+      payload:
+        type: string
+        description: JavaScript source.
+        examples:
+          - "JSON.stringify(OvmsMetrics.GetValues())"
+    jsOutput:
+      name: jsOutput
+      title: JavaScript output
+      contentType: text/plain
+      description: |
+        Script output, or a string that starts with `ERROR: ` when the firmware cannot run it (`v3.cpp:971`, `:1034`).
+      payload:
+        type: string
+        description: Script output or an ERROR line.
+        examples:
+          - "ERROR: No JavaScript support in firmware"
+    metricFilter:
+      name: metricFilter
+      title: Metric include filter
+      contentType: text/plain
+      description: |
+        Include patterns, one filter string. `*` matches every defined metric (`v3.cpp:1896-1910`). The server sends `*` on first attach.
+      payload:
+        type: string
+        description: IdFilter include text.
+        examples:
+          - "*"
+          - "v.b.*"
+    configRequest:
+      name: configRequest
+      title: Config request
+      contentType: text/plain
+      description: |
+        `<param>/<instance>` with a single slash separating them (`v3.cpp:1926-1930`).
+      payload:
+        type: string
+        description: Parameter, a slash, and the instance.
+        examples:
+          - vehicle/units.distance
+    configValue:
+      name: configValue
+      title: Config value
+      contentType: text/plain
+      description: |
+        The stored config value (`v3.cpp:1932`, `:1941`). QoS 0, not retained.
+      payload:
+        type: string
+        description: Config value text.
+        examples:
+          - K
+    pushRegistration:
+      name: pushRegistration
+      title: Push registration
+      contentType: text/plain
+      description: |
+        `pushtype,pushkeytype,token`, or empty, `0` or `-` to delete (SPEC §8.2). The firmware does not define this payload.
+      payload:
+        type: string
+        description: Registration triple, or a deletion token.
+        examples:
+          - apns,production,00112233445566778899aabbccddeeff
+          - "-"
+    userPayload:
+      name: userPayload
+      title: User-level payload
+      contentType: text/plain
+      description: |
+        Opaque retained text, at most 16 KiB. The example is not a Home Assistant document; it is only a short marker.
+      payload:
+        type: string
+        description: Opaque UTF-8 text.
+        examples:
+          - demo

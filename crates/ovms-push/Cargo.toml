@@ -1,0 +1,33 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-push"
+description = "Push delivery: APNS, FCM, Expo and mail, the queue and the hub"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+arc-swap.workspace = true
+http.workspace = true
+ovms-core.workspace = true
+ovms-mail.workspace = true
+ovms-store.workspace = true
+ovms-auth.workspace = true
+parking_lot.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+ring.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+ring.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

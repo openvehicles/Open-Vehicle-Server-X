@@ -1,0 +1,119 @@
+# ovms-server-x systemd unit (stage 4 hardening, SPEC revision 5).
+#
+# Choices:
+# - A fixed system user, not DynamicUser. The server must read its TLS key
+#   and config from /etc/ovms-server-x/. With DynamicUser=yes the service
+#   runs under an ephemeral UID, so a root-created 0600 key is unreadable,
+#   and relaxing the mode is no way out either: the server WARNs on any
+#   secret file that is group- or other-readable (mode & 0o044,
+#   crates/ovms-server-x/src/config.rs, loose_secret), so root:group 0640
+#   fails too. Running as a fixed user that owns the secrets keeps them at
+#   0600 and readable. Create the account once as root:
+#       useradd --system --no-create-home --shell /usr/sbin/nologin ovms-server-x
+#   and keep /etc/ovms-server-x/ (config, TLS chain and key) owned by
+#   ovms-server-x:ovms-server-x with mode 0600 on the files.
+# - StateDirectory pins a stable /var/lib/ovms-server-x, created and chowned
+#   to User=/Group= by systemd; both WorkingDirectory and ReadWritePaths
+#   point there, so the server's data_dir (SPEC 12, default ./data relative
+#   to the working directory) resolves inside the state directory and stays
+#   writable under ProtectSystem=strict.
+# - LimitNOFILE=65536. At startup the server compares the file-descriptor
+#   limit against 2 x the sum of the connection caps (2 x (6000 + 6000 +
+#   1500 + 1000) = 29000 by default, SPEC 14; crates/ovms-server-x/src/
+#   server.rs log_fd_limit) and WARNs when the limit is lower. 65536 leaves
+#   headroom above that for operator-raised caps.
+# - ProtectSystem=strict mounts the whole file system read-only except the
+#   paths in ReadWritePaths; ProtectHome=yes hides /home, /root and /run/user;
+#   PrivateTmp=yes gives the process a private /tmp; NoNewPrivileges=yes
+#   forbids gaining new privileges (setuid, file capabilities).
+# - ProtectSystem=strict mounts the whole file system read-only except the
+#   paths in ReadWritePaths; ProtectHome=yes hides /home, /root and /run/user;
+#   PrivateTmp=yes gives the process a private /tmp; NoNewPrivileges=yes
+#   forbids gaining new privileges (setuid, file capabilities).
+# - RestrictAddressFamilies allows only the families the listeners need:
+#   IPv4, IPv6 and the Unix domain (journald, internal sockets).
+# - The rest of the hardening set: UMask=0077 keeps every file the server
+#   creates (data/, data.key, jwt.key, ovms.db) private no matter the
+#   umask of the service manager; the kernel and control-group knobs are
+#   read-only (ProtectKernelTunables/Modules/Logs, ProtectControlGroups);
+#   PrivateDevices=yes drops device access the server does not use;
+#   RestrictNamespaces, RestrictRealtime, LockPersonality and
+#   MemoryDenyWriteExecute close the namespace, scheduling, ABI and W^X
+#   doors (the server has no JIT, so W^X is expected to work - test it);
+#   SystemCallArchitectures=native plus SystemCallFilter=@system-service
+#   with @privileged and @resources subtracted limits the syscall surface.
+#   The allowlist keeps the bind/listen/epoll/file calls the listeners and
+#   the SQLite store need and the signal call ExecReload uses; exercise a
+#   live SIGHUP reload and a start on a real systemd host before deploying.
+# - No CapabilityBoundingSet is granted. Every default port (MP 6867, TLS MP
+#   6870, HTTP 6868, HTTPS 6869, MQTT 1883, TLS MQTT 8883 - SPEC 5) is above
+#   1024, so CAP_NET_BIND_SERVICE is not needed. If you move a listener
+#   below 1024, uncomment these two lines:
+#     CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+#     AmbientCapabilities=CAP_NET_BIND_SERVICE
+#   The seccomp allowlist below already permits bind(2) on any port; a
+#   granted CAP_NET_BIND_SERVICE keeps working under it.
+# - Reload is SIGHUP (SPEC 12): ExecReload sends it to the main process.
+#   There is no PID file; systemd tracks the main PID itself.
+# - ExecStart passes the config file explicitly. Single-level file keys can
+#   be overridden per unit with OVMS_<SECTION>__<KEY> environment variables
+#   (SPEC 12); see the commented Environment= example below.
+
+[Unit]
+Description=OVMS server (ovms-server-x)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ovms-server-x
+Group=ovms-server-x
+ExecStart=/usr/local/bin/ovms-server-x --config /etc/ovms-server-x/ovms-server-x.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+# Example overrides (single-level keys only; SPEC 12). Uncomment to use.
+# The data_dir override keeps the default ./data relative to the state
+# directory, matching WorkingDirectory and ReadWritePaths above.
+#Environment=OVMS_SERVER__DATA_DIR=/var/lib/ovms-server-x/data
+#Environment=OVMS_LOG__LEVEL=info
+
+# 2 x the default connection caps (2 x 28500) must fit; SPEC 14.
+LimitNOFILE=65536
+# MemoryMax (SPEC 14, 27; D32): about 74 KB of RAM per connection at the
+# default caps (MP 12000, MQTT 12000, HTTP 1500, WS 3000 - about 28500
+# connections) plus the in-process caches (the gravatar cache, at most
+# 64 MiB, and the global WebSocket outbound cap, 512 MiB): about 2.1 GiB + 0.6 GiB, so
+# 4G leaves headroom at the full caps. When the service passes
+# the limit the kernel kills it and Restart=on-failure above starts it
+# again after RestartSec. If you raise the connection caps, raise the
+# limit the same way (sudo systemctl edit ovms-server-x) at about 74 KB
+# per allowed connection on top of the caches.
+MemoryMax=4G
+StateDirectory=ovms-server-x
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/ovms-server-x
+ReadWritePaths=/var/lib/ovms-server-x
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,46 @@
+<!--
+  Copyright (C) 2026 Open Vehicles Limited.
+  SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+  Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+-->
+
+{#- One ticket (SPEC section 26.5): the posts, the reply form and the close
+  button. Event posts render through event.html. -#}
+{% import "support/event.html" as event %}
+{% macro page(title, posts, vehicle, can_reply, can_close, locked, action, message) %}
+<article class="ticket">
+  <h1>{{ title }}</h1>
+  {%- if let Some(vehicle) = vehicle %}
+  <p class="vehicle">Vehicle {{ vehicle.id }}{% if let Some(name) = vehicle.name %} ({{ name }}){% endif %}</p>
+  {%- endif %}
+  {%- for post in posts %}
+    {%- if post.is_event %}
+  <p class="event">{% call event::line(post.event_kind, post.author) %}{% endcall %}</p>
+    {%- else %}
+  <section class="post" id="p{{ post.id }}">
+    <header>{{ post.author }}</header>
+    {{ post.html | safe }}
+  </section>
+    {%- endif %}
+  {%- endfor %}
+  {%- if locked %}
+  <p class="message">This ticket is closed and can no longer be reopened. <a href="/support/new">Open a new ticket</a>.</p>
+  {%- else %}
+    {%- if message != "" %}
+  <p class="message" role="alert">{{ message }}</p>
+    {%- endif %}
+    {%- if can_reply %}
+  <form method="post" action="{{ action }}/reply" enctype="multipart/form-data" class="reply">
+    <label>Reply <textarea name="body" required></textarea></label>
+    <label>Attachments <input type="file" name="file" multiple></label>
+    <button type="submit">Send</button>
+  </form>
+    {%- endif %}
+    {%- if can_close %}
+  <form method="post" action="{{ action }}/close" class="close">
+    <button type="submit">Close ticket</button>
+  </form>
+    {%- endif %}
+  {%- endif %}
+</article>
+{% endmacro %}

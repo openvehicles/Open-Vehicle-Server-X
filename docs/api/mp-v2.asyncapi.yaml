@@ -1,0 +1,1340 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+asyncapi: 3.0.0
+
+info:
+  title: OVMS MP (protocol v2)
+  version: 0.1.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  description: |
+    Line protocol between an OVMS module or app and ovms-server-x. This file implements SPEC §8.1 and is the single source for MP.
+
+    Limits (SPEC §8.1, §14): the first line must arrive within 15 s; a line is at most 64 KiB; a write times out after 30 s. Idle timeouts are 16 min for a module, 20 min for an app, and 5 min for a batch client. SPEC §8.1 says the Perl code defaults are 16, 20 and 2 min (`ApiV2.pm:64-66`) and that the shipped Perl config sets batch to 5 min (D §1.2). The Perl code default for batch is `60*2` seconds (`ApiV2.pm:66`, `:241`). This contract uses 300 s, as SPEC §8.1 states.
+
+    A connection starts with one cleartext line, within 15 s (SPEC §5, §8.1, §14). While the pre-authentication pool of the listener is more than half full, the deadline is `min([limits] mp_first_line_seconds_busy, 15 s)`, 5 s by default (SPEC §30, D28). `MP-<letter> …` is MP. `GET /apiv2 …` is a WebSocket upgrade, after which each text frame is one MP line. `AP-C`, `MP-S` as a client, and any other first line are not supported: the server closes the socket and logs at INFO (SPEC §8.1). `R`/`r` (server-to-server replication) and `AP-*` are dropped and are not modelled here (SPEC §2).
+
+    Inbound rate (SPEC §14, §30 D25). Each session has a token bucket of `[limits] messages_per_second` (default 50) and `[limits] bytes_per_second` (default 65536) for the lines it receives. A line over the bucket waits, and the session is read more slowly; other sessions are unaffected. A line larger than one second's byte budget is admitted when the bucket is full; the balance floors at 0, so the following lines wait only for the bucket to refill from empty, never for the excess to be paid back. The bucket meters what a client sends. Server publishes never wait on it.
+
+    Scheme `0` (`0x30`) encrypts every line after the welcome. Scheme `1` (`MP-A 1`) is plaintext. Vehicle `DEMO`, user `demo`, in the examples. The vehicle password in examples is `vehicle-pass`.
+
+servers:
+  mp:
+    host: "{host}:6867"
+    protocol: tcp
+    description: |
+      Plaintext MP. The first line is either `MP-<letter> …` or `GET /apiv2 HTTP/1.1`. It must arrive within 15 s (SPEC §5, §8.1). Perl's read timer is 30 s (`ApiV2.pm:90`); this server uses the SPEC limit.
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  mp-tls:
+    host: "{host}:6870"
+    protocol: tls
+    description: |
+      TLS MP. Same first-line rule as `mp`, including `GET /apiv2` (SPEC §5). One certificate chain from `[tls]`.
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  apiv2:
+    host: "{host}:6867"
+    protocol: ws
+    pathname: /apiv2
+    description: |
+      WebSocket upgrade of `GET /apiv2` on the plaintext MP port. RFC 6455. After the handshake, one MP line per frame (text or binary inbound, text outbound), then `MP-A 1` (SPEC §8.1, `ApiV2.pm:337-377`).
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  apiv2-tls:
+    host: "{host}:6870"
+    protocol: wss
+    pathname: /apiv2
+    description: |
+      WebSocket upgrade of `GET /apiv2` on the TLS MP port. OVMS-X connects here (`ovmsv2api.ts:665`). Same framing as `apiv2`.
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+
+channels:
+  module:
+    address: MP-C
+    description: |
+      Module session. First line `MP-C 0 <token> <digest> <vehicleid>`. A later module login for the same vehicle closes the previous one (`ApiV2.pm:730-735`, SPEC §8.1). While an MQTT uplink is up, the MP session is still accepted and its metrics are ignored; commands go to MQTT (SPEC §7.2). The module is sent `Z<n>` (app peers, batch excluded) whenever that count changes. A command sent while no module uplink exists is answered at once with `c<code>,1` (see `commandFromApp`). Every TCP socket gets keep-alive: idle 240 s, interval 240 s, 9 probes (SPEC §8.1). The first failed `MP-C` digest raises the alert `Vehicle authentication failed (<ip>)`, and the next success `Vehicle authentication successful (<ip>)`, as Perl does (`ApiV2.pm:481-497`).
+    servers:
+      - $ref: "#/servers/mp"
+      - $ref: "#/servers/mp-tls"
+    messages:
+      mpC0:
+        $ref: "#/components/messages/mpC0"
+      recordS:
+        $ref: "#/components/messages/recordS"
+      recordD:
+        $ref: "#/components/messages/recordD"
+      recordL:
+        $ref: "#/components/messages/recordL"
+      recordF:
+        $ref: "#/components/messages/recordF"
+      recordV:
+        $ref: "#/components/messages/recordV"
+      recordW:
+        $ref: "#/components/messages/recordW"
+      recordY:
+        $ref: "#/components/messages/recordY"
+      recordX:
+        $ref: "#/components/messages/recordX"
+      notifyP:
+        $ref: "#/components/messages/notifyP"
+      historyH:
+        $ref: "#/components/messages/historyH"
+      historyHIn:
+        $ref: "#/components/messages/historyHIn"
+      pingA:
+        $ref: "#/components/messages/pingA"
+      pingAckIn:
+        $ref: "#/components/messages/pingAckIn"
+      paranoidE:
+        $ref: "#/components/messages/paranoidE"
+      groupGIn:
+        $ref: "#/components/messages/groupGIn"
+      otherFromModule:
+        $ref: "#/components/messages/otherFromModule"
+      mpS0:
+        $ref: "#/components/messages/mpS0"
+      mpS1Busy:
+        $ref: "#/components/messages/mpS1Busy"
+      presenceZModule:
+        $ref: "#/components/messages/presenceZModule"
+      pingToModule:
+        $ref: "#/components/messages/pingToModule"
+      pingAckOut:
+        $ref: "#/components/messages/pingAckOut"
+      commandToModule:
+        $ref: "#/components/messages/commandToModule"
+      historyAck:
+        $ref: "#/components/messages/historyAck"
+  app:
+    address: MP-A-0
+    description: |
+      App session, scheme 0 (Android and iOS). First line `MP-A 0 …`. Login order toward the app is `Z0` or `Z1`, then the stored records in the order `F`, `S`, then every other code ascending by code character (`D L V W X Y` and custom codes), valid rows only (`DbDBI.pm:269-272`), then `T<seconds>` (`ApiV2.pm:678-698`). The Perl replay of stored `E` records is dropped (SPEC §2). Android and iOS parse each code on arrival and do not require that order, except that iOS sets the car online only when `Z` is already non-zero and a later `T` has age 0 (`ovmsAppDelegate.m:677-681`, `:733-738`). While connected, metric changes are coalesced 250 ms per vehicle and record code, then rendered; each batch ends with `T0`, and a batch that contains `F` sends `f<server version>` right after the `F` record and before `T0`, so the order is `…F`, `f`, `T0` (SPEC §8.1, `ApiV2.pm:1235-1241`). Perl does this per received record; this server does it per coalesced batch (SPEC change).
+    servers:
+      - $ref: "#/servers/mp"
+      - $ref: "#/servers/mp-tls"
+    messages:
+      mpA0:
+        $ref: "#/components/messages/mpA0"
+      commandFromApp:
+        $ref: "#/components/messages/commandFromApp"
+      pushKeyed:
+        $ref: "#/components/messages/pushKeyed"
+      pushSimple:
+        $ref: "#/components/messages/pushSimple"
+      groupSubscribe:
+        $ref: "#/components/messages/groupSubscribe"
+      pingA:
+        $ref: "#/components/messages/pingA"
+      otherFromApp:
+        $ref: "#/components/messages/otherFromApp"
+      mpS0:
+        $ref: "#/components/messages/mpS0"
+      presenceZApp:
+        $ref: "#/components/messages/presenceZApp"
+      recordSToApp:
+        $ref: "#/components/messages/recordSToApp"
+      recordDToApp:
+        $ref: "#/components/messages/recordDToApp"
+      recordLToApp:
+        $ref: "#/components/messages/recordLToApp"
+      recordFToApp:
+        $ref: "#/components/messages/recordFToApp"
+      recordVToApp:
+        $ref: "#/components/messages/recordVToApp"
+      recordWToApp:
+        $ref: "#/components/messages/recordWToApp"
+      recordYToApp:
+        $ref: "#/components/messages/recordYToApp"
+      recordXToApp:
+        $ref: "#/components/messages/recordXToApp"
+      timeT:
+        $ref: "#/components/messages/timeT"
+      paranoidEToApp:
+        $ref: "#/components/messages/paranoidEToApp"
+      serverVersion:
+        $ref: "#/components/messages/serverVersion"
+      notifyP:
+        $ref: "#/components/messages/notifyP"
+      commandResult:
+        $ref: "#/components/messages/commandResult"
+      groupFanout:
+        $ref: "#/components/messages/groupFanout"
+      pingAckOut:
+        $ref: "#/components/messages/pingAckOut"
+  batch:
+    address: MP-B-0
+    description: |
+      Batch client, scheme 0. First line `MP-B 0 …`. Login sends `Z` (module online or offline), the stored records in the app order (`F`, `S`, then ascending), and `T<seconds>`. It does not receive the app-peer count, and it is not included in the count sent to the module (`ApiV2.pm:701-725`, `Core.pm:295-301`). Same coalescing and `T0` / `f` rules as an app. A batch client may send commands and pings. Any other code it sends is discarded (`ApiV2.pm:1243-1247`).
+    servers:
+      - $ref: "#/servers/mp"
+      - $ref: "#/servers/mp-tls"
+    messages:
+      mpB0:
+        $ref: "#/components/messages/mpB0"
+      commandFromApp:
+        $ref: "#/components/messages/commandFromApp"
+      pingA:
+        $ref: "#/components/messages/pingA"
+      mpS0:
+        $ref: "#/components/messages/mpS0"
+      presenceZApp:
+        $ref: "#/components/messages/presenceZApp"
+      recordSToApp:
+        $ref: "#/components/messages/recordSToApp"
+      recordDToApp:
+        $ref: "#/components/messages/recordDToApp"
+      recordLToApp:
+        $ref: "#/components/messages/recordLToApp"
+      recordFToApp:
+        $ref: "#/components/messages/recordFToApp"
+      recordVToApp:
+        $ref: "#/components/messages/recordVToApp"
+      recordWToApp:
+        $ref: "#/components/messages/recordWToApp"
+      recordYToApp:
+        $ref: "#/components/messages/recordYToApp"
+      recordXToApp:
+        $ref: "#/components/messages/recordXToApp"
+      timeT:
+        $ref: "#/components/messages/timeT"
+      paranoidEToApp:
+        $ref: "#/components/messages/paranoidEToApp"
+      serverVersion:
+        $ref: "#/components/messages/serverVersion"
+      notifyP:
+        $ref: "#/components/messages/notifyP"
+      commandResult:
+        $ref: "#/components/messages/commandResult"
+      pingAckOut:
+        $ref: "#/components/messages/pingAckOut"
+  appPlain:
+    address: MP-A-1
+    description: |
+      App session, scheme 1, plaintext lines. First line `MP-A 1 <user> <password-or-key> <vehicleid|*>`. Accepted on a plaintext transport unless `v2.allow_password_on_plaintext` is false (default true) (SPEC §8.1, §21). After `MP-S 1`, each line is `<code><data>` and the server parses it as `MP-0 <code><data>` (`ApiV2.pm:434-437`, `:854-857`). Login order, coalescing, `T0`, and `f` match the scheme-0 app.
+    servers:
+      - $ref: "#/servers/mp"
+      - $ref: "#/servers/mp-tls"
+    messages:
+      mpA1:
+        $ref: "#/components/messages/mpA1"
+      commandFromApp:
+        $ref: "#/components/messages/commandFromApp"
+      pushKeyed:
+        $ref: "#/components/messages/pushKeyed"
+      pushSimple:
+        $ref: "#/components/messages/pushSimple"
+      groupSubscribe:
+        $ref: "#/components/messages/groupSubscribe"
+      pingA:
+        $ref: "#/components/messages/pingA"
+      otherFromApp:
+        $ref: "#/components/messages/otherFromApp"
+      mpS1:
+        $ref: "#/components/messages/mpS1"
+      mpS1Busy:
+        $ref: "#/components/messages/mpS1Busy"
+      presenceZApp:
+        $ref: "#/components/messages/presenceZApp"
+      recordSToApp:
+        $ref: "#/components/messages/recordSToApp"
+      recordDToApp:
+        $ref: "#/components/messages/recordDToApp"
+      recordLToApp:
+        $ref: "#/components/messages/recordLToApp"
+      recordFToApp:
+        $ref: "#/components/messages/recordFToApp"
+      recordVToApp:
+        $ref: "#/components/messages/recordVToApp"
+      recordWToApp:
+        $ref: "#/components/messages/recordWToApp"
+      recordYToApp:
+        $ref: "#/components/messages/recordYToApp"
+      recordXToApp:
+        $ref: "#/components/messages/recordXToApp"
+      timeT:
+        $ref: "#/components/messages/timeT"
+      paranoidEToApp:
+        $ref: "#/components/messages/paranoidEToApp"
+      serverVersion:
+        $ref: "#/components/messages/serverVersion"
+      notifyP:
+        $ref: "#/components/messages/notifyP"
+      commandResult:
+        $ref: "#/components/messages/commandResult"
+      groupFanout:
+        $ref: "#/components/messages/groupFanout"
+      pingAckOut:
+        $ref: "#/components/messages/pingAckOut"
+  apiv2:
+    address: /apiv2
+    description: |
+      `GET /apiv2 HTTP/1.1` on either MP port. The bytes already read are replayed into the HTTP stack for the RFC 6455 upgrade (`ApiV2.pm:337-359`). Each following text or binary frame is one scheme-1 line, starting with `MP-A 1`. Inbound, the server accepts both text and binary frames, each as one line, and strips a trailing CR/LF; frames of any other opcode are ignored (`ApiV2.pm:364-384`). Outbound, the server sends text frames (`ApiV2.pm:889`, `:916`; SPEC §8.1). Upgrade headers are capped at `http_header_bytes` (16 KiB, SPEC §14). The first frame must arrive within `mp_first_line_seconds` (15 s, SPEC §14). Each frame's text is capped at `mp_line_bytes` (64 KiB). The WebSocket message and frame cap is `ws_inbound_bytes` (1 MiB). The pre-authentication slot is held until that first frame arrives or the wait expires, then released.
+    servers:
+      - $ref: "#/servers/apiv2"
+      - $ref: "#/servers/apiv2-tls"
+    messages:
+      apiv2Get:
+        $ref: "#/components/messages/apiv2Get"
+      mpA1:
+        $ref: "#/components/messages/mpA1"
+      commandFromApp:
+        $ref: "#/components/messages/commandFromApp"
+      pushKeyed:
+        $ref: "#/components/messages/pushKeyed"
+      pushSimple:
+        $ref: "#/components/messages/pushSimple"
+      groupSubscribe:
+        $ref: "#/components/messages/groupSubscribe"
+      pingA:
+        $ref: "#/components/messages/pingA"
+      otherFromApp:
+        $ref: "#/components/messages/otherFromApp"
+      mpS1:
+        $ref: "#/components/messages/mpS1"
+      mpS1Busy:
+        $ref: "#/components/messages/mpS1Busy"
+      presenceZApp:
+        $ref: "#/components/messages/presenceZApp"
+      recordSToApp:
+        $ref: "#/components/messages/recordSToApp"
+      recordDToApp:
+        $ref: "#/components/messages/recordDToApp"
+      recordLToApp:
+        $ref: "#/components/messages/recordLToApp"
+      recordFToApp:
+        $ref: "#/components/messages/recordFToApp"
+      recordVToApp:
+        $ref: "#/components/messages/recordVToApp"
+      recordWToApp:
+        $ref: "#/components/messages/recordWToApp"
+      recordYToApp:
+        $ref: "#/components/messages/recordYToApp"
+      recordXToApp:
+        $ref: "#/components/messages/recordXToApp"
+      timeT:
+        $ref: "#/components/messages/timeT"
+      paranoidEToApp:
+        $ref: "#/components/messages/paranoidEToApp"
+      serverVersion:
+        $ref: "#/components/messages/serverVersion"
+      notifyP:
+        $ref: "#/components/messages/notifyP"
+      commandResult:
+        $ref: "#/components/messages/commandResult"
+      groupFanout:
+        $ref: "#/components/messages/groupFanout"
+      pingAckOut:
+        $ref: "#/components/messages/pingAckOut"
+
+operations:
+  moduleReceive:
+    action: receive
+    title: Receive module traffic
+    description: |
+      Server receives the module hello and, after scheme 0 is up, the module's records and control lines.
+    channel:
+      $ref: "#/channels/module"
+    messages:
+      - $ref: "#/channels/module/messages/mpC0"
+      - $ref: "#/channels/module/messages/recordS"
+      - $ref: "#/channels/module/messages/recordD"
+      - $ref: "#/channels/module/messages/recordL"
+      - $ref: "#/channels/module/messages/recordF"
+      - $ref: "#/channels/module/messages/recordV"
+      - $ref: "#/channels/module/messages/recordW"
+      - $ref: "#/channels/module/messages/recordY"
+      - $ref: "#/channels/module/messages/recordX"
+      - $ref: "#/channels/module/messages/notifyP"
+      - $ref: "#/channels/module/messages/historyH"
+      - $ref: "#/channels/module/messages/historyHIn"
+      - $ref: "#/channels/module/messages/pingA"
+      - $ref: "#/channels/module/messages/pingAckIn"
+      - $ref: "#/channels/module/messages/paranoidE"
+      - $ref: "#/channels/module/messages/groupGIn"
+      - $ref: "#/channels/module/messages/otherFromModule"
+  moduleSend:
+    action: send
+    title: Send module traffic
+    description: |
+      Server sends the scheme-0 welcome, app-peer counts, pings, commands, and history acknowledgements.
+    channel:
+      $ref: "#/channels/module"
+    messages:
+      - $ref: "#/channels/module/messages/mpS0"
+      - $ref: "#/channels/module/messages/mpS1Busy"
+      - $ref: "#/channels/module/messages/presenceZModule"
+      - $ref: "#/channels/module/messages/pingToModule"
+      - $ref: "#/channels/module/messages/pingAckOut"
+      - $ref: "#/channels/module/messages/commandToModule"
+      - $ref: "#/channels/module/messages/historyAck"
+  appReceive:
+    action: receive
+    title: Receive scheme-0 app traffic
+    description: App hello, commands, push registration, group subscribe, ping, and forwarded lines.
+    channel:
+      $ref: "#/channels/app"
+    messages:
+      - $ref: "#/channels/app/messages/mpA0"
+      - $ref: "#/channels/app/messages/commandFromApp"
+      - $ref: "#/channels/app/messages/pushKeyed"
+      - $ref: "#/channels/app/messages/pushSimple"
+      - $ref: "#/channels/app/messages/groupSubscribe"
+      - $ref: "#/channels/app/messages/pingA"
+      - $ref: "#/channels/app/messages/otherFromApp"
+  appSend:
+    action: send
+    title: Send scheme-0 app traffic
+    description: Welcome, presence, rendered records, time, version, notifications, and command results.
+    channel:
+      $ref: "#/channels/app"
+    messages:
+      - $ref: "#/channels/app/messages/mpS0"
+      - $ref: "#/channels/app/messages/presenceZApp"
+      - $ref: "#/channels/app/messages/recordSToApp"
+      - $ref: "#/channels/app/messages/recordDToApp"
+      - $ref: "#/channels/app/messages/recordLToApp"
+      - $ref: "#/channels/app/messages/recordFToApp"
+      - $ref: "#/channels/app/messages/recordVToApp"
+      - $ref: "#/channels/app/messages/recordWToApp"
+      - $ref: "#/channels/app/messages/recordYToApp"
+      - $ref: "#/channels/app/messages/recordXToApp"
+      - $ref: "#/channels/app/messages/timeT"
+      - $ref: "#/channels/app/messages/paranoidEToApp"
+      - $ref: "#/channels/app/messages/serverVersion"
+      - $ref: "#/channels/app/messages/notifyP"
+      - $ref: "#/channels/app/messages/commandResult"
+      - $ref: "#/channels/app/messages/groupFanout"
+      - $ref: "#/channels/app/messages/pingAckOut"
+  batchReceive:
+    action: receive
+    title: Receive batch traffic
+    description: Batch hello and the same command and ping lines an app may send.
+    channel:
+      $ref: "#/channels/batch"
+    messages:
+      - $ref: "#/channels/batch/messages/mpB0"
+      - $ref: "#/channels/batch/messages/commandFromApp"
+      - $ref: "#/channels/batch/messages/pingA"
+  batchSend:
+    action: send
+    title: Send batch traffic
+    description: Welcome, module-online `Z`, records, time, and command results. No app-peer count.
+    channel:
+      $ref: "#/channels/batch"
+    messages:
+      - $ref: "#/channels/batch/messages/mpS0"
+      - $ref: "#/channels/batch/messages/presenceZApp"
+      - $ref: "#/channels/batch/messages/recordSToApp"
+      - $ref: "#/channels/batch/messages/recordDToApp"
+      - $ref: "#/channels/batch/messages/recordLToApp"
+      - $ref: "#/channels/batch/messages/recordFToApp"
+      - $ref: "#/channels/batch/messages/recordVToApp"
+      - $ref: "#/channels/batch/messages/recordWToApp"
+      - $ref: "#/channels/batch/messages/recordYToApp"
+      - $ref: "#/channels/batch/messages/recordXToApp"
+      - $ref: "#/channels/batch/messages/timeT"
+      - $ref: "#/channels/batch/messages/paranoidEToApp"
+      - $ref: "#/channels/batch/messages/serverVersion"
+      - $ref: "#/channels/batch/messages/notifyP"
+      - $ref: "#/channels/batch/messages/commandResult"
+      - $ref: "#/channels/batch/messages/pingAckOut"
+  appPlainReceive:
+    action: receive
+    title: Receive scheme-1 app traffic
+    description: Plaintext `MP-A 1` and the following `<code><data>` lines.
+    channel:
+      $ref: "#/channels/appPlain"
+    messages:
+      - $ref: "#/channels/appPlain/messages/mpA1"
+      - $ref: "#/channels/appPlain/messages/commandFromApp"
+      - $ref: "#/channels/appPlain/messages/pushKeyed"
+      - $ref: "#/channels/appPlain/messages/pushSimple"
+      - $ref: "#/channels/appPlain/messages/groupSubscribe"
+      - $ref: "#/channels/appPlain/messages/pingA"
+      - $ref: "#/channels/appPlain/messages/otherFromApp"
+  appPlainSend:
+    action: send
+    title: Send scheme-1 app traffic
+    description: "MP-S 1, then the same app stream as scheme 0, without RC4."
+    channel:
+      $ref: "#/channels/appPlain"
+    messages:
+      - $ref: "#/channels/appPlain/messages/mpS1"
+      - $ref: "#/channels/appPlain/messages/mpS1Busy"
+      - $ref: "#/channels/appPlain/messages/presenceZApp"
+      - $ref: "#/channels/appPlain/messages/recordSToApp"
+      - $ref: "#/channels/appPlain/messages/recordDToApp"
+      - $ref: "#/channels/appPlain/messages/recordLToApp"
+      - $ref: "#/channels/appPlain/messages/recordFToApp"
+      - $ref: "#/channels/appPlain/messages/recordVToApp"
+      - $ref: "#/channels/appPlain/messages/recordWToApp"
+      - $ref: "#/channels/appPlain/messages/recordYToApp"
+      - $ref: "#/channels/appPlain/messages/recordXToApp"
+      - $ref: "#/channels/appPlain/messages/timeT"
+      - $ref: "#/channels/appPlain/messages/paranoidEToApp"
+      - $ref: "#/channels/appPlain/messages/serverVersion"
+      - $ref: "#/channels/appPlain/messages/notifyP"
+      - $ref: "#/channels/appPlain/messages/commandResult"
+      - $ref: "#/channels/appPlain/messages/groupFanout"
+      - $ref: "#/channels/appPlain/messages/pingAckOut"
+  apiv2Receive:
+    action: receive
+    title: Receive /apiv2 traffic
+    description: Upgrade request, then the same lines as scheme 1, one text or binary frame each.
+    channel:
+      $ref: "#/channels/apiv2"
+    messages:
+      - $ref: "#/channels/apiv2/messages/apiv2Get"
+      - $ref: "#/channels/apiv2/messages/mpA1"
+      - $ref: "#/channels/apiv2/messages/commandFromApp"
+      - $ref: "#/channels/apiv2/messages/pushKeyed"
+      - $ref: "#/channels/apiv2/messages/pushSimple"
+      - $ref: "#/channels/apiv2/messages/groupSubscribe"
+      - $ref: "#/channels/apiv2/messages/pingA"
+      - $ref: "#/channels/apiv2/messages/otherFromApp"
+  apiv2Send:
+    action: send
+    title: Send /apiv2 traffic
+    description: Scheme-1 welcome and the app stream, one text frame each.
+    channel:
+      $ref: "#/channels/apiv2"
+    messages:
+      - $ref: "#/channels/apiv2/messages/mpS1"
+      - $ref: "#/channels/apiv2/messages/mpS1Busy"
+      - $ref: "#/channels/apiv2/messages/presenceZApp"
+      - $ref: "#/channels/apiv2/messages/recordSToApp"
+      - $ref: "#/channels/apiv2/messages/recordDToApp"
+      - $ref: "#/channels/apiv2/messages/recordLToApp"
+      - $ref: "#/channels/apiv2/messages/recordFToApp"
+      - $ref: "#/channels/apiv2/messages/recordVToApp"
+      - $ref: "#/channels/apiv2/messages/recordWToApp"
+      - $ref: "#/channels/apiv2/messages/recordYToApp"
+      - $ref: "#/channels/apiv2/messages/recordXToApp"
+      - $ref: "#/channels/apiv2/messages/timeT"
+      - $ref: "#/channels/apiv2/messages/paranoidEToApp"
+      - $ref: "#/channels/apiv2/messages/serverVersion"
+      - $ref: "#/channels/apiv2/messages/notifyP"
+      - $ref: "#/channels/apiv2/messages/commandResult"
+      - $ref: "#/channels/apiv2/messages/groupFanout"
+      - $ref: "#/channels/apiv2/messages/pingAckOut"
+
+components:
+  messages:
+    mpC0:
+      name: mpC0
+      title: MP-C 0 module hello
+      description: |
+        Cleartext, CRLF-terminated. Perl parses `^MP-(\S)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(\s+(.+))?` and uppercases the vehicle id with `uc($5)` (`ApiV2.pm:293-301`). Optional trailing text is passed to `do_login` and ignored.
+
+        Client digest is base64(HMAC-MD5(vehicle password, client token)), 16 raw bytes (`ApiV2.pm:476-479`). The module builds a 22-character token from `cb64` (`ovms_server_v2.h:47`, `v2.cpp:1094-1118`). This server requires the client token to be at least 16 characters and refuses a repeat of one of the last 32 tokens for that vehicle within 24 h (SPEC §8.1). Perl does not check the length and compares with `ne`, which is not constant-time (`ApiV2.pm:479`). This server compares in constant time (SPEC §8.1).
+
+        Unknown vehicle: silent close (`ApiV2.pm:461-467`). The pattern below is deliberately loose (`\S+` fields, as Perl); a vehicle id that is not registered is simply an unknown vehicle. Perl accepts any `MP-<letter> 0` and `MP-<letter> 1` shape and picks the client type from the letter (`ApiV2.pm:293`); only `C`, `A` and `B` are supported here, and `MP-B 1` is not supported (SPEC §8.1).
+
+        Failed digest side effect, as Perl (`ApiV2.pm:481-497`): the first failed `MP-C 0` digest for a vehicle sends the owner an alert push `Vehicle authentication failed (<host>)`, and the next successful login after that sends `Vehicle authentication successful (<host>)`. Once per vehicle until a success. Anyone who knows a vehicle id can trigger the first alert; this is kept for compatibility (owner decision, pending).
+      payload:
+        type: string
+        description: One cleartext hello line, including the CRLF.
+        pattern: '^MP-C 0 \S{16,} \S+ \S+( \S+)?\r\n$'
+        examples:
+          - "MP-C 0 abcdefghijklmnopqruvwx AAAAAAAAAAAAAAAAAAAAAA== DEMO\r\n"
+    mpA0:
+      name: mpA0
+      title: MP-A 0 app hello
+      description: |
+        Same fields and digest as `MP-C 0`. Android sends `MP-A 0 <token> <digest> <vehicleid>` (`ApiTask.kt:326-333`). iOS appends an optional image path (`ovmsAppDelegate.m:518-520`). The server uppercases the vehicle id (`ApiV2.pm:301`).
+      payload:
+        type: string
+        description: One cleartext app hello line, including the CRLF.
+        pattern: '^MP-A 0 \S{16,} \S+ \S+( \S+)?\r\n$'
+        examples:
+          - "MP-A 0 abcdefghijklmnopqruvwx AAAAAAAAAAAAAAAAAAAAAA== DEMO\r\n"
+    mpB0:
+      name: mpB0
+      title: MP-B 0 batch hello
+      description: |
+        Same fields and digest as `MP-C 0`. The letter `B` selects a batch client (`ApiV2.pm:701`).
+      payload:
+        type: string
+        description: One cleartext batch hello line, including the CRLF.
+        pattern: '^MP-B 0 \S{16,} \S+ \S+( \S+)?\r\n$'
+        examples:
+          - "MP-B 0 abcdefghijklmnopqruvwx AAAAAAAAAAAAAAAAAAAAAA== DEMO\r\n"
+    mpS0:
+      name: mpS0
+      title: MP-S 0 server welcome
+      description: |
+        Cleartext reply, then scheme 0 is up. Server token is 22 characters from `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/` (`ApiV2.pm:39`, `:508-510`). Server digest is base64(HMAC-MD5(vehicle password, server token)) (`ApiV2.pm:511-513`). The line is `MP-S 0 <servertoken> <serverdigest>` plus CRLF (`ApiV2.pm:544`, `:835`).
+
+        Session key is the raw 16-byte HMAC-MD5(vehicle password, server token concatenated with client token) with no separator (`ApiV2.pm:515-519`). Two RC4 streams, transmit and receive, each keyed with that key and primed by discarding 1024 zero bytes (`ApiV2.pm:521-524`). After this line, each direction is base64(RC4("MP-0 " + code + data)) and a CRLF. The CRLF is outside the ciphertext (`ApiV2.pm:849-862`).
+      payload:
+        type: string
+        description: One cleartext welcome line, including the CRLF.
+        pattern: '^MP-S 0 [A-Za-z0-9+/]{22} [A-Za-z0-9+/]{22}={0,2}\r\n$'
+        examples:
+          - "MP-S 0 zzzzzzzzzzzzzzzzzzzzzz AAAAAAAAAAAAAAAAAAAAAA==\r\n"
+    mpA1:
+      name: mpA1
+      title: MP-A 1 plaintext app hello
+      description: |
+        `MP-A 1 <user> <password-or-key> <vehicleid|*>` plus CRLF. Fields are non-space tokens (`ApiV2.pm:293`). The vehicle id is uppercased (`uc($5)`, `ApiV2.pm:307`). The username is not. `*` selects the owner's first vehicle (`ApiV2.pm:607-612`). The password is the account password or an API key with `v2` permission (`ApiV2.pm:591-598`, SPEC §9.2). OVMS-X sends this line as one WebSocket text frame (`ovmsv2api.ts:281-283`).
+
+        Allowed on a plaintext socket unless `v2.allow_password_on_plaintext` is false (SPEC §8.1, §21). Perl accepts it on both MP ports (`ApiV2.pm:337`).
+      payload:
+        type: string
+        description: One cleartext scheme-1 hello line, including the CRLF.
+        pattern: '^MP-A 1 \S+ \S+ \S+\r\n$'
+        examples:
+          - "MP-A 1 demo demo-pass-1 DEMO\r\n"
+    mpS1:
+      name: mpS1
+      title: MP-S 1 scheme-1 welcome
+      description: |
+        `MP-S 1 <user> <vehicleid> <vehicleid>…` plus CRLF. The vehicle list is every vehicle of that owner, space-separated, and the selected id is repeated as the third field (`ApiV2.pm:631-637`). Perl echoes the username as submitted. This server uses the account's canonical username (SPEC §9.1). A name with a space cannot be carried on this line (it could not in Perl); that user logs in with `MP-A 0`, MQTT or HTTP.
+      payload:
+        type: string
+        description: One cleartext scheme-1 welcome line, including the CRLF.
+        pattern: '^MP-S 1 \S+ \S+( \S+)+\r\n$'
+        examples:
+          - "MP-S 1 demo DEMO DEMO\r\n"
+    mpS1Busy:
+      name: mpS1Busy
+      title: MP-S 1 busy
+      description: |
+        One cleartext line, `MP-S 1 busy` plus CRLF, then the server closes. It is sent in two cases (SPEC §8.1, §14).
+
+        A throttled `MP-C` login (SPEC §30, D26, N12). When a login budget or back-off is in force (the throttle answers "server unavailable"), the server sends this line and closes. A wrong credential (unknown vehicle, bad digest) keeps the silent close (`ApiV2.pm:460-470`). The module firmware counts a silent close while it authenticates as a wrong password and stops for good after three; this line makes it log "Invalid server message" and retry in 60 s (`ovms_server_v2.cpp:1129-1146`).
+
+        An account over its connection cap (SPEC §30, E2). When the account already holds `[limits] connections_per_account` (default 32) MP connections, a new app login (`MP-A`, `MP-B`) gets this line and is closed. The existing connections stay. A module seat does not count toward the owner's app cap. MQTT answers the same case with a refusal CONNACK.
+      payload:
+        type: string
+        description: One cleartext busy line, including the CRLF.
+        pattern: '^MP-S 1 busy\r\n$'
+        examples:
+          - "MP-S 1 busy\r\n"
+    apiv2Get:
+      name: apiv2Get
+      title: GET /apiv2
+      description: |
+        First line on an MP socket that selects the WebSocket upgrade. Perl accepts `GET /apiv2` or `GET /apiv2/` (`ApiV2.pm:337`). The bytes already read, including this line and CRLF, are handed to the HTTP stack (SPEC §8.1).
+      payload:
+        type: string
+        description: The HTTP request line that starts the upgrade, including the CRLF.
+        pattern: '^GET /apiv2/? HTTP/\S+\r\n$'
+        examples:
+          - "GET /apiv2 HTTP/1.1\r\n"
+    recordS:
+      name: recordS
+      title: S status from the module
+      description: |
+        Logical plaintext `MP-0 S` plus a CSV. Scheme 0 puts base64(RC4(of that string)) and a CRLF on the wire (`ApiV2.pm:852`). Scheme 1 is not used by modules.
+
+        Firmware 1.2.0 sometimes sends `,performance,,`. Perl rewrites that to `,performance,` before splitting the CSV (`ApiV2.pm:1220-1224`). This server does the same.
+
+        Index 1 is `K` or `M` from the firmware's global `vehicle units.distance` (`v2.cpp:1210`). It is not a firmware metric, so it is stored as `v2.S.1` (SPEC §7.1) used to convert distances and speeds on unpack, and to render them back in the module's units for apps (SPEC §7.1). It is persisted with the vehicle's records (SPEC §7.6). Until an `S` has arrived for a vehicle the unit defaults to `K`. `D` and `L` records carry no unit, so they use the last seen `v2.S.1` of the same vehicle. Distances are in the user's unit. Speeds use km/h or mph the same way (`v2.cpp:1201`). Unpack converts `M` to kilometres and km/h (SPEC §7.1). An integer mile value becomes kilometres as `miles * 4023 / 2500` (`ovms_metrics.cpp:255-257`). A float mile or mph value uses `* 1.609347` (`ovms_metrics.cpp:259-261`). `K` is already km and km/h. The same factors apply to the distance and speed fields of `L` and to the trip and odometer of `D`. Rendering to an app uses the inverse, rounded to the resolution the module sent. Tenths (index 11) become a decimal (`metrics.rs:520-538`). Indexes with no metric are stored as `v2.S.<index>` (SPEC §7.1).
+
+        | Index | Metric (or v2.S.index) | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | `v.b.soc` | one decimal | `v2.cpp:1208` | `metrics.rs:73` |
+        | 1 | `v2.S.1` | `K` or `M`; unit for unpack conversion, rendered as the module's own flag | `v2.cpp:1210` | `metrics.rs:74` (prototype only; not used here) |
+        | 2 | `v.c.voltage` | integer volts | `v2.cpp:1212` | `metrics.rs:75` |
+        | 3 | `v.c.current` | amps | `v2.cpp:1214` | `metrics.rs:76` |
+        | 4 | `v.c.state` | word, default `stopped` | `v2.cpp:1216` | `metrics.rs:77` |
+        | 5 | `v.c.mode` | word, default `standard` | `v2.cpp:1218` | `metrics.rs:78` |
+        | 6 | `v.b.range.ideal` | integer in the units of index 1; store km | `v2.cpp:1220` | `metrics.rs:79` |
+        | 7 | `v.b.range.est` | integer in the units of index 1; store km | `v2.cpp:1222` | `metrics.rs:80` |
+        | 8 | `v.c.climit` | integer amps | `v2.cpp:1224` | `metrics.rs:81` |
+        | 9 | `v.c.time` | seconds | `v2.cpp:1226` | `metrics.rs:82` |
+        | 10 | `v2.S.10` | constant `0` | `v2.cpp:1228` | `metrics.rs:83` Skip |
+        | 11 | `v.c.kwh` | tenths of kWh; store the decimal | `v2.cpp:1230` | `metrics.rs:84` Tenths |
+        | 12 | `v.c.substate` | integer key; store the word | `v2.cpp:1232` | `metrics.rs:85` SubstateKey, `metrics.rs:601-613` |
+        | 13 | `v2.S.13` | `chargestate_key(v.c.state)`; derived on render | `v2.cpp:1234` | `metrics.rs:86` Skip, `metrics.rs:574-586` |
+        | 14 | `v2.S.14` | `chargemode_key(v.c.mode)`; derived on render | `v2.cpp:1236` | `metrics.rs:87` Skip, `metrics.rs:589-598` |
+        | 15 | `v.c.timermode` | `1`/`0`; store `yes`/`no` | `v2.cpp:1238` | `metrics.rs:88` |
+        | 16 | `v.c.timerstart` | integer | `v2.cpp:1240` | `metrics.rs:89` |
+        | 17 | `v2.S.17` | constant `0` | `v2.cpp:1242` | `metrics.rs:90` Skip |
+        | 18 | `v.b.cac` | CAC | `v2.cpp:1244` | `metrics.rs:91` |
+        | 19 | `v.c.duration.full` | minutes | `v2.cpp:1246` | `metrics.rs:92` |
+        | 20 | `v2.S.20` | min(range minutes, soc minutes); derived from `v.c.duration.range` and `v.c.duration.soc` | `v2.cpp:1248` | `metrics.rs:93` Skip |
+        | 21 | `v.c.limit.range` | integer in the units of index 1; store km | `v2.cpp:1250` | `metrics.rs:94` |
+        | 22 | `v.c.limit.soc` | percent | `v2.cpp:1252` | `metrics.rs:95` |
+        | 23 | `v.e.cooling` | `0` means on, `-1` means off; store `yes`/`no` | `v2.cpp:1254` | `metrics.rs:96` Cooling, `metrics.rs:345` |
+        | 24 | `v2.S.24` | constant `0` | `v2.cpp:1256` | `metrics.rs:97` Skip |
+        | 25 | `v2.S.25` | constant `0` | `v2.cpp:1258` | `metrics.rs:98` Skip |
+        | 26 | `v2.S.26` | constant `0` | `v2.cpp:1260` | `metrics.rs:99` Skip |
+        | 27 | `v.c.duration.range` | minutes | `v2.cpp:1262` | `metrics.rs:100` |
+        | 28 | `v.c.duration.soc` | minutes | `v2.cpp:1264` | `metrics.rs:101` |
+        | 29 | `v.b.range.full` | integer in the units of index 1; store km | `v2.cpp:1266` | `metrics.rs:102` |
+        | 30 | `v2.S.30` | constant `0` | `v2.cpp:1268` | `metrics.rs:103` Skip |
+        | 31 | `v2.S.31` | if charging, negative `v.b.power`, else `0`; derived on render | `v2.cpp:1270` | `metrics.rs:104` Skip |
+        | 32 | `v.b.voltage` | volts | `v2.cpp:1272` | `metrics.rs:105` |
+        | 33 | `v.b.soh` | percent | `v2.cpp:1274` | `metrics.rs:106` |
+        | 34 | `v.c.power` | kW | `v2.cpp:1276` | `metrics.rs:107` |
+        | 35 | `v.c.efficiency` | ratio | `v2.cpp:1278` | `metrics.rs:108` |
+        | 36 | `v.b.current` | amps | `v2.cpp:1280` | `metrics.rs:109` |
+        | 37 | `v.b.range.speed` | one decimal, km/h or mph; store km/h | `v2.cpp:1283` | `metrics.rs:110` |
+        | 38 | `v.c.kwh.grid` | one decimal kWh | `v2.cpp:1285` | `metrics.rs:111` |
+        | 39 | `v.c.kwh.grid.total` | one decimal kWh | `v2.cpp:1287` | `metrics.rs:112` |
+        | 40 | `v.b.capacity` | one decimal | `v2.cpp:1289` | `metrics.rs:113` |
+        | 41 | `v.c.timestamp` | seconds, or `-1` | `v2.cpp:1291` | `metrics.rs:114` |
+
+        Charge-state keys (`metrics.rs:574-586`): charging 1, topoff 2, done 4, prepare 13, timerwait 14, heating 15, stopped 21, otherwise 0. Charge-mode keys (`metrics.rs:589-598`): standard 0, storage 1, range 3, performance 4, otherwise -1. Substate keys (`metrics.rs:601-614`): 1 scheduledstop, 2 scheduledstart, 3 onrequest, 5 timerwait, 7 powerwait, 13 stopped, 14 interrupted.
+      payload:
+        type: string
+        description: Logical `MP-0 S` line. Scheme 0 encrypts it as described on `mpS0`.
+        pattern: '^MP-0 S.*$'
+        examples:
+          - "MP-0 S80,K,240,10.5,charging,standard,200,180,32,0,0,15,13,1,0,0,0,0,180,60,45,160,80,0,0,0,0,45,60,250,0,0,380,98,7.5,90,20,60,1.2,10,75,-1"
+    recordD:
+      name: recordD
+      title: D environment from the module
+      description: |
+        Logical plaintext `MP-0 D` plus a CSV (`v2.cpp:1774-1879`). Door bytes are integers. Each bit becomes `yes` or `no` (SPEC §7.1, `metrics.rs:352-359`). A bit the firmware never sets has no metric. Distances in indexes 6 and 7 are tenths in the user's unit (`v2.cpp:1848-1850`). Stale flags are inverted: `0` means stale (`v2.cpp:1860-1862`, `metrics.rs` Skip so they stay `v2.D.*`).
+
+        | Index | Metric (or v2.D.index) | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | doors1 byte | integer; bits below | `v2.cpp:1836` | `metrics.rs:142` |
+        | 0 bit 0x01 | `v.d.fl` | bit set is `yes` | `v2.cpp:1719` | `metrics.rs:31` |
+        | 0 bit 0x02 | `v.d.fr` | bit set is `yes` | `v2.cpp:1720` | `metrics.rs:32` |
+        | 0 bit 0x04 | `v.d.cp` | bit set is `yes` | `v2.cpp:1721` | `metrics.rs:33` |
+        | 0 bit 0x08 | `v.c.pilot` | bit set is `yes` | `v2.cpp:1722` | `metrics.rs:34` |
+        | 0 bit 0x10 | `v.c.charging` | bit set is `yes` | `v2.cpp:1723` | `metrics.rs:35` |
+        | 0 bit 0x20 | none | firmware leaves 0 | `v2.cpp:63` | not in `metrics.rs:29-37` |
+        | 0 bit 0x40 | `v.e.handbrake` | bit set is `yes` | `v2.cpp:1724` | `metrics.rs:36` |
+        | 0 bit 0x80 | `v.e.on` | bit set is `yes` | `v2.cpp:1725` | `metrics.rs:37` |
+        | 1 | doors2 byte | integer; bits below | `v2.cpp:1838` | `metrics.rs:143` |
+        | 1 bit 0x01 | none | firmware leaves 0 | `v2.cpp:72` | not in `metrics.rs:40-47` |
+        | 1 bit 0x02 | none | firmware leaves 0 | `v2.cpp:73` | not in `metrics.rs:40-47` |
+        | 1 bit 0x04 | none | firmware leaves 0 | `v2.cpp:74` | not in `metrics.rs:40-47` |
+        | 1 bit 0x08 | `v.e.locked` | bit set is `yes` | `v2.cpp:1733` | `metrics.rs:42` |
+        | 1 bit 0x10 | `v.e.valet` | bit set is `yes` | `v2.cpp:1734` | `metrics.rs:43` |
+        | 1 bit 0x20 | `v.e.headlights` | bit set is `yes` | `v2.cpp:1735` | `metrics.rs:44` |
+        | 1 bit 0x40 | `v.d.hood` | bit set is `yes` | `v2.cpp:1736` | `metrics.rs:45` |
+        | 1 bit 0x80 | `v.d.trunk` | bit set is `yes` | `v2.cpp:1737` | `metrics.rs:46` |
+        | 2 | `v2.D.2` | `4` locked, `5` unlocked | `v2.cpp:1840` | `metrics.rs:144` Skip |
+        | 3 | `v.i.temp` | °C | `v2.cpp:1842` | `metrics.rs:145` |
+        | 4 | `v.m.temp` | °C | `v2.cpp:1844` | `metrics.rs:146` |
+        | 5 | `v.b.temp` | °C | `v2.cpp:1846` | `metrics.rs:147` |
+        | 6 | `v.p.trip` | tenths in the user's unit; store km | `v2.cpp:1848` | `metrics.rs:148` Tenths |
+        | 7 | `v.p.odometer` | tenths in the user's unit; store km | `v2.cpp:1850` | `metrics.rs:149` Tenths |
+        | 8 | `v.p.speed` | firmware `AsString("0")` with unit `Other`, so the stored km/h is sent with no conversion (`ovms_metrics.cpp:2248-2251`, `metrics_standard.h:520`). Stored as received, never converted, whatever the last `v2.S.1` is (SPEC §7.1 needs this exception) | `v2.cpp:1852` | `metrics.rs:150` |
+        | 9 | `v.e.parktime` | seconds | `v2.cpp:1854` | `metrics.rs:151` |
+        | 10 | `v.e.temp` | °C | `v2.cpp:1856` | `metrics.rs:152` |
+        | 11 | doors3 byte | integer; bits below | `v2.cpp:1858` | `metrics.rs:153` |
+        | 11 bit 0x01 | `v.e.awake` | bit set is `yes` | `v2.cpp:1745` | `metrics.rs:51` |
+        | 11 bit 0x02 | `v.e.cooling` | bit set is `yes` | `v2.cpp:1746` | `metrics.rs:52` |
+        | 11 bit 0x04 | none | firmware leaves 0 | `v2.cpp:88` | not in `metrics.rs:49-55` |
+        | 11 bit 0x08 | none | firmware leaves 0 | `v2.cpp:89` | not in `metrics.rs:49-55` |
+        | 11 bit 0x10 | none | firmware leaves 0 | `v2.cpp:90` | not in `metrics.rs:49-55` |
+        | 11 bit 0x20 | none | firmware leaves 0 | `v2.cpp:91` | not in `metrics.rs:49-55` |
+        | 11 bit 0x40 | `v.e.c.login` | bit set is `yes` | `v2.cpp:1747` | `metrics.rs:53` |
+        | 11 bit 0x80 | `v.e.c.config` | bit set is `yes` | `v2.cpp:1748` | `metrics.rs:54` |
+        | 12 | `v2.D.12` | `0` if all six temperatures are stale, else `1` | `v2.cpp:1825-1831`, `:1860` | `metrics.rs:154` Skip |
+        | 13 | `v2.D.13` | `0` if ambient temperature is stale, else `1` | `v2.cpp:1862` | `metrics.rs:155` Skip |
+        | 14 | `v.b.12v.voltage` | volts | `v2.cpp:1864` | `metrics.rs:156` |
+        | 15 | doors4 byte | integer; bits below | `v2.cpp:1866` | `metrics.rs:157` |
+        | 15 bit 0x01 | none | firmware leaves 0 | `v2.cpp:100` | not in `metrics.rs:57-60` |
+        | 15 bit 0x02 | `v.e.alarm` | bit set is `yes` | `v2.cpp:1756` | `metrics.rs:59` |
+        | 15 bit 0x04 | none | firmware leaves 0 | `v2.cpp:102` | not in `metrics.rs:57-60` |
+        | 15 bit 0x08 | none | firmware leaves 0 | `v2.cpp:103` | not in `metrics.rs:57-60` |
+        | 15 bit 0x10 | none | firmware leaves 0 | `v2.cpp:104` | not in `metrics.rs:57-60` |
+        | 15 bit 0x20 | none | firmware leaves 0 | `v2.cpp:105` | not in `metrics.rs:57-60` |
+        | 15 bit 0x40 | none | firmware leaves 0 | `v2.cpp:106` | not in `metrics.rs:57-60` |
+        | 15 bit 0x80 | none | firmware leaves 0 | `v2.cpp:107` | not in `metrics.rs:57-60` |
+        | 16 | `v.b.12v.voltage.ref` | volts | `v2.cpp:1868` | `metrics.rs:158` |
+        | 17 | doors5 byte | integer; bits below | `v2.cpp:1870` | `metrics.rs:159` |
+        | 17 bit 0x01 | `v.d.rl` | bit set is `yes` | `v2.cpp:1764` | `metrics.rs:64` |
+        | 17 bit 0x02 | `v.d.rr` | bit set is `yes` | `v2.cpp:1765` | `metrics.rs:65` |
+        | 17 bit 0x04 | none | frunk, firmware always sends false | `v2.cpp:1766` | not in `metrics.rs:62-69` |
+        | 17 bit 0x08 | none | firmware leaves 0 | `v2.cpp:117` | not in `metrics.rs:62-69` |
+        | 17 bit 0x10 | `v.e.charging12v` | bit set is `yes` | `v2.cpp:1767` | `metrics.rs:66` |
+        | 17 bit 0x20 | `v.e.aux12v` | bit set is `yes` | `v2.cpp:1768` | `metrics.rs:67` |
+        | 17 bit 0x40 | none | firmware leaves 0 | `v2.cpp:120` | not in `metrics.rs:62-69` |
+        | 17 bit 0x80 | `v.e.hvac` | bit set is `yes` | `v2.cpp:1769` | `metrics.rs:68` |
+        | 18 | `v.c.temp` | °C | `v2.cpp:1872` | `metrics.rs:160` |
+        | 19 | `v.b.12v.current` | amps | `v2.cpp:1874` | `metrics.rs:161` |
+        | 20 | `v.e.cabintemp` | °C | `v2.cpp:1876` | `metrics.rs:162` |
+      payload:
+        type: string
+        description: Logical `MP-0 D` line.
+        pattern: '^MP-0 D.*$'
+        examples:
+          - "MP-0 D129,8,5,25,30,22,10,100,0,0,21,1,1,1,12.6,2,12.8,1,24,0,20"
+    recordL:
+      name: recordL
+      title: L location from the module
+      description: |
+        Logical plaintext `MP-0 L` plus a CSV (`v2.cpp:1390-1464`). No skipped columns (`metrics.rs:117-138`). Speed and trip use the user's unit. Index 5 is inverted: wire `0` is stale and becomes `yes` on `v.p.gpsstale` (`metrics.rs:351`). Drivemode is hexadecimal and is stored as a decimal integer (`metrics.rs:557-562`).
+
+        | Index | Metric | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | `v.p.latitude` | 6 decimal places | `v2.cpp:1427` | `metrics.rs:119` |
+        | 1 | `v.p.longitude` | 6 decimal places | `v2.cpp:1429` | `metrics.rs:120` |
+        | 2 | `v.p.direction` | degrees | `v2.cpp:1431` | `metrics.rs:121` |
+        | 3 | `v.p.altitude` | metres | `v2.cpp:1433` | `metrics.rs:122` |
+        | 4 | `v.p.gpslock` | `1`/`0`; store `yes`/`no` | `v2.cpp:1435` | `metrics.rs:123` |
+        | 5 | `v.p.gpsstale` | `0` stale, `1` fresh; store `yes` when the wire is `0` | `v2.cpp:1436` | `metrics.rs:124` Fresh |
+        | 6 | `v.p.speed` | one decimal, km/h or mph; store km/h | `v2.cpp:1437` | `metrics.rs:125` |
+        | 7 | `v.p.trip` | tenths in the user's unit; store km | `v2.cpp:1439` | `metrics.rs:126` Tenths |
+        | 8 | `v.e.drivemode` | hex integer; store decimal | `v2.cpp:1419-1420`, `:1441` | `metrics.rs:127` Hex |
+        | 9 | `v.b.power` | 3 decimals, kW | `v2.cpp:1443` | `metrics.rs:128` |
+        | 10 | `v.b.energy.used` | 3 decimals, kWh | `v2.cpp:1445` | `metrics.rs:129` |
+        | 11 | `v.b.energy.recd` | 3 decimals, kWh | `v2.cpp:1447` | `metrics.rs:130` |
+        | 12 | `v.i.power` | kW | `v2.cpp:1449` | `metrics.rs:131` |
+        | 13 | `v.i.efficiency` | ratio | `v2.cpp:1451` | `metrics.rs:132` |
+        | 14 | `v.p.gpsmode` | text | `v2.cpp:1453` | `metrics.rs:133` |
+        | 15 | `v.p.satcount` | integer | `v2.cpp:1455` | `metrics.rs:134` |
+        | 16 | `v.p.gpshdop` | one decimal | `v2.cpp:1457` | `metrics.rs:135` |
+        | 17 | `v.p.gpsspeed` | one decimal, km/h or mph; store km/h | `v2.cpp:1459` | `metrics.rs:136` |
+        | 18 | `v.p.gpssq` | integer | `v2.cpp:1461` | `metrics.rs:137` |
+      payload:
+        type: string
+        description: Logical `MP-0 L` line.
+        pattern: '^MP-0 L.*$'
+        examples:
+          - "MP-0 L22.300000,114.170000,90,10,1,1,30.0,12,a,5.000,1.200,0.300,0,0,A,8,1.2,30.0,1"
+    recordF:
+      name: recordF
+      title: F firmware from the module
+      description: |
+        Logical plaintext `MP-0 F` plus a CSV (`v2.cpp:1658-1713`). Encoded strings escape a comma as `;` on the wire; unpack turns `;` back into a comma (`metrics.rs:346`). Index 3 is not a metric. Index 10 is `m.net.type`, which SPEC §7.1 adds; the prototype table stops at index 9.
+
+        | Index | Metric (or v2.F.index) | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | `m.version` | `mp_encode` | `v2.cpp:1690` | `metrics.rs:167` |
+        | 1 | `v.vin` | `mp_encode` | `v2.cpp:1692` | `metrics.rs:168` |
+        | 2 | `m.net.sq` | dBm, integer (`AsString("0")`) | `v2.cpp:1694` | `metrics.rs:169` |
+        | 3 | `v2.F.3` | config `vehicle canwrite`, not a metric | `v2.cpp:1696` | `metrics.rs:170` Skip |
+        | 4 | `v.type` | vehicle type | `v2.cpp:1698` | `metrics.rs:171` |
+        | 5 | `m.net.provider` | `mp_encode` | `v2.cpp:1700` | `metrics.rs:172` |
+        | 6 | `v.e.serv.range` | kilometres, or `-1` | `v2.cpp:1702` | `metrics.rs:173` |
+        | 7 | `v.e.serv.time` | seconds, or `-1` | `v2.cpp:1704` | `metrics.rs:174` |
+        | 8 | `m.hardware` | `mp_encode` | `v2.cpp:1706` | `metrics.rs:175` |
+        | 9 | `m.net.mdm.mode` | `mp_encode` | `v2.cpp:1708` | `metrics.rs:176` |
+        | 10 | `m.net.type` | `mp_encode` | `v2.cpp:1710` | omitted; `metrics.rs:165-177` has indexes 0-9 only |
+      payload:
+        type: string
+        description: Logical `MP-0 F` line.
+        pattern: '^MP-0 F.*$'
+        examples:
+          - "MP-0 F3.3.005,5YJSA1E26HF000001,18,0,DEMO,carrier,-1,-1,ovms,auto,wifi"
+    recordV:
+      name: recordV
+      title: V capabilities from the module
+      description: |
+        Logical plaintext `MP-0 V` plus the raw record. There is no field table. The whole payload is metric `v2.V` (SPEC §7.1). V3 firmware does not transmit `V` (`v2.cpp` has no `MP-0 V` writer). Perl stores and relays whatever arrives (`ApiV2.pm:1226-1235`).
+      payload:
+        type: string
+        description: Logical `MP-0 V` line. The payload after `V` is opaque.
+        pattern: '^MP-0 V.*$'
+        examples:
+          - "MP-0 VC1-49"
+    recordW:
+      name: recordW
+      title: W legacy TPMS from the module
+      description: |
+        Logical plaintext `MP-0 W` plus nine fields, fixed order FR, RR, FL, RL (`v2.cpp:1602-1655`). Pressures are psi on the wire (`v2.cpp:1637`) and the canonical metric is kPa (`metrics_standard.h:536`). Unpack multiplies psi by `6.894757293168361` (`ovms_metrics.cpp:3395`). Rendering back to psi multiplies kPa by `0.14503773773020923` (`ovms_metrics.cpp:3379`). Temperatures are °C. If `server.v2` `workaround.ios_tpms_display` is true (firmware default) and a temperature is at most 1, the firmware sends `1` (`v2.cpp:1628-1639`). Index 8 is a tri-state stale flag, not a metric.
+
+        | Index | Metric (or v2.W.index) | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | `v.tp.fr.p` | psi; store kPa | `v2.cpp:1637` | `metrics.rs:209` |
+        | 1 | `v.tp.fr.t` | °C, iOS workaround may force `1` | `v2.cpp:1639` | `metrics.rs:210` |
+        | 2 | `v.tp.rr.p` | psi; store kPa | `v2.cpp:1641` | `metrics.rs:211` |
+        | 3 | `v.tp.rr.t` | °C | `v2.cpp:1643` | `metrics.rs:212` |
+        | 4 | `v.tp.fl.p` | psi; store kPa | `v2.cpp:1645` | `metrics.rs:213` |
+        | 5 | `v.tp.fl.t` | °C | `v2.cpp:1647` | `metrics.rs:214` |
+        | 6 | `v.tp.rl.p` | psi; store kPa | `v2.cpp:1649` | `metrics.rs:215` |
+        | 7 | `v.tp.rl.t` | °C | `v2.cpp:1651` | `metrics.rs:216` |
+        | 8 | `v2.W.8` | `-1` all undefined, `0` any stale, else `1` | `v2.cpp:1605-1623`, `:1653` | `metrics.rs:217` Skip |
+      payload:
+        type: string
+        description: Logical `MP-0 W` line.
+        pattern: '^MP-0 W.*$'
+        examples:
+          - "MP-0 W33,22,33,22,33,22,33,22,1"
+    recordY:
+      name: recordY
+      title: Y TPMS from the module
+      description: |
+        Logical plaintext `MP-0 Y` plus a variable CSV (`v2.cpp:1467-1601`). Pressures are already kPa (`metrics_standard.h:536`). The prototype stores the four vectors and does not store the wheel names or the sensor map (`metrics.rs:394-434`, `metrics.rs:220`). SPEC §8.1 keeps the sensor-mapping list in the record. There is no standard metric name for that list. The wheel names (and the sensor map) are kept with the stored `Y` record, not as metrics. A vehicle that has no stored name list (for example an MQTT-only vehicle) uses the names `fl,fr,rl,rr` (HTTP v1 `Tpms`, SPEC §8.3).
+
+        Number format: pressure, temperature and health values use `%.1f`; a NaN element is an empty field; alert values are raw integers (`v2.cpp:1467-1598`). A section whose vector is undefined is written as `,0,-1` (count `0`, validity `-1`). Sections follow the wheel names in the order pressure, temp, health, alert, map; the table lists them by name because their position depends on the wheel count.
+
+        | Index | Metric | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | wheel count | integer | `v2.cpp:1501` | consumed, `metrics.rs:397-408` |
+        | 1..count | wheel names | text, not a metric | `v2.cpp:1502-1505` | skipped, `metrics.rs:402-407` |
+        | pressure | `v.t.pressure` | count, then kPa values at 1 decimal, then validity `-1`/`0`/`1` | `v2.cpp:1507-1524` | `metrics.rs:220`, `:410-432` |
+        | temp | `v.t.temp` | count, then °C, then validity | `v2.cpp:1527` onward, same shape | `metrics.rs:220` |
+        | health | `v.t.health` | count, then values, then validity | same shape as pressure | `metrics.rs:220` |
+        | alert | `v.t.alert` | count, then raw values, then validity | `v2.cpp:1574-1582` | `metrics.rs:220` |
+        | map | no standard metric | count, then one sensor index per wheel, then `1`; or `0,-1` when unused | `v2.cpp:1584-1598` | not read; `unpack_tyres` stops after the four vectors (`metrics.rs:431-433`) |
+      payload:
+        type: string
+        description: Logical `MP-0 Y` line.
+        pattern: '^MP-0 Y.*$'
+        examples:
+          - "MP-0 Y4,FL,FR,RL,RR,4,220.0,230.0,220.0,230.0,1,4,30.0,31.0,30.0,31.0,1,0,-1,0,-1,4,0,1,2,3,1"
+    recordX:
+      name: recordX
+      title: X generator from the module
+      description: |
+        Logical plaintext `MP-0 X` plus 24 fields (`v2.cpp:1297-1387`). All are mapped (`metrics.rs:179-205`). Range limit uses the user's distance unit and is stored as km. Bools are `1`/`0` and stored as `yes`/`no`.
+
+        | Index | Metric | Wire encoding / conversion | Firmware source | Prototype source |
+        | :-- | :-- | :-- | :-- | :-- |
+        | 0 | `v.g.generating` | `1`/`0` | `v2.cpp:1337` | `metrics.rs:181` |
+        | 1 | `v.g.pilot` | `1`/`0` | `v2.cpp:1339` | `metrics.rs:182` |
+        | 2 | `v.g.voltage` | integer volts | `v2.cpp:1341` | `metrics.rs:183` |
+        | 3 | `v.g.current` | amps | `v2.cpp:1343` | `metrics.rs:184` |
+        | 4 | `v.g.power` | kW | `v2.cpp:1345` | `metrics.rs:185` |
+        | 5 | `v.g.efficiency` | ratio | `v2.cpp:1347` | `metrics.rs:186` |
+        | 6 | `v.g.type` | text | `v2.cpp:1349` | `metrics.rs:187` |
+        | 7 | `v.g.state` | word, default `stopped` | `v2.cpp:1351` | `metrics.rs:188` |
+        | 8 | `v.g.substate` | text | `v2.cpp:1353` | `metrics.rs:189` |
+        | 9 | `v.g.mode` | word, default `standard` | `v2.cpp:1355` | `metrics.rs:190` |
+        | 10 | `v.g.climit` | amps | `v2.cpp:1357` | `metrics.rs:191` |
+        | 11 | `v.g.limit.range` | user's distance unit; store km | `v2.cpp:1359` | `metrics.rs:192` |
+        | 12 | `v.g.limit.soc` | percent | `v2.cpp:1361` | `metrics.rs:193` |
+        | 13 | `v.g.kwh` | kWh | `v2.cpp:1363` | `metrics.rs:194` |
+        | 14 | `v.g.kwh.grid` | kWh | `v2.cpp:1365` | `metrics.rs:195` |
+        | 15 | `v.g.kwh.grid.total` | kWh | `v2.cpp:1367` | `metrics.rs:196` |
+        | 16 | `v.g.time` | seconds | `v2.cpp:1369` | `metrics.rs:197` |
+        | 17 | `v.g.timermode` | `1`/`0` | `v2.cpp:1371` | `metrics.rs:198` |
+        | 18 | `v.g.timerstart` | integer | `v2.cpp:1373` | `metrics.rs:199` |
+        | 19 | `v.g.duration.empty` | minutes | `v2.cpp:1375` | `metrics.rs:200` |
+        | 20 | `v.g.duration.range` | minutes | `v2.cpp:1377` | `metrics.rs:201` |
+        | 21 | `v.g.duration.soc` | minutes | `v2.cpp:1379` | `metrics.rs:202` |
+        | 22 | `v.g.temp` | °C | `v2.cpp:1381` | `metrics.rs:203` |
+        | 23 | `v.g.timestamp` | seconds, or `-1` | `v2.cpp:1383` | `metrics.rs:204` |
+      payload:
+        type: string
+        description: Logical `MP-0 X` line.
+        pattern: '^MP-0 X.*$'
+        examples:
+          - "MP-0 X0,0,0,0,0,0,,stopped,,standard,0,0,0,0,0,0,0,0,0,0,0,0,0,-1"
+    recordSToApp:
+      name: recordSToApp
+      title: S rendered to an app
+      description: |
+        Same indexes as `recordS`. Rendering uses the module's units: index 1 is the module's own `K` or `M`, and with `M` the distance and speed fields are converted back to miles and mph (SPEC §7.1, reversed 2026-12-17: Perl parity). Index 13 is derived from `v.c.state`, 14 from `v.c.mode`, and 20 from `v.c.duration.range` and `v.c.duration.soc` (firmware sends the smaller of those two when the range minutes are non-negative and smaller, `v2.cpp:1248`). SPEC §7.1 derives index 31 from `v.b.power`. The firmware sends the negation of `v.b.power` only while charging, otherwise `0` (`v2.cpp:1270`). Any other `v2.S.*` field is copied, or `0` when there is none.
+      payload:
+        type: string
+        description: Logical `MP-0 S` line after rendering.
+        pattern: '^MP-0 S.*$'
+        examples:
+          - "MP-0 S80,K,240,10.5,charging,standard,200,180,32,0,0,15,13,1,0,0,0,0,180,60,45,160,80,0,0,0,0,45,60,250,0,0,380,98,7.5,90,20,60,1.2,10,75,-1"
+    recordDToApp:
+      name: recordDToApp
+      title: D rendered to an app
+      description: |
+        Same indexes and door bits as `recordD`, with distances in the module's units (kilometres, or miles when `v2.S.1` is `M`) and tenths re-encoded (trip and odometer times 10). `v2.D.2`, `v2.D.12`, and `v2.D.13` are copied or `0`.
+      payload:
+        type: string
+        description: Logical `MP-0 D` line after rendering.
+        pattern: '^MP-0 D.*$'
+        examples:
+          - "MP-0 D129,8,5,25,30,22,10,100,0,0,21,1,1,1,12.6,2,12.8,1,24,0,20"
+    recordLToApp:
+      name: recordLToApp
+      title: L rendered to an app
+      description: |
+        Same indexes as `recordL`. Speed and trip are rendered in the module's units (km and km/h, or miles and mph when `v2.S.1` is `M`). Drivemode is rendered as hex. The stale flag is inverted again so wire `0` means stale.
+      payload:
+        type: string
+        description: Logical `MP-0 L` line after rendering.
+        pattern: '^MP-0 L.*$'
+        examples:
+          - "MP-0 L22.300000,114.170000,90,10,1,1,30.0,12,a,5.000,1.200,0.300,0,0,A,8,1.2,30.0,1"
+    recordFToApp:
+      name: recordFToApp
+      title: F rendered to an app
+      description: |
+        Same indexes as `recordF`, including `m.net.type` at index 10. A batch of updates that contains `F` is followed by `f<server version>` (SPEC §8.1).
+      payload:
+        type: string
+        description: Logical `MP-0 F` line after rendering.
+        pattern: '^MP-0 F.*$'
+        examples:
+          - "MP-0 F3.3.005,5YJSA1E26HF000001,18,0,DEMO,carrier,-1,-1,ovms,auto,wifi"
+    recordVToApp:
+      name: recordVToApp
+      title: V relayed to an app
+      description: |
+        The stored `v2.V` text, or empty when there is none. V3 firmware sends no `V`, so a vehicle that has only MQTT metrics renders no capability list unless `v2.V` was stored.
+      payload:
+        type: string
+        description: Logical `MP-0 V` line.
+        pattern: '^MP-0 V.*$'
+        examples:
+          - "MP-0 V"
+    recordWToApp:
+      name: recordWToApp
+      title: W rendered to an app
+      description: |
+        Same indexes as `recordW`. Pressures are rendered in psi by multiplying the stored kPa by `0.14503773773020923` (`ovms_metrics.cpp:3379`). Index 8 is `v2.W.8` or `0`.
+      payload:
+        type: string
+        description: Logical `MP-0 W` line after rendering.
+        pattern: '^MP-0 W.*$'
+        examples:
+          - "MP-0 W33,22,33,22,33,22,33,22,1"
+    recordYToApp:
+      name: recordYToApp
+      title: Y rendered to an app
+      description: |
+        Same sections as `recordY`, including the sensor-index list when it was stored. Vehicles without a stored name list render the names `fl,fr,rl,rr`. Vectors are comma-joined kPa, °C, health, and alert values.
+      payload:
+        type: string
+        description: Logical `MP-0 Y` line after rendering.
+        pattern: '^MP-0 Y.*$'
+        examples:
+          - "MP-0 Y4,FL,FR,RL,RR,4,220.0,230.0,220.0,230.0,1,4,30.0,31.0,30.0,31.0,1,0,-1,0,-1,4,0,1,2,3,1"
+    recordXToApp:
+      name: recordXToApp
+      title: X rendered to an app
+      description: |
+        Same 24 indexes as `recordX`. The range limit is rendered in kilometres.
+      payload:
+        type: string
+        description: Logical `MP-0 X` line after rendering.
+        pattern: '^MP-0 X.*$'
+        examples:
+          - "MP-0 X0,0,0,0,0,0,,stopped,,standard,0,0,0,0,0,0,0,0,0,0,0,0,0,-1"
+    timeT:
+      name: timeT
+      title: T data age
+      description: |
+        Server to app or batch. At login, `T` plus the seconds since the last update (`ApiV2.pm:698`, `v_lastupdatesecs`). After each coalesced batch, `T0` (SPEC §8.1). Android stores the number as the age (`ApiTask.kt:513-517`). iOS does the same, and sets the car online only when the number is 0 and `Z` was already non-zero (`ovmsAppDelegate.m:733-738`).
+      payload:
+        type: string
+        description: Logical `MP-0 T` line. Scheme 1 sends `T<seconds>` without the `MP-0 ` prefix.
+        pattern: '^MP-0 T[0-9]+$'
+        examples:
+          - "MP-0 T0"
+          - "MP-0 T12"
+    serverVersion:
+      name: serverVersion
+      title: f server version
+      description: |
+        Server to app or batch, directly after the `F` record of a batch and before its `T0`. Payload is the server version (`ApiV2.pm:1236-1240`, `Core.pm:73-76` returns `$VERSION`). This server sends the `ovms-server-x` version stamp (SPEC §18). Android stores the first comma-separated field (`ApiTask.kt:496-502`).
+      payload:
+        type: string
+        description: Logical `MP-0 f` line.
+        pattern: '^MP-0 f.+$'
+        examples:
+          - "MP-0 f5.0.20261212-abcdef"
+    presenceZApp:
+      name: presenceZApp
+      title: Z module online, to an app
+      description: |
+        `Z1` when the module uplink is up, `Z0` when it is not (SPEC §7.2, `ApiV2.pm:678` and `:705`). This is not a peer count. Sent at login before the records, and again when the module connects or drops (`ApiV2.pm:738`, `:759`).
+      payload:
+        type: string
+        description: Logical `MP-0 Z` line with a single digit 0 or 1.
+        pattern: '^MP-0 Z[01]$'
+        examples:
+          - "MP-0 Z1"
+          - "MP-0 Z0"
+    presenceZModule:
+      name: presenceZModule
+      title: Z app count, to the module
+      description: |
+        `Z` plus the number of app peers on every interface, batch clients excluded (SPEC §7.2). Perl counts only MP apps (`Core.pm:295-301`) and sends that number at module login (`ApiV2.pm:740`) and when an app connects (`ApiV2.pm:675`). This server counts `mp`, `mp-ws`, `http-v1`, and `ws-v2`, and still excludes batch.
+      payload:
+        type: string
+        description: Logical `MP-0 Z` line with a decimal count.
+        pattern: '^MP-0 Z[0-9]+$'
+        examples:
+          - "MP-0 Z2"
+    notifyP:
+      name: notifyP
+      title: P notification
+      description: |
+        `P` plus one type character plus text. Firmware sends `PI`, `PE`, and `PA` (`v2.cpp:1908`, `:1938`, `:1968`). The server relays `P` to apps and builds one notification `{type, subtype, text, at}` (SPEC §7.3). Type `I` is info, `E` is error, `A` is alert.
+
+        An error whose text matches Perl `/:\sDMC:/` is dropped (`Push.pm:85-86`). SPEC §7.3 states the substring `: DMC:`. An `E` text `vehicletype,code,data` is expanded. Perl used `Vehicle Alert Code: %s/%d (%08x)` when the VECE plugin is absent (`Push.pm:64-75`). With the VECE tables (SPEC §7.3: `vece/*.vece`, `Vehicle Alert #<code>: <text>`, prefix fallback) the text is `Vehicle Alert #<code>: <text>`, and Perl's sprintf is only the last fallback. The `P` line relayed to MP apps is that prepared text, and a dropped DMC error is not relayed. Perl relayed the raw `P` on MP and expanded only inside the push plugin (`ApiV2.pm:949-951`). SPEC §7.3 is what this server relays.
+      payload:
+        type: string
+        description: Logical `MP-0 P` line.
+        pattern: '^MP-0 P.+$'
+        examples:
+          - "MP-0 PICharge started"
+          - "MP-0 PEDEMO,1,2"
+    pushKeyed:
+      name: pushKeyed
+      title: p push registration, keyed form
+      description: |
+        App to server. `p<appid>,<pushtype>,<pushkeytype>,<vehicleid>,<vehiclepassword>,<token>`. Perl splits into four comma fields and then requires the remainder to be `vehicle,password,token` (`ApiV2.pm:956-970`). The vehicle password must equal `carpass`, and the vehicle must belong to the session's owner (`ApiV2.pm:966`). There is no unregister path in Perl. An `apns` key type is forced to `production` before that test (`ApiV2.pm:958`). At most 64 registrations are kept per vehicle; a new app id past that deletes the oldest row. The push type is compared without regard to case. A registration of type `mail` is stored unverified and gets the one-use confirmation mail of `vehicle.push.create` (same budgets, `limits.push_confirm_per_hour`, default 10 an hour per user); nothing is delivered to the address until its confirmation link is used (SPEC §8.1, §11, security review sec0, SEC0-2, SEC0-3). The registration itself is accepted, as in Perl. At most `[limits] push_registrations_per_minute` (default 10, `0` means no limit) `p` lines are accepted per session per minute; a `p` over the limit is dropped with one rate-limited WARN and the session stays open (SPEC §8.1, §30 E3).
+      payload:
+        type: string
+        description: Logical `MP-0 p` line, keyed form.
+        pattern: '^MP-0 p[^,]+,[^,]+,[^,]+,[^,]+,.+,[^,]+$'
+        examples:
+          - "MP-0 pios,apns,production,DEMO,vehicle-pass,00112233445566778899aabbccddeeff"
+    pushSimple:
+      name: pushSimple
+      title: p push registration, simple form
+      description: |
+        App to server. `p<appid>,<pushtype>,simple,<token>`. Perl registers the token on the vehicle of this session (`ApiV2.pm:973-976`). The push type is compared without regard to case. A registration of type `mail` is stored unverified and gets the one-use confirmation mail of `vehicle.push.create` (same budgets); nothing is delivered to the address until its confirmation link is used (SPEC §8.1, §11, security review sec0, SEC0-2). The same per-session rate limit as `pushKeyed` applies.
+      payload:
+        type: string
+        description: Logical `MP-0 p` line, simple form.
+        pattern: '^MP-0 p[^,]+,[^,]+,simple,.+$'
+        examples:
+          - "MP-0 pandroid,gcm,simple,demo-fcm-token"
+    pingA:
+      name: pingA
+      title: A ping from a peer
+      description: |
+        Any peer may send `A`. The server answers `a` with an empty payload (`ApiV2.pm:930-934`). Android sends `MP-0 A` (`ApiTask.kt:190`). OVMS-X sends `A` on the scheme-1 socket (`ovmsv2api.ts:273`).
+      payload:
+        type: string
+        description: Logical `MP-0 A` line. The payload after `A` may be empty.
+        pattern: '^MP-0 A.*$'
+        examples:
+          - "MP-0 A"
+    pingToModule:
+      name: pingToModule
+      title: A ping to an idle module
+      description: |
+        Not implemented. Perl sends `A` with payload `FA` when the module has had no transmit for `timeout_car - 60` seconds and the last ping was at least 300 s ago (`ApiV2.pm:257-262`). Firmware pings the server instead (`timeout.rx - 60`). This server does not send `AFA`.
+      payload:
+        type: string
+        description: Logical `MP-0 AFA` line.
+        pattern: '^MP-0 AFA$'
+        examples:
+          - "MP-0 AFA"
+    pingAckIn:
+      name: pingAckIn
+      title: a ping ack from a peer
+      description: |
+        A peer's ack. The server logs it and does not reply (`ApiV2.pm:936-939`).
+      payload:
+        type: string
+        description: Logical `MP-0 a` line.
+        pattern: '^MP-0 a.*$'
+        examples:
+          - "MP-0 a"
+    pingAckOut:
+      name: pingAckOut
+      title: a ping ack from the server
+      description: |
+        Server's ack of `A`. Payload is empty (`ApiV2.pm:933`).
+      payload:
+        type: string
+        description: Logical `MP-0 a` line with an empty payload.
+        pattern: '^MP-0 a$'
+        examples:
+          - "MP-0 a"
+    paranoidE:
+      name: paranoidE
+      title: E paranoid message
+      description: |
+        Paranoid mode (SPEC §8.1, reversed 2026-12-17: Perl parity). The module sends `ET<token>` once (token 2 to 255 characters), then every record as `EM<code><data>`, with `<data>` encrypted by the module. The server never decrypts. `ET` is stored as the vehicle's `ptoken`; when it changes, stored paranoid records of another token become invalid. `EM` is stored in the slot of `<code>` with the paranoid flag, replacing the plain record, and is never unpacked. Both are relayed at once to every app and batch session as `E` + the line (`paranoidEToApp`), followed for an inner `F` by `f<version>` and then `T0`. An `E` from an app or batch client is discarded (DEBUG). Any other `E` form is logged at WARN and dropped. A server-owned or non-alphanumeric inner code is dropped and counted in `records_dropped`. Rules of `ApiV2.pm:984-1016`.
+      payload:
+        type: string
+        description: Logical `MP-0 E` line.
+        pattern: '^MP-0 E[TM].{2,}$'
+        examples:
+          - "MP-0 ET0123456789abcdef"
+          - "MP-0 EMSxxxxxxxx"
+    paranoidEToApp:
+      name: paranoidEToApp
+      title: E paranoid message to an app
+      description: |
+        The line as the module sent it, relayed unread. At login the stored paranoid records are sent in the slot order of the plain records, as `EM<code><data>`, with `ET<ptoken>` once before the first (`ApiV2.pm:684-692`). Android and iOS decrypt (`ApiTask.kt:439-490`, `ovmsAppDelegate.m:638-660`).
+      payload:
+        type: string
+        description: Logical `MP-0 E` line.
+        pattern: '^MP-0 E[TM].{2,}$'
+        examples:
+          - "MP-0 ET0123456789abcdef"
+    otherFromModule:
+      name: otherFromModule
+      title: Any other code from the module
+      description: |
+        A code matching `[A-Za-z0-9]` that has no field table. Server-owned codes `A`, `a`, `C`, `c`, `E`, `f`, `G`, `g`, `H`, `h`, `P`, `p`, `T`, and `Z` are never stored as `v2.<code>` and are never relayed as a raw record. Any other such code is stored as metric `v2.<code>` and relayed to apps (SPEC §7.1, §8.1). Any other code byte is dropped and counted. `R` and `r` match the stored class, so they are stored as `v2.R` and `v2.r`. Perl used them for server-to-server replication; this server has no cluster.
+      payload:
+        type: string
+        description: Logical `MP-0` line for an otherwise unlisted code.
+        pattern: '^MP-0 [A-Za-z0-9].*$'
+        examples:
+          - "MP-0 Qcustom"
+    otherFromApp:
+      name: otherFromApp
+      title: Any other code from an app
+      description: |
+        A code that this server does not handle itself. `A` is answered with an empty `a` (`ApiV2.pm:930-934`). `a` is logged. `P` from any client type is relayed (`ApiV2.pm:941-953`, SPEC §8.1); it is not rejected from apps, and neither `P` nor `p` needs the `command` permission. `p` is a push registration (`ApiV2.pm:955-979`). A well-formed `C` goes through the command router (access, rate limit, audit). A malformed `C` is dropped at DEBUG and is not forwarded. `G` subscribes or replays (`ApiV2.pm:1158-1177`). Server-owned codes `A`, `a`, `C`, `c`, `E`, `f`, `G`, `g`, `H`, `h`, `P`, `p`, `T`, and `Z` are never forwarded to the module. Any other unparsed alphanumeric code is forwarded only from an app, and only when that principal may command the vehicle. A batch client does not forward (`ApiV2.pm:1243-1247`, SPEC §8.1). Perl would still `CarTransmit` a `C` that failed the 30/31/32 number check (`ApiV2.pm:1094`); this server drops it so the command cannot skip the router.
+      payload:
+        type: string
+        description: Logical `MP-0` line forwarded to the module.
+        pattern: '^MP-0 [A-Za-z0-9].*$'
+        examples:
+          - "MP-0 Qcustom"
+    commandFromApp:
+      name: commandFromApp
+      title: C command from an app
+      description: |
+        `C<code>[,<params>]`. One command at a time is outstanding per vehicle on an MP uplink. Up to 8 more wait (SPEC §6). Perl's queue has no cap (`ApiV2.pm:1090-1094`). For codes 1 and 3, the queue head stays until the last line of the listing, that is while `result == 0` and `now < max-1`. Perl keeps the head while `result != 0` or `now < max-1` (`ApiV2.pm:1109-1117`), so an error reply (`c1,1,…` or `c3,1,…`) never dequeues it and every later result for that module goes to the wrong app until the module reconnects. That is a Perl bug and is not replicated: this server dequeues when `result != 0` or `now >= max-1`.
+
+        No module uplink: Perl drops the command silently, with no reply and no queue entry, when no module is connected (`ApiV2.pm:1086-1095`). This server answers at once with `c<code>,1`, and the command is not queued (SPEC §7.4). The same command over HTTP v2 is refused `409` `vehicle_offline` and no command document is created. This is a deliberate difference from Perl.
+
+        Codes 30, 31, and 32 are answered by the server, not the module (`ApiV2.pm:1026-1084`).
+
+        * `c30`: read from the `*-OVM-Utilisation` rows that the server writes every minute (SPEC §7.5): one row per UTC day, the 90 newest day-groups (`DbDBI.pm:283-300`). `c30,0,<k>,<n>,<YYYY-MM-DD>,<data>` where `<data>` is that day's rows joined with commas in `recordnumber` order (`ApiV2.pm:1034-1035`). Empty: `c30,1,No GPRS utilisation data available`.
+        * `c31`: `c31,0,<k>,<n>,<type>,<distinct recordnumbers>,<row count>,<size>,<YYYY-MM-DD HH:MM:SS>,<YYYY-MM-DD HH:MM:SS>` (`ApiV2.pm:1053-1059`). Size is the sum of `len(type)+len(data)+len(vehicleid)+20` (`DbDBI.pm:330`). `since` defaults to `1970-01-01`, compared as `YYYY-MM-DD HH:MM:SS` with a strict `>` (`DbDBI.pm:311`, `ApiV2.pm:1044-1048`). Empty: `c31,1,No historical data available`. At most 1000 type rows are returned.
+        * `c32`: `c32,0,<k>,<n>,<type>,<YYYY-MM-DD HH:MM:SS>,<recordnumber>,<data>` (`ApiV2.pm:1077-1078`). Parameters are `type,since`. An empty `since` is `1970-01-01` (`ApiV2.pm:1070-1074`), and the comparison is the same strict `>`. Empty: `c32,1,No historical data available`. At most 10,000 rows are returned (it was 1000; Perl had no cap). Android's 12 V battery screen asks `C32,D`, which reads the message log (SPEC §7.5). Android reads field 5 with `yyyy-MM-dd HH:mm:ss` UTC (`BatteryData.kt:49`, `:86`).
+
+        An API key needs `read` or `admin`. Codes 30-32 use the command rate limit. A refusal is `c<code>,1` with no extra text.
+
+        Result codes on `c`: `0` completed, `1` failed, `2` failed (unsupported), `3` failed (unimplemented) (SPEC §7.4).
+
+        The default timeout is 30 s (SPEC §7.4). Android has no command-response timer; the transmit lock waits 1000 ms (`ApiTask.kt:212`) and the TCP connect timeout is 30 s (`Main.kt:66`). iOS keeps `command_delegate` until `commandResponse` or `commandCancel` and has no timer (`ovmsAppDelegate.m:1304-1338`, `:1454-1456`). OVMS-X uses 10 s (`ovmsv2api.ts:22`).
+
+        In logs, the audit, and the command view, the command is stored in full and only the secret value is replaced with `***`. Matching is case-insensitive, after leading whitespace, per line. The console accepts a unique abbreviation of each word (`ovms_command.cpp:200`, `FindUniquePrefix`), so the first word matches `lock`, `unlock`, `valet` or `unvalet` as a prefix, and `config set` matches when the first word is a prefix of `config` and the second a prefix of `set`. For those verbs the value is the second word onward (`lock ***`, `l ***`, `UNL ***`). For `config set` the value is the fifth word onward, so the parameter and instance stay (`config set vehicle id ***`, `conf set password server.v3 ***`); a four-word line hides its fourth word; a line with no value (`lock`, `config set foo`) is unchanged. Whitespace between kept words is kept as typed. Codes `2` and `4` hide the value after the first comma and keep the key (`ovms_server_v2.cpp:465-477`, `:502-514`). Codes `20`–`23`, `40`, `41` and `49` hide the whole parameter (`:680-715`, `:754-755`, `:757-763`, `:783-790`): the PIN, the SMS number and text, the USSD code, the AT command. The code is always kept (`C40,***`). Code `24` (a button index) is not secret and stays. Audit text and the stored command view are limited to 512 characters; log lines cut redacted peer text at 128 characters (SPEC §13).
+      payload:
+        type: string
+        description: Logical `MP-0 C` line from an app or batch client.
+        pattern: '^MP-0 C[0-9]+(,.+)?$'
+        examples:
+          - "MP-0 C11"
+          - "MP-0 C7,stat"
+    commandToModule:
+      name: commandToModule
+      title: C command to an MP module
+      description: |
+        The same `C<code>,<params>` line, encrypted, toward an MP module. A text command is `C7,<text>` (SPEC §7.4). When the uplink is MQTT, a code command is translated with the table below and published as console text. Code 7 is its own text. A code with no verified console command is answered `c<code>,3` and is not sent (SPEC §7.4). When the vehicle has no uplink of either kind, the answer is `c<code>,1` at once (`commandFromApp`). Codes 30, 31, and 32 are answered by the server from the table in `commandFromApp`, not by this translation.
+
+        Firmware result `2` is what `v2.cpp:803-804` sends for an unknown code. That is distinct from the server's `3`.
+
+        | Code | Name | Params | Console text | v2.cpp | Console registration |
+        | :-- | :-- | :-- | :-- | :-- | :-- |
+        | 1 | feature list | none | **unverified** | `449-464` | none; server answers `c1,3` on MQTT |
+        | 2 | set feature | `{0}` key, `{1}` value | **unverified** | `465-484` | none; server answers `c2,3` on MQTT |
+        | 3 | parameter list | none | **unverified** | `485-501` | none; server answers `c3,3` on MQTT |
+        | 4 | set parameter | `{0}` key, `{1}` value | **unverified** | `502-522` | `config set <param> <instance> <value>` exists for keys 0-23 (`v2.cpp:126-157`) but is not translated by design; server answers `c4,3` on MQTT |
+        | 5 | reboot | none | `module reset` | `523-527` | `ovms_module.cpp:1606`; the firmware restarts without sending any `c5` (`MyBoot.Restart()`), so the server answers `c5,0` itself once the command is sent, on either uplink |
+        | 6 | charge stopped alert | none | `notify raise command info charge.stopped stat` | `528-531` | `ovms_notify.cpp:456` |
+        | 7 | shell | the text is the command | `{0}` | `532-543` | `v2.cpp:536` runs the text; on MP the module sends the output `mp_encode`d, which the server relays as received |
+        | 8 | script | `{0}` id, `{1}` script | **unverified** | `544-592` | `script eval` does not use `DuktapeEvalJob`; the MQTT path is `client/<cid>/jscommand/<id>` (`ovms_server_v3.cpp:849-852`, `:968-1036`) but it is not translated by design; server answers `c8,3` on MQTT |
+        | 10 | charge mode | `{0}` 0, 1, 3, or 4 | `charge mode standard`, `storage`, `range`, or `performance` | `593-602` | `vehicle.cpp:105-108`; any other value or no param is answered `c10,1` (the firmware passes the raw integer on; a console command would silently use `standard`) |
+        | 11 | start charge | none | `charge start` | `603-612` | `vehicle.cpp:109` |
+        | 12 | stop charge | none | `charge stop` | `613-622` | `vehicle.cpp:110` |
+        | 15 | charge current | `{0}` amps | `charge current {0}` | `623-632` | `vehicle.cpp:111` |
+        | 16 | mode and current | `{0}` mode, `{1}` amps | **unverified** | `633-653` | firmware runs `charge mode <name>` and, 50 ms later, `charge current <A>`; two console commands could do it but this is not translated by design; server answers `c16,3` on MQTT |
+        | 17 | charge timer | `{0}` mode, `{1}` start | **unverified** | `654-668` | no `RegisterCommand` calls `CommandSetChargeTimer`; server answers `c17,3` on MQTT |
+        | 18 | wakeup | none | `wakeup` | `669-678` | `vehicle.cpp:76` |
+        | 19 | wakeup | none | `wakeup` | `670-678` | same body as 18; `vehicle.cpp:76` |
+        | 20 | lock | `{0}` pin | `lock {0}` | `680-689` | `vehicle.cpp:91` |
+        | 21 | valet on | `{0}` pin | `valet {0}` | `690-699` | `vehicle.cpp:93` |
+        | 22 | unlock | `{0}` pin | `unlock {0}` | `700-709` | `vehicle.cpp:92` |
+        | 23 | valet off | `{0}` pin | `unvalet {0}` | `710-719` | `vehicle.cpp:94` |
+        | 24 | homelink | `{0}` button index 0..2, or none meaning `-1` | `homelink {0+1}` | `720-733` | `vehicle.cpp:77`; the console command `homelink <1..3> [ms]` calls `CommandHomelink(n-1, ms)` (`vehicle_shell.cpp:120-150`), so the MP index 0..2 becomes console 1..3. The optional duration (default 1000 ms) is not exposed. A missing or out-of-range index is answered `c24,3` |
+        | 25 | cooldown | none | `charge cooldown` | `734-743` | `vehicle.cpp:112` |
+        | 26 | climate | `{0}` 0 is off, any other integer is on; no param is answered `c26,1` (as the firmware does) | `climatecontrol off` or `climatecontrol on` | `744-753` | `vehicle.cpp:79-80`; handler calls `CommandClimateControl` (`vehicle_shell.cpp:165`) |
+        | 40 | SMS | none; firmware writes `c40,2` | **unverified** | `754-756` | `cellular sendsms` (`ovms_cellular.cpp:2589`) is not called; server answers `c40,3` on MQTT |
+        | 41 | USSD | `{0}` code | **unverified** | `757-782` | `cellular sendussd` (`ovms_cellular.cpp:2592`) builds the same AT command and also waits 7 s (`ovms_cellular.cpp:2416`); not the same; server answers `c41,3` on MQTT |
+        | 49 | raw AT | `{0}` command | `cellular cmd {0}` | `783-802` | `ovms_cellular.cpp:2588` |
+        | other | unsupported on the module | code only | firmware replies `c<code>,2` | `803-805` | not a console command |
+
+        Parameter map for codes 3 and 4 is `v2.cpp:126-157` (keys 0-23). Empty param entries are skipped. The firmware calls the key-1 config instance `password module` (`v2.cpp:130`); it is the vehicle password. The other unverified codes (1, 2, 3, 8, 16, 17, 40, 41) stay `c<code>,3` on MQTT by design in this version.
+      payload:
+        type: string
+        description: Logical `MP-0 C` line toward the module.
+        pattern: '^MP-0 C[0-9]+(,.+)?$'
+        examples:
+          - "MP-0 C7,stat"
+          - "MP-0 C20,1234"
+    commandResult:
+      name: commandResult
+      title: c command result
+      description: |
+        `c<code>,<result>[,<output>…]`. Result `0` is completed, `1` is failed, `2` is failed (unsupported), `3` is failed (unimplemented) (SPEC §7.4). Routed to the app at the head of the FIFO. When no command is waiting (an empty queue, the second `c41` with the USSD text, a late `c8`, or a reply after the 30 s timeout) it goes to every app and batch session of the vehicle (`ApiV2.pm:1104-1134`; SPEC §7.4, reversed 2026-12-17: Perl parity). Multi-line codes 1 and 3 stay at the head until the last line, and an error result (`result != 0`) dequeues it; Perl does not (`ApiV2.pm:1112-1117`, see `commandFromApp`). The 30 s timeout answers `c<code>,1,expired` (SPEC §7.4). Rate-limited, forbidden, offline, and queue-full answers are `c<code>,1` with no extra text.
+      payload:
+        type: string
+        description: Logical `MP-0 c` line.
+        pattern: '^MP-0 c[0-9]+,.+$'
+        examples:
+          - "MP-0 c11,0"
+          - "MP-0 c7,0,SOC: 80%"
+          - "MP-0 c30,1,No GPRS utilisation data available"
+    groupGIn:
+      name: groupGIn
+      title: g group update from the module
+      description: |
+        `g<groupid>,<message>`. The server uppercases the group id (`ApiV2.pm:1140-1141`). One outstanding message is kept per vehicle per group and replaced on the next post (`ApiV2.pm:1170-1177`). Those messages are deleted when that vehicle's module disconnects (`ApiV2.pm:760-783`). Groups are global across owners (SPEC §8.1). At most 16 groups per vehicle and 1 KiB per message (SPEC §8.1). A group id is 1 to 32 characters of `[A-Za-z0-9_-]` after uppercasing. A message whose text holds a control character (below 0x20, or 0x7F) is refused: it is not stored or relayed, one rate-limited WARN is logged and the module session stays up (SPEC §30, D3). The plaintext channel encoder also refuses any payload that holds CR or LF, so no relay path can split a line.
+      payload:
+        type: string
+        description: Logical `MP-0 g` line from a module.
+        pattern: '^MP-0 g[^,\r\n]+,.+$'
+        examples:
+          - "MP-0 gDRIVE,rolling"
+    groupSubscribe:
+      name: groupSubscribe
+      title: G group subscribe from an app
+      description: |
+        `G<groupid>`. The id is split at the first comma and uppercased (`ApiV2.pm:1159`). Only an app (`A`) is added to the member set (`ApiV2.pm:1163`), at most 16 groups per session. A batch `G` does not subscribe. Both still receive every vehicle's outstanding message for that id, as `g<vehicle>,<group>,<message>` (`ApiV2.pm:1170-1177`).
+      payload:
+        type: string
+        description: Logical `MP-0 G` line.
+        pattern: '^MP-0 G.+$'
+        examples:
+          - "MP-0 GDRIVE"
+    groupFanout:
+      name: groupFanout
+      title: g group update to a subscriber
+      description: |
+        `g<vehicleid>,<groupid>,<message>` (`ApiV2.pm:1153`). Sent live to every app subscribed to that group id, and replayed to an app or a batch client that sends `G`.
+      payload:
+        type: string
+        description: Logical `MP-0 g` line toward an app.
+        pattern: '^MP-0 g[^,]+,[^,]+,.+$'
+        examples:
+          - "MP-0 gDEMO,DRIVE,rolling"
+    historyH:
+      name: historyH
+      title: H history record
+      description: |
+        Module to server. `H<type>,<recordnumber>,<lifetime>,<data>` (`ApiV2.pm:1187-1194`). Becomes `{vehicle, type, record_number, timestamp, lifetime, data}` with the timestamp set to the server clock and expiry at now + lifetime (SPEC §7.5 gives the record shape and the expiry job; the server-clock timestamp for MP is from `ApiV2.pm:1194`, which SPEC does not state). It needs four comma fields; with fewer it is invalid and dropped (logged). Ignored unless it comes from the module. When `history.backend` is `none`, the record is dropped. `H` has no ack.
+      payload:
+        type: string
+        description: Logical `MP-0 H` line.
+        pattern: '^MP-0 H[^,]+,[^,]*,[^,]*,.+$'
+        examples:
+          - "MP-0 H*-OVM-Utilisation,1,86400,2026-12-12,12"
+    historyHIn:
+      name: historyHIn
+      title: h history record with ack
+      description: |
+        Module to server. `h<ackcode>,<timediff>,<type>,<recordnumber>,<lifetime>,<data>` (`ApiV2.pm:1205-1214`). It needs six comma fields. Timestamp is the server clock plus `timediff` seconds and expiry is now + (lifetime - timediff) (`ApiV2.pm:1212`). A malformed `h` is dropped but still acked: the server then sends `historyAck` regardless (`ApiV2.pm:1214`). Firmware also uses `h` for data notifications (`v2.cpp:1982-2041`).
+      payload:
+        type: string
+        description: Logical `MP-0 h` line from the module.
+        pattern: '^MP-0 h[^,]+,[^,]*,[^,]+,[^,]*,[^,]*,.+$'
+        examples:
+          - "MP-0 h1,0,*-OVM-Utilisation,1,86400,2026-12-12,12"
+    historyAck:
+      name: historyAck
+      title: h acknowledgement
+      description: |
+        Server to module. `h` plus the ack code and nothing else (`ApiV2.pm:1214`, SPEC §7.5). Sent even when history is off, after the record is dropped, and even when the record is malformed (the ack code is whatever the first field holds, possibly empty).
+      payload:
+        type: string
+        description: Logical `MP-0 h` line with only the ack code.
+        pattern: '^MP-0 h.+$'
+        examples:
+          - "MP-0 h1"

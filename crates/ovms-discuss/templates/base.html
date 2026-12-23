@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Open Vehicles Limited.
+  SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+  Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+-->
+
+{#- The base layout of the discussion pages (SPEC section 26.3).
+
+  Context: `page` is an `ovms_discuss::page::Page`, `css_url` and `js_url`
+  are the versioned asset URLs from `ovms_discuss::assets`.
+
+  Rules carried here: no inline script, no `style=` and no `on*=`
+  attributes (SPEC section 14), the `<html data-theme>` attribute stays
+  absent so discuss.js and the stylesheet pick the theme (and
+  prefers-color-scheme covers a no-JavaScript reader), and the SEO fields
+  (title, description, canonical, noindex) come from the page. -#}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title }}</title>
+  <meta name="description" content="{{ page.description }}">
+  {%- if page.noindex %}
+  <meta name="robots" content="noindex">
+  {%- endif %}
+  {%- if let Some(url) = page.canonical %}
+  <link rel="canonical" href="{{ url }}">
+  {%- endif %}
+  <link rel="stylesheet" href="{{ css_url }}">
+  <script src="{{ js_url }}" defer></script>
+</head>
+<body>
+<header class="site-header">
+  <nav class="site-nav" aria-label="Site">
+    <a class="brand" href="{{ page.home_url }}">openvehicles</a>
+    {%- if let Some(url) = page.forum_url %}
+    <a href="{{ url }}">Forum</a>
+    {%- endif %}
+    {%- if let Some(url) = page.support_url %}
+    <a href="{{ url }}">Support</a>
+    {%- endif %}
+    <a href="{{ page.my_ovms_url }}">My OVMS</a>
+    <span class="spacer"></span>
+    {%- if let Some(user) = page.signed_in %}
+    <span class="who">{{ user.name }}{%- if user.is_moderator %} · moderator{%- endif %}{%- if user.is_support %} · support{%- endif %}</span>
+    <form method="post" action="/api/v2/auth/logout" class="sign-out"><button type="submit">Sign out</button></form>
+    {%- else %}
+    <a class="sign-in" href="{{ page.sign_in_url }}">Sign in</a>
+    {%- endif %}
+    <button type="button" class="theme-toggle" data-theme-toggle>Theme</button>
+  </nav>
+</header>
+{% block body %}{% endblock %}
+</body>
+</html>

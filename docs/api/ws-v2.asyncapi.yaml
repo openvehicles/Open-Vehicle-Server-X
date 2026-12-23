@@ -1,0 +1,1522 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+asyncapi: 3.0.0
+
+info:
+  title: OVMS WebSocket API v2
+  version: 0.1.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  description: |
+    JSON-RPC 2.0 over RFC 6455 at `GET /api/v2/ws` of ovms-server-x. This file implements the WebSocket half of SPEC §8.4 (normative there), §9.2, §14 and §17. `http-v2.openapi.yaml` implements the REST half and is the source of every named payload schema: payloads here `$ref` it and never copy it. Both files are the single source for HTTP v2.
+
+    Examples use user `demo` and vehicle `DEMO`.
+
+    ## Transport
+
+    - Subprotocol `ovms.jsonrpc.v1` is required. The client may offer a comma-separated list; the server picks `ovms.jsonrpc.v1` and echoes it in `Sec-WebSocket-Protocol` of the `101` response (RFC 6455 §4.2.2). Without it the upgrade is refused with `400` and an `application/problem+json` body. A `Sec-WebSocket-Version` other than `13` is refused with `426`.
+    - Binary frames are not accepted: a binary frame closes with `1003`. The server sends text frames only. No compression (`permessage-deflate` is not offered).
+    - `Origin`, when present, must equal the origin of `http.public_url`; when `public_url` is unset it must equal the request's own scheme and `Host`. A missing `Origin` is allowed. Otherwise the upgrade is refused with `403` `forbidden`.
+    - An `Authorization` header or session cookie that is present but invalid is refused before the upgrade with `401` and `WWW-Authenticate` (RFC 6750). Only a missing credential lets the socket open and wait for `session.hello`.
+    - **Upgrade refusals.** Every refusal before the `101` is `application/problem+json`: `400` (no `ovms.jsonrpc.v1` subprotocol, or bad upgrade headers), `401` (invalid credential, with `WWW-Authenticate`), `403` `forbidden` (`Origin` check), `426` `upgrade_required` (not a WebSocket upgrade, or a version other than `13`) and `503` `unavailable` (the `ws_connections` cap, SPEC §14, or an overloaded server). This includes a request that lacks the upgrade headers altogether.
+    - Close frames carry a short fixed `reason` string (the name in the table below), never user data (RFC 6455 §5.5.1).
+    - Authentication is `Authorization: Bearer <JWT or API key>` or the session cookie on the upgrade, or a `token` in `session.hello`. A token in the query string is never accepted. The server never logs the `token` of a `session.hello` frame (SPEC §13).
+
+    ## Rules for every message (SPEC §8.4)
+
+    - Every message is one JSON-RPC 2.0 object per text frame. `jsonrpc` is `"2.0"`.
+    - `id` is a string of 1-64 characters or an integer. Anything else is `-32600`, answered with `id: null`.
+    - A request whose `id` is the same as that of a call still in flight is `-32600`. An `id` may be reused once its response has been sent.
+    - `params` must be an object (members by name), otherwise `-32602`.
+    - Batch arrays are not supported. A batch gets one error object with `id: null` and code `-32600`.
+    - A message without `id` is a notification and never gets a reply. Only `subscription.ack`, `subscription.cancel` and `session.ping` may be sent as notifications. Any other method sent without an `id` is not executed and is logged at WARN.
+    - The first call must be `session.hello`, within 10 s of the upgrade (else close `4408`). A second `session.hello` is `-32600`. A `session.hello` that still has no credential (no upgrade header, no cookie, no `token`) answers the error and then closes `4401`. SPEC §8.4 lets the socket open and wait for hello; the close is what happens when that hello does not authenticate.
+
+    ## Call mapping (SPEC §8.4)
+
+    - **method** is the REST `operationId` (for example `vehicle.metrics.list`). Only operations with `x-websocket: true` in `http-v2.openapi.yaml` are callable. The `auth.*` operations and `push.deliver` are REST only. The callable set is the `enum` of `method` in the message `call` (46 methods).
+    - **params** are the path and query parameters of the REST operation as members (`vehicle_id`, `limit`, `cursor`, `prefix`, `monitor`, ...), plus `body` for the request body. The per-operation shapes of `params` and `result` live in `http-v2.openapi.yaml`, looked up by `operationId`; the generic `call` message does not repeat them.
+    - **result** is the REST response body, or `null` for `204`.
+    - A REST error is `-32000` with `data: {status, problem}`; `problem` is the REST `Problem` body. A `body` over the REST limit of 64 KiB is `-32000` with `status` 413 and `code` `payload_too_large`, so both transports enforce one limit (the 1 MiB inbound message cap closes the socket first for larger frames). The `errors[].pointer` of a validation problem is the same as over REST (`/text`, never `/body/text`; `/params/<name>` for a parameter).
+    - At most 4 calls are in flight (the `concurrent_calls` of the hello limits); one more is `-32000` with `data.status = 429`.
+
+    ## Subscriptions (SPEC §8.4)
+
+    `subscription.create {method, params, credit?, min_interval_ms?}` makes a live view of an operation marked `x-subscribable` (the `enum` of `method` there; 11 operations). The result is `{subscription, version: 1, snapshot}` where `snapshot` is the operation's full 200 result. The snapshot is never paged: `limit` and `cursor` in `params` are refused with `-32602`, and `next_cursor` of a list snapshot is always `null`. Keyed lists (metrics, vehicles, app peers) are bounded by the limits of SPEC §7.1. The subscription keeps that snapshot in a map keyed by the operation's key (SPEC §6). Later hub events update the map and append `add`, `replace` or `delete`; a metric change does not re-read the vehicle. `vehicle.apps.list`, `vehicle.notifications.list` and the command monitor refresh only on presence, notification and command events, never on metrics. `vehicles.list`, `me.get`, `me.grants.list`, `vehicle.grants.list` and `server.get` wake on registry and counter changes; `vehicle.access.list` wakes on new access log rows. When a grant is revoked or expires, the grantee's subscriptions on that vehicle end at once with `subscription.end` reason `unavailable`, and `vehicle.grants.list`, `vehicle.access.list` and the other operations outside the grantee allow-list are never available to a grantee. `server.get` counters are coalesced to `min_interval_ms` and are sent only when a counter changed. With no credit the subscription does no work until an ack; pending changes merge and the latest row wins per key. A `reset` is sent only when that merge cannot represent the state.
+
+    The server then sends `subscription.update` notifications `{subscription, version, changes?, meta?}`:
+
+    - `version` increases by exactly 1 per update, starting after the snapshot's `1`.
+    - A change is one of `add {key, row}`, `delete {key}`, `replace {key, patch | row}` or `reset {snapshot}`. `patch` is an RFC 7396 merge patch. It is used only when applying it to the old row gives the new row exactly (JSON value equality, object member order ignored) and it contains no `null`, because a merge patch cannot set a member to `null` (it removes the member). A row in which a member becomes or stays `null` is sent as `row`. `reset` is the only change in its update.
+    - **Replay invariant:** applying the `changes` of every update, in order, to the snapshot gives exactly what a fresh `subscription.create` would return as its snapshot. Row order in keyed lists is not part of the invariant: compare by key, and sort in the client. `add` rows are appended, while a fresh snapshot is sorted.
+    - **Queue and lag:** the hub's broadcast buffer holds 128 events. A subscriber that falls behind gets a `reset` with a new snapshot. More than 128 events in one burst forces a resync the same way (metric events are merged per key first).
+    - For `kind: document` (`x-monitor`), `key` of `replace` is the fixed `x-monitor.key` and the row is the whole document. For `kind: list` the key is the row member named by `x-monitor.key`. For `kind: append` (`vehicle.notifications.list`) rows are added, a row leaving the bounded window is deleted, and a gap is repaired with `reset`.
+    - `meta` carries the members of the result that are not rows (`x-monitor.meta`). Every operation has `meta: []` today, so `subscription.update` never carries it; the member is reserved.
+    - **Flow control:** the server never has more than `credit` unacknowledged updates outstanding (default 4, maximum 64). `subscription.ack {subscription, version}` is cumulative: it acknowledges every update up to `version`. While there is no credit, changes merge into one later update.
+    - **`min_interval_ms`** (default 250, minimum 50) is the least time between two updates of a subscription. Documents with a `last_message_at` member (`vehicle.get`, `vehicles.list`, `vehicle.apps.list`) change on every module or app message, so while a vehicle talks such a subscription sends one update per interval.
+    - `subscription.cancel {subscription}` ends it. The server may end a subscription with `subscription.end {subscription, reason}`; reasons are `deleted`, `unavailable`, `limit`, `completed`, `failed`, `expired`.
+    - `move` changes and `subscription.window` paging are deferred until an admin screen needs them (SPEC §8.4). Until then admin lists use REST cursor paging.
+    - A subscription does not survive a reconnect. The `boot` member of `session.hello` tells a client that the server restarted.
+
+    ## Command monitor
+
+    `vehicle.commands.create` accepts `monitor: true` as a member of `params`, next to `vehicle_id` and `body` (it is the query parameter `monitor` of the REST operation, so the generic call mapping needs no special case). The result is then the `CommandAccepted` body with an extra `monitor: {subscription, version: 1}`, a `document` subscription on the command whose snapshot is the command itself; its first update has `version` 2. The server attaches that subscription and then reads the command again, so a result that arrives in between is still reported. It ends with `completed`, `failed` or `expired`, after the last update that carries the final state. If the command is already terminal when the monitor attaches, the call result holds its final state and no `monitor` member. A monitor counts toward the 32-subscription limit and `subscription.cancel` may cancel it. Over REST `monitor` is refused with `400`.
+
+    ## Errors
+
+    | Code | When |
+    | :-- | :-- |
+    | `-32700` | The frame is not valid JSON. `id` is `null`. |
+    | `-32600` | Not a valid request: bad or duplicate `id`, wrong `jsonrpc`, missing `method`, or a batch array. Answered with the `id` when it was valid, else `null`. |
+    | `-32601` | Unknown method, a REST-only method, or a method that is not `x-subscribable` given to `subscription.create`. `data` is `{method}`. |
+    | `-32602` | `params` is not an object, or a member is missing or invalid at the JSON-RPC level (the first call is not valid, a bad `credit`, a bad `min_interval_ms`, a bad subscription ID, `limit` or `cursor` in `subscription.create`, a `token` in `session.hello` when the upgrade already authenticated). `data` may be `{detail}` with a short human-readable reason. |
+    | `-32603` | Internal error. Nothing else is disclosed. |
+    | `-32000` | Application error. `data` is `{status, problem}`, the REST status and `Problem` body (REST `400` validation errors included). `status` is `401` for a call before a successful hello, `429` for a call over the concurrent-call limit or for more than 32 subscriptions, and `4xx`/`5xx` as the REST operation would give. |
+
+    ## Close codes
+
+    | Code | Meaning |
+    | :-- | :-- |
+    | `1000` | Normal |
+    | `1001` | Shutdown or idle (nothing received for 60 s) |
+    | `1002` | Protocol error |
+    | `1003` | Binary frame |
+    | `1007` | Bad UTF-8 |
+    | `1009` | Message too big (over 1 MiB inbound) |
+    | `1011` | Internal error |
+    | `4401` | Not authenticated, expired or revoked |
+    | `4408` | No hello within 10 s |
+    | `4429` | Outbound queue over its cap for 30 s |
+
+    A socket authenticated by JWT or API key is closed with `4401` when the credential expires or is revoked. The server checks at least every 60 s against the in-memory revocation set (SPEC §8.4, §9.2). An API key is authorised as the intersection of its permissions and the owner's current rights, including on that re-check: demoting the user strips `admin` from the key immediately. A cookie-authenticated socket is closed with `4401` when its session is deleted (logout, `me.sessions.delete`, or the user is disabled or deleted, SPEC §9.1). A socket authenticated by JWT is also closed with `4401` when its session (the `sid` claim) is revoked with `me.sessions.delete`; otherwise it lives as long as its session. `session.reauth {token}` extends a JWT-authenticated socket with a fresh access token (15 min, SPEC §9.2). A cookie or API-key socket answers `-32000` with status `400` and stays open. The outbound queue is capped at 4 MiB. While a frame would put the queue over that cap the server stops reading the socket; if the queue stays over the cap for 30 s the socket is closed with `4429`. An outbound message over 4 MiB is never sent (the call fails with `-32000` `status` 500 and `code` `internal`, or the subscription ends with `limit`). Each socket also accepts at most 2000 calls per second (burst 2000); further calls answer `-32000` with status `429`. SPEC §14 does not set a WebSocket call rate; 2000/s is this server's limit, chosen so a client can still fill the outbound queue inside the 30 s close window. A notification (a request with no `id`), including one with bad params or one sent before hello, is dropped and gets no reply. Numeric params such as `limit` are JSON integers.
+
+    ## Limits
+
+    Reported in `session.hello` as `limits` (schema `HelloLimits` of the OpenAPI file). The members are the effective values of this server (`[limits]`, SPEC §14); the SPEC defaults are: 4 concurrent calls, 32 subscriptions, 1 MiB inbound message, 4 MiB outbound message, 4 MiB outbound queue, `credit` default 4 and maximum 64, `min_interval_ms` default 250 and minimum 50, server ping every 20 s, idle close after 60 s, hello within 10 s. The numbers in this file are those defaults. The connection cap of the WS listener is 1000 (SPEC §14).
+
+    ## Schema format
+
+    Payloads that live in the REST file are `$ref`s of the form `./http-v2.openapi.yaml#/components/schemas/<Name>`. The OpenAPI file is OpenAPI 3.1, whose schemas are JSON Schema 2020-12; the `$ref`s are resolved by the AsyncAPI tooling as plain JSON references.
+
+servers:
+  ws:
+    host: "{host}:{port}"
+    pathname: /api/v2/ws
+    protocol: ws
+    description: |
+      Plaintext HTTP listener (SPEC §5). The path is `ws://{host}:{port}/api/v2/ws`. The upgrade is `GET` with `Sec-WebSocket-Protocol: ovms.jsonrpc.v1`. The web UI adds the query `?client=web`.
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+      port:
+        description: Plaintext listener port (SPEC §5).
+        default: "6868"
+    security:
+      - $ref: "#/components/securitySchemes/bearer"
+      - $ref: "#/components/securitySchemes/session"
+  wss:
+    host: "{host}:{port}"
+    pathname: /api/v2/ws
+    protocol: wss
+    description: |
+      TLS HTTP listener (SPEC §5). The path is `wss://{host}:{port}/api/v2/ws`. Same upgrade rules as `ws`.
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+      port:
+        description: TLS listener port (SPEC §5).
+        default: "6869"
+    security:
+      - $ref: "#/components/securitySchemes/bearer"
+      - $ref: "#/components/securitySchemes/session"
+
+defaultContentType: application/json
+
+channels:
+  socket:
+    address: /
+    title: The socket
+    description: |
+      The one channel. Everything after the upgrade is a JSON-RPC 2.0 message, one per text frame, in either direction. The channel address is relative to the server `pathname` (`/api/v2/ws`). The `Authorization` header or the session cookie are read at the upgrade, and the query `client` (`web` for the web UI, SPEC §7.2) labels the peer; a `token` may be given in `session.hello` instead.
+    servers:
+      - $ref: "#/servers/ws"
+      - $ref: "#/servers/wss"
+    bindings:
+      ws:
+        method: GET
+        query:
+          type: object
+          description: Query of the upgrade request (SPEC §7.2).
+          properties:
+            client:
+              type: string
+              description: "`web` marks the socket as a web UI browser: the vehicle's app peer gets `kind` `web` (`AppPeer`, `vehicle.apps.list`). It is still an app peer and counts in the app count of the module. Other values are reserved and an unknown value is ignored (kind `app`)."
+        headers:
+          type: object
+          description: Headers of the upgrade request (SPEC §8.4).
+          required:
+            - Sec-WebSocket-Protocol
+          properties:
+            Sec-WebSocket-Protocol:
+              type: string
+              pattern: '(^|,\s*)ovms\.jsonrpc\.v1(\s*,|$)'
+              description: Offered subprotocols, a comma-separated list that must contain `ovms.jsonrpc.v1`. The server echoes `ovms.jsonrpc.v1` in the `101` response. Without it the answer is `400` with a problem body.
+            Origin:
+              type: string
+              description: Optional. When present it must equal the origin of `http.public_url`.
+            Authorization:
+              type: string
+              description: Optional. `Bearer <JWT or API key>`.
+        bindingVersion: 0.1.0
+    messages:
+      sessionHello:
+        $ref: "#/components/messages/sessionHello"
+      sessionHelloResult:
+        $ref: "#/components/messages/sessionHelloResult"
+      sessionReauth:
+        $ref: "#/components/messages/sessionReauth"
+      sessionReauthResult:
+        $ref: "#/components/messages/sessionReauthResult"
+      sessionPing:
+        $ref: "#/components/messages/sessionPing"
+      sessionPingNotification:
+        $ref: "#/components/messages/sessionPingNotification"
+      sessionPingResult:
+        $ref: "#/components/messages/sessionPingResult"
+      call:
+        $ref: "#/components/messages/call"
+      callResult:
+        $ref: "#/components/messages/callResult"
+      commandsCreate:
+        $ref: "#/components/messages/commandsCreate"
+      commandsCreateResult:
+        $ref: "#/components/messages/commandsCreateResult"
+      subscriptionCreate:
+        $ref: "#/components/messages/subscriptionCreate"
+      subscriptionCreateResult:
+        $ref: "#/components/messages/subscriptionCreateResult"
+      subscriptionAck:
+        $ref: "#/components/messages/subscriptionAck"
+      subscriptionCancel:
+        $ref: "#/components/messages/subscriptionCancel"
+      subscriptionCancelNotification:
+        $ref: "#/components/messages/subscriptionCancelNotification"
+      subscriptionCancelResult:
+        $ref: "#/components/messages/subscriptionCancelResult"
+      subscriptionUpdate:
+        $ref: "#/components/messages/subscriptionUpdate"
+      subscriptionEnd:
+        $ref: "#/components/messages/subscriptionEnd"
+      errorResponse:
+        $ref: "#/components/messages/errorResponse"
+
+operations:
+  hello:
+    action: receive
+    title: session.hello
+    summary: Open the session.
+    description: |
+      Must be the first call, within 10 s of the upgrade, otherwise the server closes with `4408`. `api_version` is the integer protocol revision `1` of this WebSocket API (not the string `api_version` of the REST `ApiRoot`, which is the HTTP API generation). `token` authenticates a socket that came without an `Authorization` header or a session cookie; on a socket that already authenticated at the upgrade a `token` is `-32602`, and a second `session.hello` is `-32600`. A hello that presents no credential at all answers the error and closes with `4401`. The server never logs the `token`. The result carries the server identity, the process `boot` identifier and the `limits`. Any other call before a successful hello is `-32000` with status `401`; a failed authentication closes with `4401`.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/sessionHello"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/sessionHelloResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  reauth:
+    action: receive
+    title: session.reauth
+    summary: Extend a JWT-authenticated socket.
+    description: |
+      Replaces the credential of a JWT-authenticated socket with a fresh access token of the same user, before the old one expires (SPEC §9.2: access tokens live 15 min). An invalid, expired or revoked token, or a token of another user, is `-32000` with status `401` and the socket closes with `4401`. A cookie-authenticated socket does not need it and answers `-32000` with status `400`. The new token carries its own `auth_time`: after `auth.reauth` (REST only) the client hands the new access token over here, and calls that need a recent re-authentication (SPEC §9.2) then work. Until then they answer `-32000` with status `403` and problem code `reauth_required`. A cookie socket reads `auth_time` from its session.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/sessionReauth"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/sessionReauthResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  ping:
+    action: receive
+    title: session.ping (call)
+    summary: Application-level ping.
+    description: |
+      Resets the idle timer and answers `{}`. Besides the RFC 6455 ping that the server sends every 20 s, a client may send `session.ping` as a call (with `id`, answered) or as a notification (no `id`, no reply). Any inbound frame resets the 60 s idle timer.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/sessionPing"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/sessionPingResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  pingNotify:
+    action: receive
+    title: session.ping (notification)
+    summary: Application-level ping without a reply.
+    description: |
+      The notification form of `session.ping`: no `id`, no reply. It only resets the idle timer.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/sessionPingNotification"
+  call:
+    action: receive
+    title: Call a REST operation
+    summary: Call any operation with x-websocket true.
+    description: |
+      `method` is the REST `operationId`, `params` are the path and query parameters plus `body`, and the result is the REST body (or `null` for `204`). The 54 callable methods are the `enum` of `method` in the message `call`; they are the operations with `x-websocket: true` in `http-v2.openapi.yaml`. Authorization is that of the REST operation, including API-key permissions and the interactive-only rule. A REST error is `-32000` with `data: {status, problem}`. A call over the concurrent-call limit is `-32000` with `status` 429.
+
+      `vehicle.commands.create` takes `monitor` as a member of `params` (next to `body`); it has its own message (`commandsCreate`) only to carry the example and the result with `monitor`. Per-operation `params` and `result` shapes are in `http-v2.openapi.yaml`, found by `operationId`.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/call"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/callResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  commandsCreate:
+    action: receive
+    title: vehicle.commands.create
+    summary: Send a command, optionally with a monitor subscription.
+    description: |
+      Same as a generic call of `vehicle.commands.create`, with `monitor: true` in `params` next to `body`. The result includes a document subscription on the command that ends with `completed`, `failed` or `expired`.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/commandsCreate"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/commandsCreateResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  subscriptionCreate:
+    action: receive
+    title: subscription.create
+    summary: Open a live view of a subscribable operation.
+    description: |
+      `method` must be an operation with `x-subscribable: true` (the `enum` in the message). Unknown or non-subscribable methods are `-32601`. More than 32 subscriptions on one connection is `-32000` with `status` 429. `limit` and `cursor` in `params` are `-32602` (a snapshot is never paged). The result is `{subscription, version: 1, snapshot}`. Authorization is that of the underlying operation, and a subscription ends with `deleted` or `unavailable` when access is lost.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/subscriptionCreate"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/subscriptionCreateResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  subscriptionAck:
+    action: receive
+    title: subscription.ack
+    summary: Grant credit.
+    description: |
+      A notification (no `id`, no reply). Cumulative: acknowledges every update up to and including `version`, which restores that much credit. An ack for an unknown subscription or a `version` that is not outstanding is ignored.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/subscriptionAck"
+  subscriptionCancel:
+    action: receive
+    title: subscription.cancel
+    summary: End a subscription.
+    description: |
+      May be sent as a call (answered with `{}`; an unknown subscription is `-32602`) or as a notification (no reply). No `subscription.end` follows a cancel.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/subscriptionCancel"
+      - $ref: "#/channels/socket/messages/subscriptionCancelNotification"
+    reply:
+      channel:
+        $ref: "#/channels/socket"
+      messages:
+        - $ref: "#/channels/socket/messages/subscriptionCancelResult"
+        - $ref: "#/channels/socket/messages/errorResponse"
+  update:
+    action: send
+    title: subscription.update
+    summary: Changes of a subscription.
+    description: |
+      A notification from the server. See the replay invariant and flow control in the API description.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/subscriptionUpdate"
+  end:
+    action: send
+    title: subscription.end
+    summary: A subscription ended.
+    description: |
+      A notification from the server: the last message of a subscription. The reason `deleted` (the vehicle or user is gone), `unavailable` (access is lost or the source is down), `limit` (the server could not keep it within a limit), `completed` (a command reached `completed`), `failed` (a command reached `failed`) or `expired` (a command reached `expired`).
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/subscriptionEnd"
+  error:
+    action: send
+    title: JSON-RPC error without a call
+    summary: An error answering a frame that is not a valid call.
+    description: |
+      Sent for a frame that cannot be matched to a call: `-32700`, a batch, or an invalid `id` (answered with `id: null`). Errors of calls are replies of the call's own operation.
+    channel:
+      $ref: "#/channels/socket"
+    messages:
+      - $ref: "#/channels/socket/messages/errorResponse"
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT or API key
+      description: |
+        `Authorization: Bearer <token>` on the upgrade (RFC 6750). The token is a JWT access token (EdDSA, 15 min) or an API key `ovk_<id>_<secret>`. A key needs the permissions of the operations it calls. The same token may be sent as `token` in `session.hello`. Never in the query string.
+    session:
+      type: httpApiKey
+      name: ovms_session
+      in: cookie
+      description: |
+        The web session cookie (SPEC §9.2) on the upgrade. The cookie name `ovms_session` is the one of the OpenAPI file.
+
+
+  schemas:
+    Id:
+      description: JSON-RPC request id. A string of 1-64 characters or an integer.
+      oneOf:
+        - type: string
+          minLength: 1
+          maxLength: 64
+        - type: integer
+    ResponseId:
+      description: The id of the request being answered, or `null` when it could not be determined.
+      oneOf:
+        - type: string
+          minLength: 1
+          maxLength: 64
+        - type: integer
+        - type: "null"
+    SubscriptionId:
+      type: string
+      description: Subscription ID, chosen by the server, unique on the connection.
+      minLength: 1
+      maxLength: 64
+    Row:
+      type: object
+      description: A row of a keyed list or the whole document of a `document` subscription. Its shape is the item schema of the subscribed operation (for example `Metric`, `Vehicle`, `AppPeer`, `Notification`, `Command`).
+      additionalProperties: true
+    Change:
+      description: One change of a `subscription.update`. Exactly one of the four kinds.
+      oneOf:
+        - type: object
+          title: add
+          description: A row appeared.
+          required: [add]
+          additionalProperties: false
+          properties:
+            add:
+              type: object
+              description: The new row and its key.
+              required: [key, row]
+              additionalProperties: false
+              properties:
+                key:
+                  type: string
+                  description: Value of the `x-monitor.key` member of the row (for a `document`, the fixed key).
+                row:
+                  $ref: "#/components/schemas/Row"
+        - type: object
+          title: delete
+          description: A row left.
+          required: [delete]
+          additionalProperties: false
+          properties:
+            delete:
+              type: object
+              description: The key of the row that left.
+              required: [key]
+              additionalProperties: false
+              properties:
+                key:
+                  type: string
+                  description: Key of the row.
+        - type: object
+          title: replace
+          description: A row changed. Exactly one of `patch` and `row`.
+          required: [replace]
+          additionalProperties: false
+          properties:
+            replace:
+              type: object
+              description: The key and either an RFC 7396 merge patch or the whole new row.
+              required: [key]
+              additionalProperties: false
+              properties:
+                key:
+                  type: string
+                  description: Key of the row.
+                patch:
+                  type: object
+                  description: RFC 7396 merge patch. Used only when applying it to the old row gives exactly the new row (JSON value equality) and it contains no `null`; a member that becomes `null` is sent as `row` instead.
+                  additionalProperties: true
+                row:
+                  $ref: "#/components/schemas/Row"
+              oneOf:
+                - required: [patch]
+                - required: [row]
+        - type: object
+          title: reset
+          description: Start over. Alone in its update. `snapshot` is what a fresh `subscription.create` would return.
+          required: [reset]
+          additionalProperties: false
+          properties:
+            reset:
+              type: object
+              description: The new snapshot.
+              required: [snapshot]
+              additionalProperties: false
+              properties:
+                snapshot:
+                  description: The full 200 result of the subscribed operation.
+    ErrorData:
+      description: |
+        `data` of an error. `-32000` carries `{status, problem}`; `-32601` carries `{method}`; `-32602` may carry `{detail}`; the other codes carry no `data`.
+      type: object
+      additionalProperties: true
+      properties:
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: The HTTP status the REST operation would have answered.
+        problem:
+          $ref: "./http-v2.openapi.yaml#/components/schemas/Problem"
+        method:
+          type: string
+          description: The method that was refused (`-32601`).
+    Error:
+      type: object
+      description: JSON-RPC error object.
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: integer
+          description: |
+            `-32700` parse error; `-32600` invalid request; `-32601` method not found; `-32602` invalid params; `-32603` internal error; `-32000` application error (REST error, a call over the concurrent-call limit, limit).
+          enum: [-32700, -32600, -32601, -32602, -32603, -32000]
+        message:
+          type: string
+          description: Short fixed text for the code.
+        data:
+          $ref: "#/components/schemas/ErrorData"
+
+  messages:
+    sessionHello:
+      name: session.hello
+      title: session.hello request
+      summary: First call of a connection.
+      description: |
+        Client to server. `api_version` is the integer protocol revision `1`. `client` is a free-text client name and version (at most 128 characters; logged). `token` is a JWT access token or an API key, for a socket that did not authenticate at the upgrade.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of `session.hello`.
+        required: [jsonrpc, id, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            const: session.hello
+            description: Method name.
+          params:
+            type: object
+            description: Hello parameters.
+            required: [api_version]
+            additionalProperties: false
+            properties:
+              api_version:
+                type: integer
+                const: 1
+                description: Protocol revision of this WebSocket API the client speaks. Not the REST `ApiRoot.api_version`.
+              client:
+                type: string
+                maxLength: 128
+                description: Client name and version, for the log.
+              token:
+                type: string
+                description: Bearer token (JWT or API key), when the upgrade carried no credential.
+        examples:
+          - jsonrpc: "2.0"
+            id: 1
+            method: session.hello
+            params:
+              api_version: 1
+              client: ovms-web/0.1.0
+              token: eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJkZW1vIn0.c2ln
+    sessionHelloResult:
+      name: session.hello result
+      title: session.hello result
+      summary: Server identity, boot and limits.
+      description: |
+        Server to client. `server` names the implementation. `boot` is the same random identifier as `boot` of `server.get`; it changes on every server start. `limits` is the schema `HelloLimits` of the OpenAPI file.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of `session.hello`.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            type: object
+            description: The hello result.
+            required: [api_version, server, boot, limits]
+            additionalProperties: false
+            properties:
+              api_version:
+                type: integer
+                const: 1
+                description: Protocol revision of this WebSocket API the server speaks.
+              server:
+                type: object
+                description: The server implementation.
+                required: [name, version]
+                properties:
+                  name:
+                    type: string
+                    description: Always `ovms-server-x`.
+                  version:
+                    type: string
+                    description: Build version (the `version` of `server.get`).
+              boot:
+                type: string
+                description: Random identifier of this server start.
+              limits:
+                $ref: "./http-v2.openapi.yaml#/components/schemas/HelloLimits"
+        examples:
+          - jsonrpc: "2.0"
+            id: 1
+            result:
+              api_version: 1
+              server:
+                name: ovms-server-x
+                version: 5.0.20261212-g1a2b3c4
+              boot: 5f0c9a1e7b3d4c28
+              limits:
+                concurrent_calls: 4
+                subscriptions: 32
+                inbound_message_bytes: 1048576
+                outbound_message_bytes: 4194304
+                outbound_queue_bytes: 4194304
+                credit_default: 4
+                credit_max: 64
+                min_interval_ms_default: 250
+                min_interval_ms_min: 50
+                ping_interval_s: 20
+                idle_timeout_s: 60
+                hello_timeout_s: 10
+    sessionReauth:
+      name: session.reauth
+      title: session.reauth request
+      summary: Hand over a fresh access token.
+      description: |
+        Client to server. `token` is a new JWT access token of the same user (from `auth.refresh` over REST).
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of `session.reauth`.
+        required: [jsonrpc, id, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            const: session.reauth
+            description: Method name.
+          params:
+            type: object
+            description: Reauth parameters.
+            required: [token]
+            additionalProperties: false
+            properties:
+              token:
+                type: string
+                description: New JWT access token.
+        examples:
+          - jsonrpc: "2.0"
+            id: 7
+            method: session.reauth
+            params:
+              token: eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJkZW1vIiwiZXhwIjoxNzY1NTMwNjAwfQ.c2ln
+    sessionReauthResult:
+      name: session.reauth result
+      title: session.reauth result
+      summary: Token accepted.
+      description: |
+        Server to client. The result is an empty object.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of `session.reauth`.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            type: object
+            description: Empty object.
+            additionalProperties: false
+        examples:
+          - jsonrpc: "2.0"
+            id: 7
+            result: {}
+    sessionPing:
+      name: session.ping
+      title: session.ping call
+      summary: Ping with a reply.
+      description: |
+        Client to server, as a call (with `id`). `params` may be omitted or `{}`.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of `session.ping`.
+        required: [jsonrpc, id, method]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            const: session.ping
+            description: Method name.
+          params:
+            type: object
+            description: No members.
+            additionalProperties: false
+        examples:
+          - jsonrpc: "2.0"
+            id: 12
+            method: session.ping
+    sessionPingNotification:
+      name: session.ping notification
+      title: session.ping notification
+      summary: Ping without a reply.
+      description: |
+        Client to server, as a notification (no `id`). The server does not answer.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC notification of `session.ping`.
+        required: [jsonrpc, method]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          method:
+            type: string
+            const: session.ping
+            description: Method name.
+          params:
+            type: object
+            description: No members.
+            additionalProperties: false
+        examples:
+          - jsonrpc: "2.0"
+            method: session.ping
+    sessionPingResult:
+      name: session.ping result
+      title: session.ping result
+      summary: Pong.
+      description: |
+        Server to client. The result is an empty object.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of `session.ping`.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            type: object
+            description: Empty object.
+            additionalProperties: false
+        examples:
+          - jsonrpc: "2.0"
+            id: 12
+            result: {}
+    call:
+      name: call
+      title: Generic call
+      summary: Call a REST operation by operationId.
+      description: |
+        Client to server. `method` is one of the 54 operations with `x-websocket: true` in `http-v2.openapi.yaml`; the `enum` below is the authoritative list for the guard test (SPEC §17). `params` holds the path and query parameters as members, plus `body` for operations with a request body. `vehicle.commands.create` is better described by the message `commandsCreate`, but is a valid generic call too.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of a REST operation.
+        required: [jsonrpc, id, method]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            description: The REST `operationId`. Only operations with `x-websocket` true.
+            enum:
+              - api.get
+              - server.get
+              - server.reload
+              - me.get
+              - me.update
+              - me.delete
+              - me.password.set
+              - me.totp.get
+              - me.totp.setup
+              - me.totp.disable
+              - me.totp.confirm
+              - me.passkeys.list
+              - me.passkeys.create
+              - me.passkeys.delete
+              - me.identities.list
+              - me.identities.delete
+              - me.keys.list
+              - me.keys.create
+              - me.keys.delete
+              - me.sessions.list
+              - me.sessions.delete
+              - me.sessions.deleteOthers
+              - me.grants.list
+              - vehicles.list
+              - vehicles.create
+              - vehicle.get
+              - vehicle.update
+              - vehicle.delete
+              - vehicle.password.reveal
+              - vehicle.password.regenerate
+              - vehicle.password.set
+              - vehicle.metrics.list
+              - vehicle.apps.list
+              - vehicle.notifications.list
+              - vehicle.notify.send
+              - vehicle.commands.create
+              - vehicle.commands.list
+              - vehicle.command.get
+              - vehicle.history.summary
+              - vehicle.history.list
+              - vehicle.push.list
+              - vehicle.push.create
+              - vehicle.push.delete
+              - vehicle.push.resend
+              - vehicle.grants.list
+              - vehicle.grants.create
+              - vehicle.grant.delete
+              - vehicle.access.list
+              - users.list
+              - users.create
+              - user.get
+              - user.update
+              - user.delete
+              - admin.vehicles.list
+              - user.keys.list
+              - user.keys.delete
+              - user.sessions.list
+              - user.sessions.delete
+              - user.totp.reset
+          params:
+            type: object
+            description: Path and query parameters as members (`vehicle_id`, `limit`, `cursor`, `prefix`, ...) plus `body` for the request body. The members and the body schema are those of the REST operation of the same `operationId`.
+            additionalProperties: true
+        examples:
+          - jsonrpc: "2.0"
+            id: 2
+            method: vehicle.metrics.list
+            params:
+              vehicle_id: DEMO
+              prefix: v.b.
+              limit: 100
+          - jsonrpc: "2.0"
+            id: "req-3"
+            method: vehicle.update
+            params:
+              vehicle_id: DEMO
+              body:
+                name: Demo car
+    callResult:
+      name: call result
+      title: Generic call result
+      summary: The REST body.
+      description: |
+        Server to client. `result` is the REST response body (a `MetricList` for `vehicle.metrics.list`, and so on) or `null` for a `204`. The shape is that of the success response of the operation.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of a REST operation.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            description: The REST response body, or `null`.
+        examples:
+          - jsonrpc: "2.0"
+            id: 2
+            result:
+              items:
+                - name: v.b.soc
+                  value: "86.5"
+                  updated: "2026-12-12T08:29:55Z"
+                  stale: false
+              next_cursor: null
+          - jsonrpc: "2.0"
+            id: "req-4"
+            result: null
+    commandsCreate:
+      name: vehicle.commands.create
+      title: vehicle.commands.create call
+      summary: Send a command, with an optional monitor.
+      description: |
+        Client to server. `params` is `{vehicle_id, monitor, body}`. `body` is the schema `CommandCreate` of the OpenAPI file. `monitor` is a member of `params` next to `body` (SPEC §8.4); it is not part of `CommandCreate`. See the full exchange in the examples.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of `vehicle.commands.create`.
+        required: [jsonrpc, id, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            const: vehicle.commands.create
+            description: Method name.
+          params:
+            type: object
+            description: Call parameters.
+            required: [vehicle_id, body]
+            additionalProperties: false
+            properties:
+              vehicle_id:
+                $ref: "./http-v2.openapi.yaml#/components/schemas/VehicleId"
+              body:
+                $ref: "./http-v2.openapi.yaml#/components/schemas/CommandCreate"
+              monitor:
+                type: boolean
+                default: false
+                description: Return a document subscription on the command.
+        examples:
+          - jsonrpc: "2.0"
+            id: 20
+            method: vehicle.commands.create
+            params:
+              vehicle_id: DEMO
+              body:
+                text: stat
+              monitor: true
+    commandsCreateResult:
+      name: vehicle.commands.create result
+      title: vehicle.commands.create result
+      summary: The accepted command, with the monitor subscription.
+      description: |
+        Server to client. `result` is `CommandAccepted` (a `Command` in state `pending`). With `monitor: true` (and a command that is not yet terminal) it also holds `monitor: {subscription, version: 1}`. The command is then followed with `subscription.update` notifications on that subscription. The snapshot of the subscription is the command itself, as in the result. The subscription ends with `subscription.end` of reason `completed`, `failed` or `expired`.
+
+        Full exchange (frames, in order):
+
+        ```
+        C -> S {"jsonrpc":"2.0","id":20,"method":"vehicle.commands.create","params":{"vehicle_id":"DEMO","body":{"text":"stat"},"monitor":true}}
+        S -> C {"jsonrpc":"2.0","id":20,"result":{"id":"0193a5b2-7c4e-7d3a-9f21-4b6c8d0e1a2f","vehicle":"DEMO","username":"demo","interface":"ws-v2","text":"stat","state":"pending","created_at":"2026-12-12T08:30:00Z","monitor":{"subscription":"s3","version":1}}}
+        S -> C {"jsonrpc":"2.0","method":"subscription.update","params":{"subscription":"s3","version":2,"changes":[{"replace":{"key":"command","patch":{"state":"completed","result":0,"output":"Not charging\nSOC: 86.5%","updated_at":"2026-12-12T08:30:01Z"}}}]}}
+        S -> C {"jsonrpc":"2.0","method":"subscription.end","params":{"subscription":"s3","reason":"completed"}}
+        C -> S {"jsonrpc":"2.0","method":"subscription.ack","params":{"subscription":"s3","version":2}}
+        ```
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of `vehicle.commands.create`.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            $ref: "./http-v2.openapi.yaml#/components/schemas/CommandAccepted"
+        examples:
+          - jsonrpc: "2.0"
+            id: 20
+            result:
+              id: 0193a5b2-7c4e-7d3a-9f21-4b6c8d0e1a2f
+              vehicle: DEMO
+              username: demo
+              interface: ws-v2
+              text: stat
+              state: pending
+              created_at: "2026-12-12T08:30:00Z"
+              monitor:
+                subscription: s3
+                version: 1
+    subscriptionCreate:
+      name: subscription.create
+      title: subscription.create request
+      summary: Open a subscription.
+      description: |
+        Client to server. `method` is one of the operations with `x-subscribable: true`; `params` are the params the same call would take. `credit` is the number of unacknowledged updates the server may have outstanding (default 4, maximum 64). `min_interval_ms` is the least time between two updates (default 250, minimum 50). A `subscription.create` of a method that is not subscribable is `-32601`.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of `subscription.create`.
+        required: [jsonrpc, id, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            const: subscription.create
+            description: Method name.
+          params:
+            type: object
+            description: Subscription parameters.
+            required: [method, params]
+            additionalProperties: false
+            properties:
+              method:
+                type: string
+                description: The subscribable operation. Only operations with `x-subscribable` true.
+                enum:
+                  - server.get
+                  - me.get
+                  - vehicles.list
+                  - vehicle.get
+                  - vehicle.metrics.list
+                  - vehicle.apps.list
+                  - vehicle.notifications.list
+                  - vehicle.command.get
+                  - vehicle.grants.list
+                  - me.grants.list
+                  - vehicle.access.list
+              params:
+                type: object
+                description: Parameters of that operation (`vehicle_id`, `prefix`, ...), as in a call of it, except that `limit` and `cursor` are refused with `-32602` (a snapshot is never paged).
+                additionalProperties: true
+              credit:
+                type: integer
+                minimum: 1
+                maximum: 64
+                default: 4
+                description: Unacknowledged updates the server may have outstanding.
+              min_interval_ms:
+                type: integer
+                minimum: 50
+                default: 250
+                description: Least time between two updates, in milliseconds.
+        examples:
+          - jsonrpc: "2.0"
+            id: 5
+            method: subscription.create
+            params:
+              method: vehicle.metrics.list
+              params:
+                vehicle_id: DEMO
+              credit: 8
+              min_interval_ms: 500
+    subscriptionCreateResult:
+      name: subscription.create result
+      title: subscription.create result
+      summary: Subscription ID and first snapshot.
+      description: |
+        Server to client. `version` is `1`; the first update has `version` 2. `snapshot` is the full 200 result of the subscribed operation (for `vehicle.metrics.list`, a `MetricList` with `next_cursor: null`).
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of `subscription.create`.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            type: object
+            description: The subscription.
+            required: [subscription, version, snapshot]
+            additionalProperties: false
+            properties:
+              subscription:
+                $ref: "#/components/schemas/SubscriptionId"
+              version:
+                type: integer
+                const: 1
+                description: Version of the snapshot.
+              snapshot:
+                description: The full 200 result of the subscribed operation.
+        examples:
+          - jsonrpc: "2.0"
+            id: 5
+            result:
+              subscription: s1
+              version: 1
+              snapshot:
+                items:
+                  - name: v.b.soc
+                    value: "86.5"
+                    updated: "2026-12-12T08:29:55Z"
+                    stale: false
+                  - name: v.p.speed
+                    value: "0"
+                    updated: "2026-12-12T08:29:50Z"
+                    stale: false
+                next_cursor: null
+    subscriptionAck:
+      name: subscription.ack
+      title: subscription.ack notification
+      summary: Grant credit.
+      description: |
+        Client to server, as a notification. Cumulative: all updates up to `version` are acknowledged.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC notification of `subscription.ack`.
+        required: [jsonrpc, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          method:
+            type: string
+            const: subscription.ack
+            description: Method name.
+          params:
+            type: object
+            description: Acknowledgement.
+            required: [subscription, version]
+            additionalProperties: false
+            properties:
+              subscription:
+                $ref: "#/components/schemas/SubscriptionId"
+              version:
+                type: integer
+                minimum: 1
+                description: Highest update version the client has applied.
+        examples:
+          - jsonrpc: "2.0"
+            method: subscription.ack
+            params:
+              subscription: s1
+              version: 4
+    subscriptionCancel:
+      name: subscription.cancel
+      title: subscription.cancel call
+      summary: End a subscription, with a reply.
+      description: |
+        Client to server, as a call (with `id`).
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC request of `subscription.cancel`.
+        required: [jsonrpc, id, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          method:
+            type: string
+            const: subscription.cancel
+            description: Method name.
+          params:
+            type: object
+            description: The subscription to end.
+            required: [subscription]
+            additionalProperties: false
+            properties:
+              subscription:
+                $ref: "#/components/schemas/SubscriptionId"
+        examples:
+          - jsonrpc: "2.0"
+            id: 9
+            method: subscription.cancel
+            params:
+              subscription: s1
+    subscriptionCancelNotification:
+      name: subscription.cancel notification
+      title: subscription.cancel notification
+      summary: End a subscription, without a reply.
+      description: |
+        Client to server, as a notification (no `id`).
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC notification of `subscription.cancel`.
+        required: [jsonrpc, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          method:
+            type: string
+            const: subscription.cancel
+            description: Method name.
+          params:
+            type: object
+            description: The subscription to end.
+            required: [subscription]
+            additionalProperties: false
+            properties:
+              subscription:
+                $ref: "#/components/schemas/SubscriptionId"
+        examples:
+          - jsonrpc: "2.0"
+            method: subscription.cancel
+            params:
+              subscription: s1
+    subscriptionCancelResult:
+      name: subscription.cancel result
+      title: subscription.cancel result
+      summary: Subscription ended.
+      description: |
+        Server to client. The result is an empty object.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC response of `subscription.cancel`.
+        required: [jsonrpc, id, result]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/Id"
+          result:
+            type: object
+            description: Empty object.
+            additionalProperties: false
+        examples:
+          - jsonrpc: "2.0"
+            id: 9
+            result: {}
+    subscriptionUpdate:
+      name: subscription.update
+      title: subscription.update notification
+      summary: Changes of a subscription.
+      description: |
+        Server to client, a notification. `version` is the previous version plus 1. `changes` is applied in order; a `reset` is alone in its update. `meta` holds the non-row members of the result (`x-monitor.meta`; `[]` on every operation today, so it is never sent). An update without `changes` is not sent.
+
+        Examples: a metrics `add`, a `replace` with `patch`, a `replace` with `row`, a `replace` with `row` because a member became `null`, and a `reset`.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC notification of `subscription.update`.
+        required: [jsonrpc, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          method:
+            type: string
+            const: subscription.update
+            description: Method name.
+          params:
+            type: object
+            description: The update.
+            required: [subscription, version]
+            additionalProperties: false
+            properties:
+              subscription:
+                $ref: "#/components/schemas/SubscriptionId"
+              version:
+                type: integer
+                minimum: 2
+                description: Version after this update. Exactly the previous version plus 1.
+              changes:
+                type: array
+                minItems: 1
+                description: The changes, applied in order.
+                items:
+                  $ref: "#/components/schemas/Change"
+              meta:
+                type: object
+                description: Non-row members of the result.
+                additionalProperties: true
+        examples:
+          - jsonrpc: "2.0"
+            method: subscription.update
+            params:
+              subscription: s1
+              version: 2
+              changes:
+                - add:
+                    key: v.b.range.est
+                    row:
+                      name: v.b.range.est
+                      value: "212"
+                      updated: "2026-12-12T08:30:10Z"
+                      stale: false
+          - jsonrpc: "2.0"
+            method: subscription.update
+            params:
+              subscription: s1
+              version: 3
+              changes:
+                - replace:
+                    key: v.b.soc
+                    patch:
+                      value: "86.4"
+                      updated: "2026-12-12T08:30:40Z"
+          - jsonrpc: "2.0"
+            method: subscription.update
+            params:
+              subscription: s1
+              version: 4
+              changes:
+                - replace:
+                    key: v.p.speed
+                    row:
+                      name: v.p.speed
+                      value: "42"
+                      updated: "2026-12-12T08:31:00Z"
+                      stale: false
+                - delete:
+                    key: v.b.range.est
+          - jsonrpc: "2.0"
+            method: subscription.update
+            params:
+              subscription: s2
+              version: 3
+              changes:
+                - replace:
+                    key: vehicle
+                    row:
+                      id: DEMO
+                      name: null
+                      username: demo
+                      disabled: false
+                      created_at: "2026-11-30T09:00:00Z"
+                      connection:
+                        online: false
+                        uplink:
+                          kind: none
+                        app_count: 0
+          - jsonrpc: "2.0"
+            method: subscription.update
+            params:
+              subscription: s1
+              version: 5
+              changes:
+                - reset:
+                    snapshot:
+                      items:
+                        - name: v.b.soc
+                          value: "86.4"
+                          updated: "2026-12-12T08:30:40Z"
+                          stale: true
+                      next_cursor: null
+    subscriptionEnd:
+      name: subscription.end
+      title: subscription.end notification
+      summary: A subscription ended.
+      description: |
+        Server to client, a notification and the last message of the subscription. `reason`: `deleted`, `unavailable`, `limit`, `completed`, `failed` or `expired`. `completed`, `failed` and `expired` end a command monitor in that state of the command.
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC notification of `subscription.end`.
+        required: [jsonrpc, method, params]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          method:
+            type: string
+            const: subscription.end
+            description: Method name.
+          params:
+            type: object
+            description: Which subscription ended and why.
+            required: [subscription, reason]
+            additionalProperties: false
+            properties:
+              subscription:
+                $ref: "#/components/schemas/SubscriptionId"
+              reason:
+                type: string
+                description: Why the subscription ended.
+                enum: [deleted, unavailable, limit, completed, failed, expired]
+        examples:
+          - jsonrpc: "2.0"
+            method: subscription.end
+            params:
+              subscription: s3
+              reason: completed
+    errorResponse:
+      name: error
+      title: JSON-RPC error response
+      summary: An error.
+      description: |
+        Server to client. Used for the errors of every call and for the errors of frames that are not calls. `id` is the `id` of the call, or `null` if it could not be read (`-32700`, a batch, an invalid `id`).
+
+        | Code | Used when |
+        | :-- | :-- |
+        | `-32700` | The frame is not valid JSON. |
+        | `-32600` | Invalid request: bad or duplicate `id`, a batch array, missing `method`. |
+        | `-32601` | Unknown or REST-only method; non-subscribable method in `subscription.create`. |
+        | `-32602` | `params` is not an object, or invalid for the method. |
+        | `-32603` | Internal error. |
+        | `-32000` | REST error (`data.status`, `data.problem`), a call over the concurrent-call limit (`status` 429), or the 33rd subscription (`status` 429). |
+      contentType: application/json
+      payload:
+        type: object
+        description: JSON-RPC error response.
+        required: [jsonrpc, id, error]
+        additionalProperties: false
+        properties:
+          jsonrpc:
+            type: string
+            const: "2.0"
+            description: JSON-RPC version.
+          id:
+            $ref: "#/components/schemas/ResponseId"
+          error:
+            $ref: "#/components/schemas/Error"
+        examples:
+          - jsonrpc: "2.0"
+            id: null
+            error:
+              code: -32700
+              message: Parse error
+          - jsonrpc: "2.0"
+            id: null
+            error:
+              code: -32600
+              message: Invalid Request
+          - jsonrpc: "2.0"
+            id: 31
+            error:
+              code: -32601
+              message: Method not found
+              data:
+                method: auth.login
+          - jsonrpc: "2.0"
+            id: 32
+            error:
+              code: -32602
+              message: Invalid params
+          - jsonrpc: "2.0"
+            id: 33
+            error:
+              code: -32603
+              message: Internal error
+          - jsonrpc: "2.0"
+            id: 34
+            error:
+              code: -32000
+              message: Server error
+              data:
+                status: 404
+                problem:
+                  type: about:blank
+                  title: Not Found
+                  status: 404
+                  detail: Vehicle FOO does not exist.
+                  code: not_found
+          - jsonrpc: "2.0"
+            id: 35
+            error:
+              code: -32000
+              message: Server error
+              data:
+                status: 429
+                problem:
+                  type: about:blank
+                  title: Too Many Requests
+                  status: 429
+                  detail: At most 4 calls may be in flight.
+                  code: rate_limited

@@ -1,0 +1,16 @@
+# Lines no failregex of filter.d/ovms-server-x.conf may match: the near-miss
+# refusals (owner decision 2026-12-15: only the bare "authentication failed"
+# text counts), a rate-limit code, an INFO line, and a spoofing attempt whose
+# address exists only inside the message (the conn field carries no peer, so
+# banning it would ban nothing, while matching it would let a caller forge
+# ban entries against third parties). Comment lines start with # and are
+# skipped. check-filter.py tests each line in the log-file form and in the
+# journal form (<host> ovms-server-x[<pid>]: <line>); both must stay
+# unmatched.
+2026-12-15T10:11:12.345Z WARN v2 #46@203.0.113.9:51130/mp-c - disabled
+2026-12-15T10:11:12.345Z WARN v2 #47@203.0.113.9:51132/mp-c - replayed client token
+2026-12-15T10:11:12.345Z WARN v2 #48@203.0.113.9:51134/mp-c - plaintext password refused
+2026-12-15T10:11:12.345Z WARN v2 #49@203.0.113.9:51136/mp-c DEMO? module login refused: the demo car owns DEMO
+2026-12-15T10:11:12.345Z WARN http #50@203.0.113.9:51138/http - rate_limited
+2026-12-15T10:11:12.345Z INFO server - - reload complete
+2026-12-15T10:11:12.345Z WARN http - - authentication failed from 198.51.100.7

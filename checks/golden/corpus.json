@@ -1,0 +1,1061 @@
+[
+ {
+  "name": "login",
+  "method": "GET",
+  "path": "/api/cookie",
+  "perl_status": 200,
+  "perl_type": "text/plain",
+  "perl_body": "Login ok\n",
+  "rust_status": 200,
+  "rust_type": "text/plain",
+  "rust_body": "Login ok\n"
+ },
+ {
+  "name": "login-prefixed",
+  "method": "GET",
+  "path": "/api/v1/cookie",
+  "rust_status": 200,
+  "rust_type": "text/plain",
+  "rust_body": "Login ok\n"
+ },
+ {
+  "name": "login-bad",
+  "method": "GET",
+  "path": "/api/cookie",
+  "perl_status": 401,
+  "perl_type": "text/plain",
+  "perl_body": "Authentication failed\n",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "login-bad-prefixed",
+  "method": "GET",
+  "path": "/api/v1/cookie",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "login-missing",
+  "method": "GET",
+  "path": "/api/cookie",
+  "perl_status": 401,
+  "perl_type": "text/plain",
+  "perl_body": "Authentication failed\n",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "login-missing-prefixed",
+  "method": "GET",
+  "path": "/api/v1/cookie",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "tokens",
+  "method": "GET",
+  "path": "/api/token",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "[{\"application\":\"golden\",\"created\":\"2026-06-01 00:00:00\",\"lastused\":\"2026-06-01 00:00:00\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"seed\",\"refreshed\":\"2026-06-01 00:00:00\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[]\n"
+ },
+ {
+  "name": "tokens-prefixed",
+  "method": "GET",
+  "path": "/api/v1/token",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[]\n"
+ },
+ {
+  "name": "token-create",
+  "method": "POST",
+  "path": "/api/token",
+  "perl_status": 201,
+  "perl_type": "application/json",
+  "perl_body": "{\"application\":\"golden\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"compare\",\"token\":\"6be83234cab810f66796d4526f18ba454e596fefc10727b8bb62bfe36d0679b2\"}\n",
+  "rust_status": 201,
+  "rust_type": "application/json",
+  "rust_body": "{\"application\":\"golden\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"compare\",\"token\":\"ec04487b589cd1b78fa4c7675221daa11fa21a059e8c083ae33b4d86cfb0a668\"}\n"
+ },
+ {
+  "name": "token-create-prefixed",
+  "method": "POST",
+  "path": "/api/v1/token",
+  "rust_status": 201,
+  "rust_type": "application/json",
+  "rust_body": "{\"application\":\"golden\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"compare\",\"token\":\"efa0215873be7207f540f9281dbcc1d9e22b415ed0744a47ef454640ef7c718b\"}\n"
+ },
+ {
+  "name": "token-create-default",
+  "method": "POST",
+  "path": "/api/token",
+  "perl_status": 201,
+  "perl_type": "application/json",
+  "perl_body": "{\"application\":\"notspecified\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"notspecified\",\"token\":\"875933ef39c3ccff7ff7c1f20e28796c145c01af3369571ce174f19c71f7e603\"}\n",
+  "rust_status": 201,
+  "rust_type": "application/json",
+  "rust_body": "{\"application\":\"notspecified\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"notspecified\",\"token\":\"f80637ec5713b561e29f796443ec93ba67c3531ea4744bc09a582b9022865612\"}\n"
+ },
+ {
+  "name": "token-create-default-prefixed",
+  "method": "POST",
+  "path": "/api/v1/token",
+  "rust_status": 201,
+  "rust_type": "application/json",
+  "rust_body": "{\"application\":\"notspecified\",\"owner\":\"alice\",\"permit\":\"auth\",\"purpose\":\"notspecified\",\"token\":\"79622ffc9906ddb024f7063e94ccf1a328d6ec162635892b4b067d8638fee0a6\"}\n"
+ },
+ {
+  "name": "token-delete",
+  "method": "DELETE",
+  "path": "/api/token/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"owner\":\"alice\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"owner\":\"alice\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n"
+ },
+ {
+  "name": "token-delete-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/token/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"owner\":\"alice\",\"token\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n"
+ },
+ {
+  "name": "token-delete-missing",
+  "method": "DELETE",
+  "path": "/api/token",
+  "perl_status": 404,
+  "perl_type": "text/plain",
+  "perl_body": "Token not specified\n",
+  "rust_status": 404,
+  "rust_type": "text/plain",
+  "rust_body": "Token not specified\n"
+ },
+ {
+  "name": "token-delete-missing-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/token",
+  "rust_status": 404,
+  "rust_type": "text/plain",
+  "rust_body": "Token not specified\n"
+ },
+ {
+  "name": "token-delete-unknown",
+  "method": "DELETE",
+  "path": "/api/token/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"owner\":\"alice\",\"token\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"owner\":\"alice\",\"token\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}\n"
+ },
+ {
+  "name": "token-delete-unknown-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/token/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"owner\":\"alice\",\"token\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}\n"
+ },
+ {
+  "name": "token-auth",
+  "method": "GET",
+  "path": "/api/vehicles",
+  "perl_status": 401,
+  "perl_type": "text/plain",
+  "perl_body": "Authentication failed\n",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "token-auth-prefixed",
+  "method": "GET",
+  "path": "/api/v1/vehicles",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "token-rights",
+  "method": "GET",
+  "path": "/api/token",
+  "perl_status": 401,
+  "perl_type": "text/plain",
+  "perl_body": "Authentication failed\n",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "token-rights-prefixed",
+  "method": "GET",
+  "path": "/api/v1/token",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "vehicles",
+  "method": "GET",
+  "path": "/api/vehicles",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "[{\"id\":\"DEMO\",\"v_apps_connected\":0,\"v_btcs_connected\":0,\"v_net_connected\":0},{\"id\":\"OTHER\",\"v_apps_connected\":0,\"v_btcs_connected\":0,\"v_net_connected\":0}]\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"id\":\"DEMO\",\"v_apps_connected\":0,\"v_btcs_connected\":0,\"v_net_connected\":1},{\"id\":\"OTHER\",\"v_apps_connected\":0,\"v_btcs_connected\":0,\"v_net_connected\":1}]\n"
+ },
+ {
+  "name": "vehicles-prefixed",
+  "method": "GET",
+  "path": "/api/v1/vehicles",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"id\":\"DEMO\",\"v_apps_connected\":0,\"v_btcs_connected\":0,\"v_net_connected\":1},{\"id\":\"OTHER\",\"v_apps_connected\":0,\"v_btcs_connected\":0,\"v_net_connected\":1}]\n"
+ },
+ {
+  "name": "vehicle",
+  "method": "GET",
+  "path": "/api/vehicle/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"m_msgage_s\":17018329,\"m_msgtime_s\":\"2026-06-01 00:00:00\",\"v_apps_connected\":1,\"v_btcs_connected\":0,\"v_first_peer\":1,\"v_net_connected\":0}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"m_msgage_s\":6,\"m_msgtime_s\":\"2026-12-14 23:18:42\",\"v_apps_connected\":1,\"v_btcs_connected\":0,\"v_first_peer\":1,\"v_net_connected\":1}\n"
+ },
+ {
+  "name": "vehicle-prefixed",
+  "method": "GET",
+  "path": "/api/v1/vehicle/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"m_msgage_s\":6,\"m_msgtime_s\":\"2026-12-14 23:18:42\",\"v_apps_connected\":1,\"v_btcs_connected\":0,\"v_first_peer\":0,\"v_net_connected\":1}\n"
+ },
+ {
+  "name": "vehicle-absent",
+  "method": "GET",
+  "path": "/api/vehicle/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "vehicle-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/vehicle/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "vehicle-none",
+  "method": "GET",
+  "path": "/api/vehicle",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "vehicle-none-prefixed",
+  "method": "GET",
+  "path": "/api/v1/vehicle",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "vehicle-disconnect",
+  "method": "DELETE",
+  "path": "/api/vehicle/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "Disconnect OK\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "Disconnect OK\n"
+ },
+ {
+  "name": "vehicle-disconnect-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/vehicle/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "Disconnect OK\n"
+ },
+ {
+  "name": "protocol",
+  "method": "GET",
+  "path": "/api/protocol/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "[{\"m_code\":\"S\",\"m_msg\":\"80,K,240,10,charging,standard,200,180,90,30,5,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\",\"m_msgtime\":\"2026-06-01 00:00:00\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"D\",\"m_msg\":\"1,8,0,25,30,35,10,1000,0,0,20,1,0,0,12.6,2,12.8,0,30,0,22\",\"m_msgtime\":\"2026-06-01 00:00:00\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"L\",\"m_msg\":\"22.3,114.1,90,10,1,0,0,10,0,0,0,0,0,0\",\"m_msgtime\":\"2026-06-01 00:00:00\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"Y\",\"m_msg\":\"4,FL,FR,RL,RR,4,240,235,238,242,0,4,22,23,21,24,0,4,100,100,90,95,0,4,0,0,1,0,-1\",\"m_msgtime\":\"2026-06-01 00:00:00\",\"m_paranoid\":0,\"m_ptoken\":\"\"}]\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"m_code\":\"S\",\"m_msg\":\"80,K,240,10,charging,standard,200,180,90,30,5,12,0,1,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"D\",\"m_msg\":\"1,8,0,25,30,35,10,1000,0,0,20,1,0,0,12.6,2,12.8,0,30,0,22\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"L\",\"m_msg\":\"22.3,114.1,90,10,1,0,0,10,0,0,0,0,0,0,0,0,0,0,0\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"Y\",\"m_msg\":\"4,FL,FR,RL,RR,4,240,235,238,242,0,4,22,23,21,24,0,4,100,100,90,95,0,4,0,0,1,0,-1,0,-1\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"}]\n"
+ },
+ {
+  "name": "protocol-prefixed",
+  "method": "GET",
+  "path": "/api/v1/protocol/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"m_code\":\"S\",\"m_msg\":\"80,K,240,10,charging,standard,200,180,90,30,5,12,0,1,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"D\",\"m_msg\":\"1,8,0,25,30,35,10,1000,0,0,20,1,0,0,12.6,2,12.8,0,30,0,22\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"L\",\"m_msg\":\"22.3,114.1,90,10,1,0,0,10,0,0,0,0,0,0,0,0,0,0,0\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"},{\"m_code\":\"Y\",\"m_msg\":\"4,FL,FR,RL,RR,4,240,235,238,242,0,4,22,23,21,24,0,4,100,100,90,95,0,4,0,0,1,0,-1,0,-1\",\"m_msgtime\":\"2026-12-14 23:18:42\",\"m_paranoid\":0,\"m_ptoken\":\"\"}]\n"
+ },
+ {
+  "name": "protocol-absent",
+  "method": "GET",
+  "path": "/api/protocol/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "protocol-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/protocol/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "protocol-none",
+  "method": "GET",
+  "path": "/api/protocol",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "protocol-none-prefixed",
+  "method": "GET",
+  "path": "/api/v1/protocol",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "status",
+  "method": "GET",
+  "path": "/api/status/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"alarmsounding\":0,\"bt_open\":0,\"cac100\":\"0\",\"carawake\":0,\"carlocked\":8,\"caron\":0,\"chargestate\":\"charging\",\"charging\":0,\"charging_12v\":0,\"cooldown_active\":\"0\",\"cp_dooropen\":0,\"estimatedrange\":\"180\",\"fl_dooropen\":1,\"fr_dooropen\":0,\"handbrake\":0,\"idealrange\":\"200\",\"idealrange_max\":\"0\",\"m_msgage_d\":17018329,\"m_msgage_s\":17018329,\"m_msgtime_d\":\"2026-06-01 00:00:00\",\"m_msgtime_s\":\"2026-06-01 00:00:00\",\"mode\":\"standard\",\"odometer\":\"1000\",\"parkingtimer\":\"0\",\"pilotpresent\":0,\"soc\":\"80\",\"soh\":\"0\",\"speed\":\"0\",\"staleambient\":\"0\",\"staletemps\":\"0\",\"temperature_ambient\":\"20\",\"temperature_battery\":\"35\",\"temperature_cabin\":\"22\",\"temperature_charger\":\"30\",\"temperature_motor\":\"30\",\"temperature_pem\":\"25\",\"tr_open\":0,\"tripmeter\":\"10\",\"units\":\"K\",\"valetmode\":0,\"vehicle12v\":\"12.6\",\"vehicle12v_current\":\"0\",\"vehicle12v_ref\":\"12.8\"}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"alarmsounding\":2,\"bt_open\":0,\"cac100\":\"0\",\"carawake\":1,\"carlocked\":8,\"caron\":0,\"chargestate\":\"charging\",\"charging\":0,\"charging_12v\":0,\"cooldown_active\":\"-1\",\"cp_dooropen\":0,\"estimatedrange\":\"180\",\"fl_dooropen\":1,\"fr_dooropen\":0,\"handbrake\":0,\"idealrange\":\"200\",\"idealrange_max\":\"0\",\"m_msgage_d\":6,\"m_msgage_s\":6,\"m_msgtime_d\":\"2026-12-14 23:18:42\",\"m_msgtime_s\":\"2026-12-14 23:18:42\",\"mode\":\"standard\",\"odometer\":\"1000\",\"parkingtimer\":\"0\",\"pilotpresent\":0,\"soc\":\"80\",\"soh\":\"0\",\"speed\":\"0\",\"staleambient\":\"0\",\"staletemps\":\"0\",\"temperature_ambient\":\"20\",\"temperature_battery\":\"35\",\"temperature_cabin\":\"22\",\"temperature_charger\":\"30\",\"temperature_motor\":\"30\",\"temperature_pem\":\"25\",\"tr_open\":0,\"tripmeter\":\"10\",\"units\":\"K\",\"valetmode\":0,\"vehicle12v\":\"12.6\",\"vehicle12v_current\":\"0\",\"vehicle12v_ref\":\"12.8\"}\n"
+ },
+ {
+  "name": "status-prefixed",
+  "method": "GET",
+  "path": "/api/v1/status/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"alarmsounding\":2,\"bt_open\":0,\"cac100\":\"0\",\"carawake\":1,\"carlocked\":8,\"caron\":0,\"chargestate\":\"charging\",\"charging\":0,\"charging_12v\":0,\"cooldown_active\":\"-1\",\"cp_dooropen\":0,\"estimatedrange\":\"180\",\"fl_dooropen\":1,\"fr_dooropen\":0,\"handbrake\":0,\"idealrange\":\"200\",\"idealrange_max\":\"0\",\"m_msgage_d\":6,\"m_msgage_s\":6,\"m_msgtime_d\":\"2026-12-14 23:18:42\",\"m_msgtime_s\":\"2026-12-14 23:18:42\",\"mode\":\"standard\",\"odometer\":\"1000\",\"parkingtimer\":\"0\",\"pilotpresent\":0,\"soc\":\"80\",\"soh\":\"0\",\"speed\":\"0\",\"staleambient\":\"0\",\"staletemps\":\"0\",\"temperature_ambient\":\"20\",\"temperature_battery\":\"35\",\"temperature_cabin\":\"22\",\"temperature_charger\":\"30\",\"temperature_motor\":\"30\",\"temperature_pem\":\"25\",\"tr_open\":0,\"tripmeter\":\"10\",\"units\":\"K\",\"valetmode\":0,\"vehicle12v\":\"12.6\",\"vehicle12v_current\":\"0\",\"vehicle12v_ref\":\"12.8\"}\n"
+ },
+ {
+  "name": "status-absent",
+  "method": "GET",
+  "path": "/api/status/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "status-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/status/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "status-none",
+  "method": "GET",
+  "path": "/api/status",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "status-none-prefixed",
+  "method": "GET",
+  "path": "/api/v1/status",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "tpms",
+  "method": "GET",
+  "path": "/api/tpms/DEMO",
+  "perl_status": 404,
+  "perl_type": "text/plain",
+  "perl_body": "not found\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"fl_alert\":\"0\",\"fl_health\":\"100\",\"fl_pressure\":34.809057055250214,\"fl_pressure_kpa\":\"240\",\"fl_temperature\":\"22\",\"fr_alert\":\"0\",\"fr_health\":\"100\",\"fr_pressure\":34.08386836659917,\"fr_pressure_kpa\":\"235\",\"fr_temperature\":\"23\",\"m_msgage_w\":6,\"m_msgage_y\":6,\"m_msgtime_w\":\"2026-12-14 23:18:42\",\"m_msgtime_y\":\"2026-12-14 23:18:42\",\"rl_alert\":\"1\",\"rl_health\":\"90\",\"rl_pressure\":34.518981579789795,\"rl_pressure_kpa\":\"238\",\"rl_temperature\":\"21\",\"rr_alert\":\"0\",\"rr_health\":\"95\",\"rr_pressure\":35.099132530710634,\"rr_pressure_kpa\":\"242\",\"rr_temperature\":\"24\",\"stale_alert\":\"-1\",\"stale_health\":\"0\",\"stale_pressure\":\"0\",\"stale_temperature\":\"0\",\"staletpms\":\"0\"}\n"
+ },
+ {
+  "name": "tpms-prefixed",
+  "method": "GET",
+  "path": "/api/v1/tpms/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"fl_alert\":\"0\",\"fl_health\":\"100\",\"fl_pressure\":34.809057055250214,\"fl_pressure_kpa\":\"240\",\"fl_temperature\":\"22\",\"fr_alert\":\"0\",\"fr_health\":\"100\",\"fr_pressure\":34.08386836659917,\"fr_pressure_kpa\":\"235\",\"fr_temperature\":\"23\",\"m_msgage_w\":6,\"m_msgage_y\":6,\"m_msgtime_w\":\"2026-12-14 23:18:42\",\"m_msgtime_y\":\"2026-12-14 23:18:42\",\"rl_alert\":\"1\",\"rl_health\":\"90\",\"rl_pressure\":34.518981579789795,\"rl_pressure_kpa\":\"238\",\"rl_temperature\":\"21\",\"rr_alert\":\"0\",\"rr_health\":\"95\",\"rr_pressure\":35.099132530710634,\"rr_pressure_kpa\":\"242\",\"rr_temperature\":\"24\",\"stale_alert\":\"-1\",\"stale_health\":\"0\",\"stale_pressure\":\"0\",\"stale_temperature\":\"0\",\"staletpms\":\"0\"}\n"
+ },
+ {
+  "name": "tpms-absent",
+  "method": "GET",
+  "path": "/api/tpms/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "tpms-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/tpms/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "tpms-none",
+  "method": "GET",
+  "path": "/api/tpms",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "tpms-none-prefixed",
+  "method": "GET",
+  "path": "/api/v1/tpms",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "location",
+  "method": "GET",
+  "path": "/api/location/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"altitude\":\"10\",\"direction\":\"90\",\"drivemode\":\"0\",\"energyrecd\":\"0\",\"energyused\":\"0\",\"gpslock\":\"1\",\"invefficiency\":\"0\",\"invpower\":\"0\",\"latitude\":\"22.3\",\"longitude\":\"114.1\",\"m_msgage_l\":17018329,\"m_msgtime_l\":\"2026-06-01 00:00:00\",\"power\":\"0\",\"speed\":\"0\",\"stalegps\":\"0\",\"tripmeter\":\"10\"}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"altitude\":\"10\",\"direction\":\"90\",\"drivemode\":\"0\",\"energyrecd\":\"0\",\"energyused\":\"0\",\"gpslock\":\"1\",\"invefficiency\":\"0\",\"invpower\":\"0\",\"latitude\":\"22.3\",\"longitude\":\"114.1\",\"m_msgage_l\":6,\"m_msgtime_l\":\"2026-12-14 23:18:42\",\"power\":\"0\",\"speed\":\"0\",\"stalegps\":\"0\",\"tripmeter\":\"10\"}\n"
+ },
+ {
+  "name": "location-prefixed",
+  "method": "GET",
+  "path": "/api/v1/location/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"altitude\":\"10\",\"direction\":\"90\",\"drivemode\":\"0\",\"energyrecd\":\"0\",\"energyused\":\"0\",\"gpslock\":\"1\",\"invefficiency\":\"0\",\"invpower\":\"0\",\"latitude\":\"22.3\",\"longitude\":\"114.1\",\"m_msgage_l\":6,\"m_msgtime_l\":\"2026-12-14 23:18:42\",\"power\":\"0\",\"speed\":\"0\",\"stalegps\":\"0\",\"tripmeter\":\"10\"}\n"
+ },
+ {
+  "name": "location-absent",
+  "method": "GET",
+  "path": "/api/location/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "location-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/location/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "location-none",
+  "method": "GET",
+  "path": "/api/location",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "location-none-prefixed",
+  "method": "GET",
+  "path": "/api/v1/location",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "charge",
+  "method": "GET",
+  "path": "/api/charge/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"batt_capacity\":null,\"batt_current\":\"0\",\"batt_range_speed\":null,\"battvoltage\":\"0\",\"cac100\":\"0\",\"carawake\":0,\"caron\":0,\"charge_estimate\":\"0\",\"charge_etr_full\":\"0\",\"charge_etr_limit\":\"0\",\"charge_etr_range\":\"0\",\"charge_etr_soc\":\"0\",\"charge_kwh_grid\":null,\"charge_kwh_grid_total\":null,\"charge_limit_range\":\"0\",\"charge_limit_soc\":\"0\",\"chargeb4\":\"5\",\"chargecurrent\":\"10\",\"chargeduration\":\"30\",\"chargekwh\":\"12\",\"chargelimit\":\"90\",\"chargepower\":\"0\",\"chargepowerinput\":\"0\",\"chargerefficiency\":\"0\",\"chargestarttime\":\"0\",\"chargestate\":\"charging\",\"chargesubstate\":\"0\",\"chargetimermode\":\"0\",\"chargetimerstale\":\"0\",\"chargetype\":\"0\",\"charging\":0,\"charging_12v\":0,\"cooldown_active\":\"0\",\"cooldown_tbattery\":\"0\",\"cooldown_timelimit\":\"0\",\"cp_dooropen\":0,\"estimatedrange\":\"180\",\"idealrange\":\"200\",\"idealrange_max\":\"0\",\"linevoltage\":\"240\",\"m_msgage_d\":17018329,\"m_msgage_s\":17018329,\"m_msgtime_d\":\"2026-06-01 00:00:00\",\"m_msgtime_s\":\"2026-06-01 00:00:00\",\"mode\":\"standard\",\"pilotpresent\":0,\"soc\":\"80\",\"soh\":\"0\",\"staleambient\":\"0\",\"staletemps\":\"0\",\"temperature_ambient\":\"20\",\"temperature_battery\":\"35\",\"temperature_cabin\":\"22\",\"temperature_charger\":\"30\",\"temperature_motor\":\"30\",\"temperature_pem\":\"25\",\"units\":\"K\",\"vehicle12v\":\"12.6\",\"vehicle12v_current\":\"0\",\"vehicle12v_ref\":\"12.8\"}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"batt_capacity\":\"0\",\"batt_current\":\"0\",\"batt_range_speed\":\"0\",\"battvoltage\":\"0\",\"cac100\":\"0\",\"carawake\":1,\"caron\":0,\"charge_estimate\":\"0\",\"charge_etr_full\":\"0\",\"charge_etr_limit\":\"0\",\"charge_etr_range\":\"0\",\"charge_etr_soc\":\"0\",\"charge_kwh_grid\":\"0\",\"charge_kwh_grid_total\":\"0\",\"charge_limit_range\":\"0\",\"charge_limit_soc\":\"0\",\"chargeb4\":\"5\",\"chargecurrent\":\"10\",\"chargeduration\":\"30\",\"chargekwh\":\"12\",\"chargelimit\":\"90\",\"chargepower\":\"0\",\"chargepowerinput\":\"0\",\"chargerefficiency\":\"0\",\"chargestarttime\":\"0\",\"chargestate\":\"charging\",\"chargesubstate\":\"0\",\"chargetimermode\":\"0\",\"chargetimerstale\":\"0\",\"chargetype\":\"0\",\"charging\":0,\"charging_12v\":0,\"cooldown_active\":\"-1\",\"cooldown_tbattery\":\"0\",\"cooldown_timelimit\":\"0\",\"cp_dooropen\":0,\"estimatedrange\":\"180\",\"idealrange\":\"200\",\"idealrange_max\":\"0\",\"linevoltage\":\"240\",\"m_msgage_d\":6,\"m_msgage_s\":6,\"m_msgtime_d\":\"2026-12-14 23:18:42\",\"m_msgtime_s\":\"2026-12-14 23:18:42\",\"mode\":\"standard\",\"pilotpresent\":0,\"soc\":\"80\",\"soh\":\"0\",\"staleambient\":\"0\",\"staletemps\":\"0\",\"temperature_ambient\":\"20\",\"temperature_battery\":\"35\",\"temperature_cabin\":\"22\",\"temperature_charger\":\"30\",\"temperature_motor\":\"30\",\"temperature_pem\":\"25\",\"units\":\"K\",\"vehicle12v\":\"12.6\",\"vehicle12v_current\":\"0\",\"vehicle12v_ref\":\"12.8\"}\n"
+ },
+ {
+  "name": "charge-prefixed",
+  "method": "GET",
+  "path": "/api/v1/charge/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"batt_capacity\":\"0\",\"batt_current\":\"0\",\"batt_range_speed\":\"0\",\"battvoltage\":\"0\",\"cac100\":\"0\",\"carawake\":1,\"caron\":0,\"charge_estimate\":\"0\",\"charge_etr_full\":\"0\",\"charge_etr_limit\":\"0\",\"charge_etr_range\":\"0\",\"charge_etr_soc\":\"0\",\"charge_kwh_grid\":\"0\",\"charge_kwh_grid_total\":\"0\",\"charge_limit_range\":\"0\",\"charge_limit_soc\":\"0\",\"chargeb4\":\"5\",\"chargecurrent\":\"10\",\"chargeduration\":\"30\",\"chargekwh\":\"12\",\"chargelimit\":\"90\",\"chargepower\":\"0\",\"chargepowerinput\":\"0\",\"chargerefficiency\":\"0\",\"chargestarttime\":\"0\",\"chargestate\":\"charging\",\"chargesubstate\":\"0\",\"chargetimermode\":\"0\",\"chargetimerstale\":\"0\",\"chargetype\":\"0\",\"charging\":0,\"charging_12v\":0,\"cooldown_active\":\"-1\",\"cooldown_tbattery\":\"0\",\"cooldown_timelimit\":\"0\",\"cp_dooropen\":0,\"estimatedrange\":\"180\",\"idealrange\":\"200\",\"idealrange_max\":\"0\",\"linevoltage\":\"240\",\"m_msgage_d\":6,\"m_msgage_s\":6,\"m_msgtime_d\":\"2026-12-14 23:18:42\",\"m_msgtime_s\":\"2026-12-14 23:18:42\",\"mode\":\"standard\",\"pilotpresent\":0,\"soc\":\"80\",\"soh\":\"0\",\"staleambient\":\"0\",\"staletemps\":\"0\",\"temperature_ambient\":\"20\",\"temperature_battery\":\"35\",\"temperature_cabin\":\"22\",\"temperature_charger\":\"30\",\"temperature_motor\":\"30\",\"temperature_pem\":\"25\",\"units\":\"K\",\"vehicle12v\":\"12.6\",\"vehicle12v_current\":\"0\",\"vehicle12v_ref\":\"12.8\"}\n"
+ },
+ {
+  "name": "charge-absent",
+  "method": "GET",
+  "path": "/api/charge/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "charge-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/charge/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "charge-none",
+  "method": "GET",
+  "path": "/api/charge",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "charge-none-prefixed",
+  "method": "GET",
+  "path": "/api/v1/charge",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "status-other",
+  "method": "GET",
+  "path": "/api/status/OTHER",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{}\n"
+ },
+ {
+  "name": "status-other-prefixed",
+  "method": "GET",
+  "path": "/api/v1/status/OTHER",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{}\n"
+ },
+ {
+  "name": "tpms-w",
+  "method": "GET",
+  "path": "/api/tpms/OTHER",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "{\"fl_pressure\":\"34\",\"fl_temperature\":\"22\",\"fr_pressure\":\"33\",\"fr_temperature\":\"20\",\"m_msgage_w\":17018329,\"m_msgtime_w\":\"2026-06-01 00:00:00\",\"rl_pressure\":\"31\",\"rl_temperature\":\"23\",\"rr_pressure\":\"32\",\"rr_temperature\":\"21\",\"staletpms\":\"0\"}\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"fl_pressure\":\"34\",\"fl_temperature\":\"22\",\"fr_pressure\":\"33\",\"fr_temperature\":\"20\",\"m_msgage_w\":6,\"m_msgtime_w\":\"2026-12-14 23:18:42\",\"rl_pressure\":\"31\",\"rl_temperature\":\"23\",\"rr_pressure\":\"32\",\"rr_temperature\":\"21\",\"staletpms\":\"0\"}\n"
+ },
+ {
+  "name": "tpms-w-prefixed",
+  "method": "GET",
+  "path": "/api/v1/tpms/OTHER",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "{\"fl_pressure\":\"34\",\"fl_temperature\":\"22\",\"fr_pressure\":\"33\",\"fr_temperature\":\"20\",\"m_msgage_w\":6,\"m_msgtime_w\":\"2026-12-14 23:18:42\",\"rl_pressure\":\"31\",\"rl_temperature\":\"23\",\"rr_pressure\":\"32\",\"rr_temperature\":\"21\",\"staletpms\":\"0\"}\n"
+ },
+ {
+  "name": "lock",
+  "method": "GET",
+  "path": "/api/lock/DEMO",
+  "perl_status": 404,
+  "perl_type": "text/plain",
+  "perl_body": "not found\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "lock-prefixed",
+  "method": "GET",
+  "path": "/api/v1/lock/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "valet",
+  "method": "GET",
+  "path": "/api/valet/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "valet-prefixed",
+  "method": "GET",
+  "path": "/api/v1/valet/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "features",
+  "method": "GET",
+  "path": "/api/features/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "features-prefixed",
+  "method": "GET",
+  "path": "/api/v1/features/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "parameters",
+  "method": "GET",
+  "path": "/api/parameters/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "parameters-prefixed",
+  "method": "GET",
+  "path": "/api/v1/parameters/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "charge-put",
+  "method": "PUT",
+  "path": "/api/charge/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "charge-put-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/charge/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "lock-put",
+  "method": "PUT",
+  "path": "/api/lock/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "lock-put-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/lock/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "valet-put",
+  "method": "PUT",
+  "path": "/api/valet/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "valet-put-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/valet/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "features-put",
+  "method": "PUT",
+  "path": "/api/features/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "features-put-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/features/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "parameters-put",
+  "method": "PUT",
+  "path": "/api/parameters/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "parameters-put-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/parameters/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "charge-delete",
+  "method": "DELETE",
+  "path": "/api/charge/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "charge-delete-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/charge/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "lock-delete",
+  "method": "DELETE",
+  "path": "/api/lock/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "lock-delete-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/lock/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "valet-delete",
+  "method": "DELETE",
+  "path": "/api/valet/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "valet-delete-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/valet/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "reset",
+  "method": "PUT",
+  "path": "/api/reset/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "reset-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/reset/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "homelink",
+  "method": "PUT",
+  "path": "/api/homelink/DEMO",
+  "perl_status": 501,
+  "perl_type": "text/plain",
+  "perl_body": "Not yet implemented\n",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "homelink-prefixed",
+  "method": "PUT",
+  "path": "/api/v1/homelink/DEMO",
+  "rust_status": 501,
+  "rust_type": "text/plain",
+  "rust_body": "Not yet implemented\n"
+ },
+ {
+  "name": "historical",
+  "method": "GET",
+  "path": "/api/historical/DEMO",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "[{\"distinctrecs\":2,\"first\":\"2026-02-01 00:00:00\",\"h_recordtype\":\"trip\",\"last\":\"2026-03-01 00:00:00\",\"totalrecs\":2,\"totalsize\":\"72\"}]\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"distinctrecs\":2,\"first\":\"2026-12-14 23:18:42\",\"h_recordtype\":\"trip\",\"last\":\"2026-12-14 23:18:42\",\"totalrecs\":2,\"totalsize\":\"72\"}]\n"
+ },
+ {
+  "name": "historical-prefixed",
+  "method": "GET",
+  "path": "/api/v1/historical/DEMO",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"distinctrecs\":2,\"first\":\"2026-12-14 23:18:42\",\"h_recordtype\":\"trip\",\"last\":\"2026-12-14 23:18:42\",\"totalrecs\":2,\"totalsize\":\"72\"}]\n"
+ },
+ {
+  "name": "historical-since",
+  "method": "GET",
+  "path": "/api/historical/DEMO?since=2026-01-01%2000%3A00%3A00",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "[{\"distinctrecs\":2,\"first\":\"2026-02-01 00:00:00\",\"h_recordtype\":\"trip\",\"last\":\"2026-03-01 00:00:00\",\"totalrecs\":2,\"totalsize\":\"72\"}]\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"distinctrecs\":2,\"first\":\"2026-12-14 23:18:42\",\"h_recordtype\":\"trip\",\"last\":\"2026-12-14 23:18:42\",\"totalrecs\":2,\"totalsize\":\"72\"}]\n"
+ },
+ {
+  "name": "historical-since-prefixed",
+  "method": "GET",
+  "path": "/api/v1/historical/DEMO?since=2026-01-01%2000%3A00%3A00",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"distinctrecs\":2,\"first\":\"2026-12-14 23:18:42\",\"h_recordtype\":\"trip\",\"last\":\"2026-12-14 23:18:42\",\"totalrecs\":2,\"totalsize\":\"72\"}]\n"
+ },
+ {
+  "name": "historical-type",
+  "method": "GET",
+  "path": "/api/historical/DEMO/trip",
+  "perl_status": 200,
+  "perl_type": "application/json",
+  "perl_body": "[{\"h_data\":\"10,20,30\",\"h_recordnumber\":1,\"h_timestamp\":\"2026-02-01 00:00:00\"},{\"h_data\":\"10,20,30\",\"h_recordnumber\":2,\"h_timestamp\":\"2026-03-01 00:00:00\"}]\n",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"h_data\":\"10,20,30\",\"h_recordnumber\":1,\"h_timestamp\":\"2026-12-14 23:18:42\"},{\"h_data\":\"10,20,30\",\"h_recordnumber\":2,\"h_timestamp\":\"2026-12-14 23:18:42\"}]\n"
+ },
+ {
+  "name": "historical-type-prefixed",
+  "method": "GET",
+  "path": "/api/v1/historical/DEMO/trip",
+  "rust_status": 200,
+  "rust_type": "application/json",
+  "rust_body": "[{\"h_data\":\"10,20,30\",\"h_recordnumber\":1,\"h_timestamp\":\"2026-12-14 23:18:42\"},{\"h_data\":\"10,20,30\",\"h_recordnumber\":2,\"h_timestamp\":\"2026-12-14 23:18:42\"}]\n"
+ },
+ {
+  "name": "historical-absent",
+  "method": "GET",
+  "path": "/api/historical/NOSUCH",
+  "perl_status": 403,
+  "perl_type": "text/plain",
+  "perl_body": "Forbidden\n",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "historical-absent-prefixed",
+  "method": "GET",
+  "path": "/api/v1/historical/NOSUCH",
+  "rust_status": 403,
+  "rust_type": "text/plain",
+  "rust_body": "Forbidden\n"
+ },
+ {
+  "name": "unknown",
+  "method": "GET",
+  "path": "/api/nope",
+  "perl_status": 404,
+  "perl_type": "text/plain",
+  "perl_body": "Unrecognised API call\n",
+  "rust_status": 404,
+  "rust_type": "text/plain",
+  "rust_body": "Unrecognised API call\n"
+ },
+ {
+  "name": "unknown-prefixed",
+  "method": "GET",
+  "path": "/api/v1/nope",
+  "rust_status": 404,
+  "rust_type": "text/plain",
+  "rust_body": "Unrecognised API call\n"
+ },
+ {
+  "name": "unknown-root",
+  "method": "GET",
+  "path": "/api",
+  "perl_status": 404,
+  "perl_type": "text/plain",
+  "perl_body": "Unrecognised API call\n",
+  "rust_status": 404,
+  "rust_type": "text/plain",
+  "rust_body": "not found\n"
+ },
+ {
+  "name": "not-found",
+  "method": "GET",
+  "path": "/not-an-api",
+  "perl_status": 404,
+  "perl_type": "text/plain",
+  "perl_body": "not found\n",
+  "rust_status": 200,
+  "rust_type": "text/html; charset=utf-8",
+  "rust_body": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>OVMS</title>\n    <script src=\"/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/assets/index-DxMD_vfE.js\"></script>\n    <link rel=\"modulepreload\" crossorigin href=\"/assets/rolldown-runtime-BLXQ4ufn.js\">\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/index-cexelmtI.css\">\n  </head>\n  <body>\n    <div id=\"root\"></div>\n  </body>\n</html>\n"
+ },
+ {
+  "name": "no-auth",
+  "method": "GET",
+  "path": "/api/vehicles",
+  "perl_status": 401,
+  "perl_type": "text/plain",
+  "perl_body": "Authentication failed\n",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "no-auth-prefixed",
+  "method": "GET",
+  "path": "/api/v1/vehicles",
+  "rust_status": 401,
+  "rust_type": "text/plain",
+  "rust_body": "Authentication failed\n"
+ },
+ {
+  "name": "logout-prefixed",
+  "method": "DELETE",
+  "path": "/api/v1/cookie",
+  "rust_status": 200,
+  "rust_type": "text/plain",
+  "rust_body": "Logout ok\n"
+ },
+ {
+  "name": "relogin",
+  "method": "GET",
+  "path": "/api/cookie",
+  "perl_status": 200,
+  "perl_type": "text/plain",
+  "perl_body": "Login ok\n",
+  "rust_status": 200,
+  "rust_type": "text/plain",
+  "rust_body": "Login ok\n"
+ },
+ {
+  "name": "logout",
+  "method": "DELETE",
+  "path": "/api/cookie",
+  "perl_status": 200,
+  "perl_type": "text/plain",
+  "perl_body": "Logout ok\n",
+  "rust_status": 200,
+  "rust_type": "text/plain",
+  "rust_body": "Logout ok\n"
+ }
+]

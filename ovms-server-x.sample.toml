@@ -1,0 +1,748 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+# ovms-server-x.sample.toml
+#
+# Complete commented reference for every setting in SPEC.md.
+# Nothing loads this file (SPEC §12). Copy it to config/ovms-server-x.toml
+# or ./ovms-server-x.toml and pass that path with --config. The default
+# path the server reads is ./ovms-server-x.toml.
+#
+# Environment variables named OVMS_<SECTION>__<KEY> override the file.
+# <SECTION> is the table name and <KEY> is the key, both upper case,
+# with a double underscore between them. For example
+# OVMS_HTTP__PUBLIC_URL or OVMS_AUTH__REGISTRATION. Nested tables and
+# arrays ([[auth.oidc]], [log.component], [log.vehicle."<id>"],
+# [log.user."<name>"]) are file-only and have no environment override.
+#
+# A reload (SIGHUP on Unix, or server.reload on every platform) re-reads
+# the whole file. Every key applies on reload except a change to a listen
+# address, to a database engine or URL, to server.data_dir, or to
+# auth.jwt_key_file, auth.data_key_file, core_db.password_file,
+# history.password_file, core_db.max_connections or
+# history.max_connections: that change is refused, the running settings
+# stay, and an ERROR is logged. A changed mail.* file path is ignored on
+# reload (the paths are read once at start). An invalid file is refused
+# as a whole. Existing connections are never dropped (SPEC §12).
+#
+# Secrets are file paths (*_file), never inline values (SPEC §12).
+# Certificate, key, and secret paths are under config/ (git-ignored).
+# Generated keys and SQLite files are under data_dir. An empty key or
+# database path means the default file in data_dir (jwt.key, data.key,
+# ovms.db, history.db). jwt.key and data.key are generated at first run
+# if missing. An empty password_file means no password.
+# A listener address of "" is not opened (SPEC §5).
+# Duration values below are seconds unless the key name says otherwise.
+
+[server]
+
+# Directory for generated secrets and the SQLite files. SPEC §9.1, §12.
+data_dir = "./data"
+
+# Display name of this server, used in the web UI, emails and passkey prompts.
+public_name = "OVMS Server"
+
+# Peer addresses or CIDRs allowed to send PROXY v1/v2 (MP, MQTT) or X-Forwarded-For (HTTP). Empty trusts nobody. SPEC §5, §12.
+# A trusted proxy is not counted against the per-address caps. Those caps apply to the client address after PROXY or X-Forwarded-For.
+# IPv6 per-address and login throttles are keyed by the /64 prefix (invented; SPEC §14 does not name a prefix). IPv4-mapped IPv6 uses the embedded IPv4.
+trusted_proxies = []
+
+# false: a secret file readable by other users is a startup WARN. true: it is fatal. SPEC §12.
+strict_secret_perms = false
+
+[v2]
+
+# TCP listen address for MP and GET /apiv2. SPEC §5. Empty does not open the listener. A reload that changes it is refused (SPEC §12).
+listen = "0.0.0.0:6867"
+
+# TLS listen address for MP and GET /apiv2. SPEC §5. Empty does not open the listener. A reload that changes it is refused (SPEC §12).
+tls_listen = "0.0.0.0:6870"
+
+# true accepts MP-A 1 passwords on a plaintext transport. false refuses them. SPEC §8.1, §21.
+allow_password_on_plaintext = true
+
+[mqtt]
+
+# TCP listen address for MQTT 3.1, 3.1.1, and 5. SPEC §5. Empty does not open the listener. A reload that changes it is refused (SPEC §12).
+listen = "0.0.0.0:1883"
+
+# TLS listen address for MQTT 3.1, 3.1.1, and 5. SPEC §5. Empty does not open the listener. A reload that changes it is refused (SPEC §12).
+tls_listen = "0.0.0.0:8883"
+
+# Listener message expiry, in seconds (30 days). High so it does not delete metrics. The store ignores expiry. SPEC §8.2.
+message_expiry_interval = 2592000
+
+# Account passwords on the plaintext MQTT listener. false refuses them; an API key and a legacy token still work. SPEC §8.2, §30 D8. A reload applies at the next CONNECT.
+allow_password_on_plaintext = true
+
+[http]
+
+# HTTP listen address. Serves HTTP v1, HTTP v2, the web UI, /api/v2/ws, and /mqtt. SPEC §5, §12.
+listen = "0.0.0.0:6868"
+
+# HTTPS listen address. Same services as listen. SPEC §5, §12. A reload that changes either address is refused.
+tls_listen = "0.0.0.0:6869"
+
+# Public origin for password reset, email verification, OIDC, and passkeys. Empty disables those, with one startup WARN. SPEC §8.4, §9.1. Hot-reloads (SPEC §12).
+public_url = ""
+
+# Redirect plaintext HTTP to HTTPS. Off by default. SPEC §4, §12.
+redirect_to_https = false
+
+# Origins allowed for CORS. Empty means no CORS. Never "*" together with credentials. SPEC §8.4. Hot-reloads (SPEC §12).
+cors_origins = []
+
+# Lifetime of the ovmsapisession cookie, in seconds. Fixed from login; use does not extend it. SPEC §8.3. Hot-reloads (SPEC §12).
+v1_session_seconds = 300
+
+# Raster tile URL for the map on the vehicle Status tab. Empty turns the map off.
+# The public OpenStreetMap server is for low volume only; with many users, use your own.
+map_tile_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+# Attribution text, shown behind a small (i) control that opens on click.
+map_attribution = "© OpenStreetMap contributors"
+
+# Path under which the web UI, its assets and its routes are served. "/" serves the UI at the root. Behind Apache on openvehicles.com it is "/app/". SPEC §15, §27. Hot-reloads (SPEC §12).
+ui_path = "/"
+
+[tls]
+
+# Certificate chain (leaf, then CA) for every TLS listener. Development file from tools/dev-cert.sh. SPEC §5, §12. Hot-reloads for new handshakes.
+chain_file = "config/ovms-chain.crt"
+
+# Private key for chain_file. Mode 0600. SPEC §5, §12. Hot-reloads for new handshakes.
+key_file = "config/ovms.key"
+
+[core_db]
+
+# sqlite or mysql. SPEC §10. A reload that changes the engine or the URL is refused (SPEC §12).
+backend = "sqlite"
+
+# sqlite:<path>, or mysql://USER@HOST/ovms with no password in the URL. SPEC §10, §12.
+# Empty means sqlite:<data_dir>/ovms.db.
+# MySQL uses ssl-mode=required unless the URL names ssl-mode. A stronger mode in the URL is kept. A loopback server without TLS needs ssl-mode=disabled in the URL.
+url = ""
+
+# Password for url when the engine needs one. Empty for the SQLite default. Never put the password in url. SPEC §12.
+password_file = ""
+
+# Store pool size. Default 8 for sqlite and 32 for mysql when 0 or unset. Logged at startup. A reload that changes it is refused. SPEC §12, §14.
+max_connections = 0
+
+[history]
+
+# none, sqlite, or mysql. none acknowledges records and drops them; reads return empty. SPEC §7.5, §10.
+# The built-in default when the key is absent is none. The sample turns
+# history on (decision 22) so a first install shows history, utilisation
+# and the message log out of the box.
+backend = "sqlite"
+
+# Used when backend is sqlite or mysql. Ignored while backend is none. A reload that changes the engine or the URL is refused (SPEC §12).
+# Empty means sqlite:<data_dir>/history.db.
+url = ""
+
+# Password for url when the engine needs one. Empty for SQLite. Never put the password in url. SPEC §12.
+password_file = ""
+
+# Store pool size. Default 8 for sqlite and 32 for mysql when 0 or unset. Logged at startup. A reload that changes it is refused. SPEC §12, §14.
+max_connections = 0
+
+# A record's lifetime from the module is clamped to this many days. 0 means no clamp. SPEC §7.5, §14. Hot-reloads (SPEC §12).
+max_lifetime_days = 365
+
+# Rows per vehicle in the history store; the periodic sweep deletes the oldest rows over this, so the cap is approximate between sweeps. 0 means no cap. SPEC §7.5, §14. Hot-reloads (SPEC §12).
+max_rows_per_vehicle = 1000000
+
+# The per-message log history, the Perl [log] history key: every stored module record is also a history row (type = the record code, number 0), so C32,<code> reads it. 0 turns the log off. SPEC §7.5. Hot-reloads (SPEC §12).
+log_records_seconds = 86400
+
+# The lifetime of the *-Log-Notification records, in days (the Perl [push] history key). 0 means notifications are not written to history; rows already stored stay until they expire. SPEC §7.5, §26.14. Hot-reloads and applies to the next notification (SPEC §12).
+notification_days = 30
+
+# How many unacknowledged records the H write queue holds; a full queue drops the record and counts it in records_dropped. Read once at startup: a reload that changes it is refused. SPEC §7.5, §14.
+queue_records = 8192
+
+# The byte budget of the H write queue: the records waiting in it may not hold more bytes together than this; a record that would pass the budget is dropped and counted in records_dropped, the same way as one a full queue cannot take. 0 means no byte limit. Read once at startup: a reload that changes it is refused. SPEC §7.5 (SEC0-5).
+queue_bytes = 67108864
+
+# The per-vehicle share of the H write queue, in records. A vehicle over its share loses only its own records, counted in records_dropped, so one flooding module cannot fill the queue for the others. 0 means no per-vehicle share. Read once at startup: a reload that changes it is refused. SPEC §7.5, decision D25.
+queue_records_per_vehicle = 256
+
+# How long the history writer drains its queue at shutdown before what is left is counted and logged as lost ("the history writer did not drain in time; N records lost"). Read once at startup: a reload that changes it is refused. SPEC §7.5.
+drain_seconds = 30
+
+# Rows deleted per statement by the hourly expiry sweep. 0 means one unbatched statement. Hot-reloads. SPEC §7.5, decision D30.
+expiry_batch_rows = 5000
+
+# Pause between two batches of the expiry sweep, in milliseconds. Hot-reloads. SPEC §7.5, decision D30.
+expiry_batch_pause_ms = 100
+
+[auth]
+
+# open or closed. Closed, or forced closed when mail is not configured. SPEC §9.1. Hot-reloads (SPEC §12).
+registration = "open"
+
+# required, optional, or off. SPEC §9.1. Hot-reloads (SPEC §12).
+email_verification = "required"
+
+# EdDSA (Ed25519) signing key for JWT access tokens. SPEC §9.2, §12.
+# Empty means <data_dir>/jwt.key. Generated at first run, mode 0600.
+jwt_key_file = ""
+
+# XChaCha20-Poly1305 key for vehicle passwords and TOTP secrets. SPEC §9.2.
+# Empty means <data_dir>/data.key. Generated at first run, mode 0600.
+data_key_file = ""
+
+# Proof-of-work cost of a new CAPTCHA challenge (SPEC §9.1, §30 D20). A challenge issued before a change keeps the cost it carries. A reload applies to the next challenge.
+captcha_cost = 1000
+
+# altcha or off. altcha: auth.register needs a solved proof-of-work payload from auth.captcha (self-hosted, no third party). SPEC §9.1.
+captcha = "altcha"
+
+# Optional. Repeat the table for each provider. Commented out: no providers are configured.
+# Sign-in is the authorization code flow with PKCE (SPEC §9.2). Hot-reloads (SPEC §12).
+# [[auth.oidc]]
+# name = "google"
+# issuer = "https://accounts.google.com"
+# client_id = ""
+# client_secret_file = "config/oidc-google.secret"
+
+# Apple, commented out: the provider is off until configured. The client
+# secret is not a static string here: the server signs it as an ES256 JWT
+# with the private key of a `Sign in with Apple` key (.p8, PKCS#8 PEM) from
+# the Apple Developer account — header `kid` = key_id, payload `iss` =
+# team_id, `exp` at most 180 days out, `aud` = https://appleid.apple.com,
+# `sub` = client_id (the Services id). The signed secret is cached until
+# shortly before it expires, then re-signed. The key file is read like
+# every secret: a file path, never inline; mode 0600. Apple has no userinfo
+# endpoint, so the signed-in identity comes from the id_token's claims.
+# All four keys are set together; client_secret_file stays unset — a
+# provider carrying both kinds, or only part of the triple, refuses the
+# configuration.
+# [[auth.oidc]]
+# name = "apple"
+# issuer = "https://appleid.apple.com"
+# client_id = ""
+# team_id = ""
+# key_id = ""
+# key_file = "config/oidc-apple.p8"
+
+[auth.stopforumspam]
+
+# Check the source address and email of a new registration at stopforumspam.org. A hit is refused with registration_refused; a timeout or error lets the registration through. SPEC §9.1.
+enabled = false
+
+# API key file, only needed to report spammers ("Delete as spammer"). Empty means no reporting. Never inline.
+api_key_file = ""
+
+# Refuse a registration when the address or email has at least this confidence (0-100). The username alone never refuses.
+min_confidence = 50
+
+# Timeout of one lookup, in seconds.
+timeout_seconds = 5
+
+[mail]
+
+# RFC 5322 From address of outgoing mail, for example "OVMS <ovms@example.org>". SPEC §11, §12.
+from = ""
+
+# Mail transport. "smtp" relays through an SMTP server; "sink" writes each
+# message as an .eml file into sink_dir for tests and development. Stage 3
+# addition (SPEC §12 proposal). Hot-reloads.
+transport = "smtp"
+
+# SMTP host. Empty smtp_host with transport "smtp" means mail is not
+# configured, and registration is closed at startup with a WARN. SPEC §9.1, §11, §12.
+smtp_host = ""
+
+# SMTP port used once smtp_host is set. 587 for starttls, 465 for tls, 25 for none.
+smtp_port = 587
+
+# starttls, tls, or none.
+smtp_tls = "starttls"
+
+# SMTP username. Empty sends without authentication.
+username = ""
+
+# SMTP password. Empty file path sends without a password. Example once set: config/mail-password. SPEC §12.
+password_file = ""
+
+# Directory the sink transport writes .eml files into. Empty means
+# <data_dir>/mail-sink. Read once at start, like password_file (SPEC §12).
+# Stage 3 addition.
+sink_dir = ""
+
+# Global mail rate, sends per minute across both outboxes (account mail and
+# notification mail), on top of the 20 per recipient per minute. 0 means no
+# cap. SPEC §11. Hot-reloads.
+max_per_minute = 60
+
+[push_apns]
+
+# APNS auth key (.p8) for HTTP/2 ES256. Empty leaves APNS unconfigured. Example: config/apns.p8. SPEC §11, §12. Hot-reloads.
+key_file = ""
+
+# Key id of key_file (Apple's 10-character id).
+key_id = ""
+
+# Apple Developer team id.
+team_id = ""
+
+# APNS topic. The official iOS app is com.openvehicles.ovms. APNS stays off until key_file is set. SPEC §11.
+bundle_id = "com.openvehicles.ovms"
+
+[push_fcm]
+
+# FCM HTTP v1 service-account JSON. Empty leaves FCM unconfigured. Example: config/fcm.json. SPEC §11, §12. Hot-reloads.
+credentials_file = ""
+
+[push_remote]
+
+# Usernames allowed to call POST /api/v2/push/deliver. Empty means no hub account. SPEC §8.5. Hot-reloads (SPEC §12).
+allowed_users = []
+
+# Edge only: hub base URL. Empty means this server does not forward deliveries. SPEC §8.5.
+hub_url = ""
+
+# Edge only: hub username. Not a secret.
+username = ""
+
+# Edge only: API key with push permission. Example: config/push-remote.key. Never inline. SPEC §8.5, §12.
+key_file = ""
+
+[limits]
+
+# Hot-reloads (SPEC §12). Defaults hold from stage 1 (SPEC §14).
+
+# New metric names refused above this. SPEC §7.1.
+metrics_per_vehicle = 2048
+
+# Stored module summaries kept per vehicle, newest first. 1 to 100. Inserting
+# one past the limit deletes the oldest in the same step; a reload applies on
+# the next insert. SPEC §8.6.
+module_summaries_per_vehicle = 5
+
+# Vehicles per user. 0 means no limit, as in Perl, which had none; a positive
+# number applies to registration, to admin-created vehicles and to a change of
+# owner (reversed 2026-12-17: Perl parity, section 25 decision 18). SPEC §7.1.
+vehicles_per_user = 0
+
+# API keys and legacy v1 tokens per user, together. 0 means no limit. At the
+# limit, creating one more answers 409 limit_reached. Imported users above it
+# keep their keys. Hot-reloads. SPEC §14 (owner, 2026-12-19).
+api_keys_per_user = 50
+
+# New live entries refused above this. SPEC §7.1, §21.
+live_entries_total = 5000000
+
+# Retained topics outside …/metric/, per user. SPEC §7.1.
+retained_topics_per_user = 10000
+
+# Retained payload bytes outside …/metric/, per user. A publish over the
+# budget is forwarded and not retained. Proposed SPEC §14 row.
+retained_bytes_per_user = 8388608
+
+# Addresses exempt from the per-address caps. Empty exempts nobody. SPEC §14.
+exempt_cidrs = []
+
+# Open connections on the MP listeners. SPEC §14, decision D32 (was 6000).
+mp_connections = 12000
+
+# Connections one account may hold, per protocol (MP, MQTT, WebSocket). A device (module) connection is per vehicle and does not count toward the owner's app cap. Over the cap the new connection is refused the way a full server is. 0 means no cap. Hot-reloads. SPEC §14, decision E2.
+connections_per_account = 32
+
+# Open connections on the MQTT listeners, including /mqtt WebSockets. SPEC §14, decisions D27, D32 (was 6000).
+mqtt_connections = 12000
+
+# Open connections on the HTTP listeners. SPEC §14.
+http_connections = 1500
+
+# Open WebSocket connections on /api/v2/ws. SPEC §14, decision D32 (was 1000).
+ws_connections = 3000
+
+# Concurrent connections from one source address, after PROXY or X-Forwarded-For. SPEC §14.
+per_address_connections = 64
+
+# New connections per second from one source address. SPEC §14.
+per_address_per_second = 20
+
+# Connections that have not authenticated yet, per listener. SPEC §14.
+pre_auth_per_listener = 512
+
+# Connections that have not authenticated yet, from one source address
+# (IPv4 /32, IPv6 /64; IPv4-mapped IPv6 uses the embedded IPv4). A connection
+# over this cap is closed at once. A trusted or exempt source is not counted.
+# SPEC §14. Hot-reloads.
+pre_auth_per_source = 16
+
+# TLS handshake, inside the connection task. SPEC §14.
+tls_handshake_seconds = 10
+
+# MP first line. SPEC §8.1, §14.
+mp_first_line_seconds = 15
+
+# MQTT CONNECT. SPEC §14.
+mqtt_connect_seconds = 10
+
+# WebSocket session.hello. SPEC §8.4, §14.
+ws_hello_seconds = 10
+
+# HTTP request headers. SPEC §14.
+http_header_seconds = 10
+
+# HTTP request body. SPEC §14.
+http_body_seconds = 30
+
+# Socket write. SPEC §8.1, §14.
+write_seconds = 30
+
+# Maximum MP line, in bytes (64 KiB). SPEC §8.1, §14.
+mp_line_bytes = 65536
+
+# Maximum HTTP header block, in bytes (16 KiB). SPEC §14.
+http_header_bytes = 16384
+
+# Maximum HTTP body, in bytes (64 KiB). SPEC §14.
+http_body_bytes = 65536
+
+# Maximum body for POST /api/v2/push/deliver, in bytes (1 MiB). SPEC §14.
+# Not enforced yet. Stage 3 owns the push hub. The HTTP router still uses a fixed 1 MiB cap.
+push_hub_body_bytes = 1048576
+
+# Maximum inbound WebSocket message, in bytes (1 MiB). SPEC §8.4, §14.
+ws_inbound_bytes = 1048576
+
+# Maximum MQTT packet, in bytes (256 KiB). SPEC §14.
+mqtt_packet_bytes = 262144
+
+# Maximum retained payload outside metric/, in bytes (16 KiB). SPEC §7.1, §14.
+retained_payload_bytes = 16384
+
+# MQTT subscriptions per client. SPEC §14.
+mqtt_subscriptions_per_client = 100
+
+# MQTT in-flight messages per client. SPEC §14.
+mqtt_inflight = 32
+
+# Drop-oldest for QoS 0 once a queue reaches this length. SPEC §14.
+max_mqueue_len = 8192
+
+# Maximum retained entries returned by one subscribe. SPEC §8.2, §14.
+retained_per_subscribe = 5000
+
+# MQTT topic aliases in each direction. SPEC §14.
+mqtt_topic_aliases = 32
+
+# Minimum MQTT keepalive, in seconds. A keepalive of 0 is refused. SPEC §14.
+mqtt_min_keepalive_seconds = 30
+
+# Maximum MQTT session expiry, in seconds. 0: vehicles resend everything after a disconnect. SPEC §14.
+max_session_expiry_interval = 0
+
+# Command result timeout, in seconds. SPEC §7.4.
+command_timeout_seconds = 30
+
+# MP module idle time, in seconds (16 minutes). SPEC §8.1.
+mp_idle_module_seconds = 960
+
+# MP app idle time, in seconds (20 minutes). SPEC §8.1.
+mp_idle_app_seconds = 1200
+
+# MP batch-client idle time, in seconds (5 minutes). SPEC §8.1.
+mp_idle_batch_seconds = 300
+
+# Concurrent JSON-RPC calls on one /api/v2/ws connection. SPEC §8.4.
+ws_calls = 4
+
+# Subscriptions on one /api/v2/ws connection. SPEC §8.4.
+ws_subscriptions = 32
+
+# Maximum outbound WebSocket message, in bytes (4 MiB). SPEC §8.4.
+ws_outbound_bytes = 4194304
+
+# Maximum outbound WebSocket queue, in bytes (4 MiB). SPEC §8.4.
+ws_outbound_queue_bytes = 4194304
+
+# Server ping interval on /api/v2/ws, in seconds. SPEC §8.4.
+ws_ping_seconds = 20
+
+# Close a /api/v2/ws connection that sends nothing for this many seconds. SPEC §8.4.
+ws_idle_seconds = 60
+
+# How often a WebSocket re-checks the access of each vehicle-scoped subscription, in seconds. A subscription whose caller lost access ends with subscription.end reason unavailable. 0 turns the sweep off. Hot-reloads. SPEC §8.4, decision D22.
+ws_access_recheck_seconds = 30
+
+# Password-hashing semaphore permits. 0 means the number of cores minus 1 (at least 1). SPEC §9.2, §30 D27.
+hash_permits = 0
+
+# Password-hashing waiters. A full queue answers "server unavailable". 1024 because 4 permits x 5 s wait / 20 ms verify = 1000. SPEC §9.2.
+hash_waiters = 1024
+
+# How long one hashing waiter blocks, in seconds. SPEC §9.2.
+hash_wait_seconds = 5
+
+# Failed logins per account per source address before exponential back-off. The account is slowed, never locked. SPEC §9.2, §14.
+login_failures_per_minute = 5
+
+# Rate limits. A request over a limit is answered 429 with Retry-After. SPEC §14.
+# Login attempts per minute per source IP.
+login_per_minute = 10
+
+# Registrations per hour per source IP.
+registration_per_hour = 5
+
+# Password-reset requests per hour per account.
+password_reset_per_hour = 5
+
+# TOTP attempts per minute per account.
+totp_per_minute = 5
+
+# Commands per minute per vehicle.
+commands_per_minute_per_vehicle = 30
+
+# Commands per minute per principal.
+commands_per_minute_per_principal = 30
+
+# HTTP v1 requests an address may make at first (127.0.0.1 is exempt). SPEC §8.3, §14.
+v1_rate_burst = 120
+
+# HTTP v1 requests regained per minute per address.
+v1_rate_per_minute = 60
+
+# HTTP v1 allowance cap per address.
+v1_rate_max = 240
+
+# Push delivery queue length. SPEC §11.
+push_queue = 10000
+
+# Push delivery workers. SPEC §11.
+push_workers = 8
+
+# Timeout of one push send, in seconds. SPEC §11.
+push_send_timeout_seconds = 15
+
+# Targets accepted by one POST /api/v2/push/deliver. SPEC §8.5.
+push_targets_per_delivery = 20
+
+# Push-hub deliveries per minute per key. SPEC §8.5.
+push_deliveries_per_minute = 60
+
+# Notification sends per minute per vehicle. SPEC §7.3, §14.
+notification_sends_per_minute_per_vehicle = 20
+
+# MP push registrations per minute per session. A registration over it is
+# dropped. `0` means no limit. Hot-reloads. SPEC §8.1, decision E3.
+push_registrations_per_minute = 10
+
+# The inbound token bucket, per MP session and per MQTT client. Over the
+# budget the session stops reading until tokens return (backpressure, not a
+# drop). 0 means no cap on that side. Hot-reloads. SPEC §8.1, decision D25.
+messages_per_second = 50
+bytes_per_second = 65536
+
+# Vehicle access grants. SPEC §8.4, §26.9.
+# Grant creations per hour per owner.
+grants_per_hour = 20
+
+# Active grants per vehicle.
+grants_per_vehicle = 10
+
+# Longest grant, in days.
+grant_max_days = 30
+
+# Forum and support limits. Used only by builds with the forum or support feature. SPEC §26.9.
+# Forum posts per hour per account.
+forum_posts_per_hour = 30
+
+# Forum threads per hour per account.
+forum_threads_per_hour = 10
+
+# An account younger than this many hours is a new account.
+new_account_hours = 24
+
+# Forum posts per hour of a new account (no links, no attachments).
+new_account_posts_per_hour = 3
+
+# Support tickets per day per account.
+tickets_per_day = 5
+
+# Ticket posts per hour per account.
+ticket_posts_per_hour = 30
+
+# Post reports per hour per account.
+reports_per_hour = 10
+
+# Attachment uploads per hour per account.
+uploads_per_hour = 30
+
+# Largest attachment upload, in bytes (10 MiB). Applies to POST /files only. SPEC §26.8.
+attachment_max_bytes = 10485760
+
+# Total attachment bytes per account (200 MiB). SPEC §26.8.
+attachment_quota_bytes = 209715200
+
+# Forum searches per minute per source address.
+search_per_minute = 20
+
+# Hours after a post is written in which its author may edit or delete it
+# (SPEC §26.14). 0 means no limit. A reload changes it for the next request.
+edit_window_hours = 24
+
+# Soft-deleted posts (forum and ticket posts alike) lose their body, their
+# revisions and their attachments this many days after the delete; the
+# tombstone stays where it was (owner decision 2026-12-22). A file whose
+# last attachment row goes is deleted from disk too. 0 disables the purge.
+# The sweep reads this live, so a reload applies at the next pass.
+deleted_content_days = 30
+
+# Wrong TOTP or recovery codes per account in 24 hours before TOTP logins lock for 1 hour (SPEC §9.2, §30 D17). 0 means no lock. Hot-reloads.
+totp_failures_per_day = 20
+
+# Shortest gap between two password-reset or verification mails for one identifier, in minutes (SPEC §9.1, §30 D18). Requests inside the window still answer 204, with no mail. Hot-reloads.
+reset_mail_minutes = 10
+
+# Device logins (MP-C, MQTT module logins) per source address per minute, in their own bucket, separate from the interactive one (SPEC §9.2, §30 D26). 0 refuses every device login. Hot-reloads.
+device_login_per_minute = 60
+
+# Minutes without a failure after which a login failure streak resets (SPEC §9.2, §30 D26). 0 means the streak never decays. Hot-reloads.
+login_streak_reset_minutes = 15
+
+# Sign-in sessions (cookie sessions and refresh families) per user (SPEC §9.2, §30 E1). Creating one more drops the oldest. 0 means no cap. Hot-reloads.
+sessions_per_user = 50
+
+# Confirmation mails per user per hour, across vehicle.push.create, the resend
+# and an MP or MQTT mail registration. 0 means no limit. Stage 5 SEC0-3.
+push_confirm_per_hour = 10
+
+# Immediate category mails per user per UTC day (SPEC §26.14). A user who
+# already got this many gets the thread queued for the next digest instead.
+# 0 means no limit. Hot-reloads.
+category_mails_per_day = 20
+
+# Jobs in the bulk mail queue (category mail and the digest), separate from the
+# 256-job alert, ticket and account queues (SPEC §11, §31 N4). Read at start;
+# a reload that changes it is refused.
+bulk_mail_queue = 20000
+
+# Bulk mails sent per minute. Hot-reloads (SPEC §31 N4).
+bulk_mails_per_minute = 60
+
+# Grant mails per grantee per UTC day. A grant over the cap is still created
+# and sends no mail. 0 means no limit. Hot-reloads. SPEC §8.4, decision D21.
+grant_mails_per_grantee_day = 5
+
+# MP first-line deadline in seconds while the pre-authentication pool is over half full. Hot-reloads. SPEC §8.1, decision D28.
+mp_first_line_seconds_busy = 5
+
+# Overall handler timeout in seconds; a handler over it answers 503. The uploads (POST /files) and the WebSocket upgrade are not cut. 0 turns the timeout off. Hot-reloads for new requests. SPEC §14, decision D32.
+handler_timeout_seconds = 10
+
+# Store pool acquire timeout in seconds. Read at startup: a reload that changes it is refused. SPEC §14, decision D32.
+db_acquire_seconds = 5
+
+# Outbound WebSocket bytes held for all connections together (512 MiB); a connection whose queue would go over it is closed with 4429. Hot-reloads. SPEC §14, decision D32.
+ws_outbound_total_bytes = 536870912
+
+# Markdown previews per minute per user. Read at startup; a reload that changes it is refused. SPEC §26.4, decision D29.
+previews_per_minute = 30
+
+# Uploads that run at the same time on the server; one more answers 503. Read at startup; a reload that changes it is refused. SPEC §26.8, decision D31.
+uploads_concurrent = 4
+
+[log]
+
+# error, warn, info, debug, or trace. Most specific of vehicle, user, component, then this. SPEC §13. Hot-reloads (SPEC §12).
+level = "info"
+
+# text (the line format in SPEC §13) or json.
+format = "text"
+
+# Optional per-component levels. Components: server, config, core, store, history, auth, v2, mqtt, http, ws, push, mail, democar, discuss.
+# [log.component]
+# v2 = "debug"
+
+# Optional. Wins over the user, the component, and log.level. SPEC §13.
+# [log.vehicle."DEMO"]
+# level = "debug"
+
+# Optional. Wins over the component and log.level. SPEC §13.
+# [log.user."demo"]
+# level = "debug"
+
+[democar]
+
+# Sample sets true so the demo car runs. The built-in default is false. SPEC §16. Hot-reloads (SPEC §12).
+enabled = true
+
+# Username of DEMO's user. That user is created with login disabled. SPEC §16.
+owner = "demo"
+
+# false: DEMO is not world-viewable. true: any signed-in user can view it, and cannot command it. SPEC §16.
+public = false
+
+[metrics]
+
+# Seconds a vehicle may stay offline before its metrics are deleted (7 days). SPEC §7.1.
+forget_after = 604800
+
+# The write-behind interval of the persisted vehicle records, in seconds: the
+# last record of each code per vehicle lands in the core store (SPEC §7.6), so
+# apps and /api/status show the last known car after a restart. A module drop
+# writes that vehicle at once, and shutdown writes everything. Hot-reloads
+# (SPEC §12). SPEC §7.6, §12.
+persist_interval_seconds = 10
+
+[notify]
+
+# A directory of *.vece vehicle error-code tables read instead of the ones
+# embedded in the binary (vece/*.vece, the Perl files). Empty means the
+# embedded tables. SPEC §7.3, §12. Read at start and on reload.
+vece_dir = ""
+
+# [support] and [forum] apply only to a build with those features
+# (FEATURES=forum,support tools/package.sh). Uncomment them there. In a build
+# without the feature a present section is ignored with one startup WARN.
+# SPEC §26.1, §26.5, §12.
+
+# [support]
+# An answered ticket with no reply from the opener for this many days is closed.
+# auto_close_days = 14
+# How long a ticket waits for the module summary, in seconds (SPEC §26.13).
+# module_summary_timeout_s = 20
+
+# [forum]
+# Gravatar avatars on post authors (SPEC §26.12). `false` sends
+# author_avatar null for every post.
+# gravatar = true
+# Minutes the server keeps an avatar (or "no Gravatar") in RAM; the avatar
+# route answers Cache-Control max-age of this times 60. Hot-reloads.
+# SPEC §26.12, decision D15.
+# gravatar_cache_minutes = 60
+# Most avatars held in the cache. Read at startup. SPEC §26.12, decision D15.
+# gravatar_cache_entries = 10000
+# Bytes held in the avatar cache in total (64 MiB). Read at startup. SPEC §26.12, decision D15.
+# gravatar_cache_bytes = 67108864
+# Timeout of one Gravatar fetch, in seconds. SPEC §26.12, decision D15.
+# gravatar_timeout_seconds = 5
+# Gravatar fetches at the same time. Read at startup. SPEC §26.12, decision D15.
+# gravatar_fetches_concurrent = 4
+# The UTC hour the daily category digest is due, 0 to 23 (SPEC §26.14).
+# Hot-reloads.
+# digest_hour_utc = 6
+# One line shown on every forum page, for example while the forum is
+# imported live (SPEC §26.14). Empty means no banner. Hot-reloads.
+# notice = "The forum is moving from the old site; it will be back shortly."
+# Most bytes the feed cache holds, over the feeds and the sitemaps together
+# (SPEC §26.14, §31 L2). Read at start; a reload that changes it is refused.
+# feed_cache_bytes = 33554432
+# Container nesting (quotes, lists and their items) above this renders as
+# escaped plain text. Hot-reloads. SPEC §26.4, decision D29.
+# max_nesting = 20
+# "Delete as spammer" needs a target that registered itself within this many days, or has forum content. Hot-reloads. SPEC §26.7, decision D12.
+# spammer_max_age_days = 30
+# The most revisions one post keeps (SPEC §26.14, §31 N10); the first is
+# always kept and the oldest after it is dropped. A smaller value is raised
+# to 2. Hot-reloads. Decision N10.
+# revisions_per_post = 50

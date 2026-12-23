@@ -1,0 +1,25 @@
+# Lines every failregex of filter.d/ovms-server-x.conf must match, with the
+# attacking address in the <HOST> group. Comment lines start with # and are
+# skipped. The v2 and mqtt shapes follow the examples in the filter header;
+# the http/ws lines follow crates/ovms-server-x/src/auth_warn_tests.rs.
+# check-filter.py tests each line twice: as the bare log-file line and as
+# the journal shape the systemd backend hands the filter
+# (<host> ovms-server-x[<pid>]: <line>).
+2026-12-15T10:11:12.345Z WARN http #41@203.0.113.9:51122/http - authentication failed
+2026-12-15T10:11:12.345Z WARN ws #42@203.0.113.9:51124/http - authentication failed
+2026-12-15T10:11:12.345Z WARN http #43@203.0.113.9:0/http - authentication failed
+2026-12-15T10:11:12.345Z WARN v2 #44@198.51.100.23:41024/mp-c DEMO? authentication failed
+2026-12-15T10:11:12.345Z WARN mqtt #45@198.51.100.23:51024/mqtt - authentication failed
+# The MP-A 0 app password and the MP-A 1 account password (crates/ovms-v2/
+# src/frame.rs:40-44; the server never logs a bare mp-a).
+2026-12-15T10:11:12.345Z WARN v2 #47@198.51.100.23:41026/mp-a-0 DEMO? authentication failed
+2026-12-15T10:11:12.345Z WARN v2 #48@198.51.100.23:41028/mp-a-1 - authentication failed
+2026-12-15T10:11:12.345Z WARN v2 #49@198.51.100.23:41030/mp-b DEMO? authentication failed
+# MQTT peer with an unauthenticated user claim (u:<name>?) after the R1-1 peer fix.
+2026-12-15T18:53:00.388Z WARN mqtt #46@203.0.113.9:59683/mqtt u:alice? authentication failed
+# SEC0-9: a subject holding a space or a double quote is written in double
+# quotes (inner quote as \"). Every component's failregex takes both forms.
+2026-12-15T18:54:00.388Z WARN http #50@203.0.113.9:59690/http u:"john smith" authentication failed
+2026-12-15T18:54:00.388Z WARN ws #51@203.0.113.9:59692/http u:"john smith" authentication failed
+2026-12-15T18:54:00.388Z WARN v2 #52@198.51.100.23:41040/mp-c "u:john smith?" authentication failed
+2026-12-15T18:54:00.388Z WARN mqtt #53@198.51.100.23:51040/mqtt "u:a\"b" authentication failed

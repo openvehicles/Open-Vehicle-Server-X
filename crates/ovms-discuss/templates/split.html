@@ -1,0 +1,22 @@
+<!--
+  Copyright (C) 2026 Open Vehicles Limited.
+  SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+  Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+-->
+
+{#- The split view (SPEC section 26.10): at 1100 px and wider the list sits
+  on the left (about 40 %) and the selected thread or ticket in
+  `<main id="pane">` on the right; below that the stylesheet stacks the two
+  panes. List items are `<a data-pane href="...">`, which discuss.js
+  fetches with `?pane=1`; without JavaScript every link is a normal page
+  load. `list_html` and `pane_html` are server-built HTML. -#}
+{% macro grid(list_html, pane_html) %}
+<div class="split">
+  <nav class="split-list" aria-label="List">
+{{ list_html | safe }}
+  </nav>
+  <main id="pane" class="split-pane">
+{{ pane_html | safe }}
+  </main>
+</div>
+{% endmacro %}

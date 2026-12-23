@@ -1,0 +1,50 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+[package]
+name = "ovms-auth"
+description = "Passwords, JWT, API keys, and sessions"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+argon2.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+# The O(1) eviction order of the login throttle's bounded maps (SPEC §14,
+# review SCL-09). Already in the dependency graph (sqlx); no new crate
+# enters the build.
+hashlink = "0.10"
+jsonwebtoken.workspace = true
+ovms-core.workspace = true
+ovms-store.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+totp-rs.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+webauthn-rs.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# The ceremony simulator in tests/passkey.rs signs with the same P-256 stack
+# crypto-glue (a webauthn-rs dependency) already resolves, so no new crate
+# enters the graph.
+ecdsa = { version = "0.17", features = ["digest", "der", "pem"] }
+p256 = { version = "0.14", features = ["ecdh", "pem"] }
+# The Apple client-secret tests use the mock issuer's fixed .p8 test key.
+ovms-mockoidc.workspace = true
+serde_cbor_2 = "0.13"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "test-util"] }

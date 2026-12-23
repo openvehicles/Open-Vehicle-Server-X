@@ -1,0 +1,5 @@
+# remaining length refused and packet too large are counted in gate.py (3 and 3)
+http\.public_url is empty # sample leaves public_url empty, so reset, verification, OIDC, and passkeys stay disabled
+mail\.smtp_host is empty # sample has no SMTP host, so registration stays closed
+weather is unavailable # the demo car has no weather station in this run
+discussion mail is off: \[mail\] is not configured # the gate runs without SMTP; discussion mail goes to the gate's mail capture only where configured

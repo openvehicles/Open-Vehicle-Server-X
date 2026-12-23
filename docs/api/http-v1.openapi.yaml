@@ -1,0 +1,2489 @@
+# Copyright (C) 2026 Open Vehicles Limited.
+# SPDX-License-Identifier: MIT. Full terms: the LICENSE file at the repository root.
+#
+# Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
+
+openapi: 3.1.0
+
+info:
+  title: OVMS HTTP API v1
+  version: 0.1.0
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    Legacy HTTP API. This file implements SPEC §8.3 and is the single source for v1.
+
+    Every route is served at `/api/<fn>` and at `/api/v1/<fn>` (SPEC §8.3). Perl only registers `/api` (`ApiHttpCore.pm:52`, dispatcher `:998-1002`). Examples use user `demo` and vehicle `DEMO`.
+
+    A JSON body is `JSON::XS` canonical (keys sorted) plus a trailing newline (`ApiHttpCore.pm:174`). CSV fields copied from a rendered record stay JSON strings, because `split /,/ ` does not numify them. A bitwise `&` does numify, so door fields are JSON integers equal to the mask or `0`. `m_msgage_*` and the vehicle counts are JSON integers. Times are `YYYY-MM-DD HH:MM:SS` UTC.
+
+    Records are rendered from the store in the module's own units (SPEC §7.1, reversed 2026-12-17: Perl parity: S index 1 is the module's `K` or `M` flag, and with `M` distances are miles and speeds mph, as Perl relayed them) and then parsed by position, as `ApiHttpCore.pm` does (SPEC §8.3). Tenths fields are still the rendered tenths text, not decimals.
+
+    `/mqapi/*` and `/file/*` are not served (SPEC §8.3). A path that is not an API route gets `404` with body `not found\n` and `Content-Type: text/plain` (`ApiHttp.pm:204`). A method and function the dispatcher does not know gets `404` `Unrecognised API call\n` (`ApiHttpCore.pm:1054`). SPEC states no `Server` header. SPEC §14 requires these response headers: `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: <tile origin>`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Strict-Transport-Security` on HTTPS, and `Cache-Control: no-store` on API responses. Perl sends none of those. This contract sends `Cache-Control: no-store` on every documented response.
+
+    Paranoid mode works as in Perl (SPEC §8.1, reversed 2026-12-17: Perl parity). When the record a route reads is a paranoid one, `/api/status`, `/api/charge`, `/api/location` and `/api/tpms` answer `502` `Paranoid vehicles not supported by api` (`ApiHttpCore.pm:407,511,561,611,666`). `/api/protocol` returns the real `m_paranoid` (JSON number) and `m_ptoken`. Records persist across a restart (SPEC §7.6), so these routes answer from the last known state with a real `m_msgage_*`.
+
+    **Known differences from Perl after 2026-12-17** (the golden corpus asserts exactly these, and `checks/golden/README.md` lists the same): `carawake` and `alarmsounding` are corrected; `GET /api/token` masks tokens and `POST /api/token` returns the token once (SHA-256 only is stored); a path that is not an API route serves the web UI for `GET`; the `404` reason phrase is not sent; `GET /api/lock` answers `501` (Perl `404` through a typo); a Y record answers a TPMS maximum (Perl dies); `totalsize` of a history row set uses the byte lengths of the stored text; `429` is immediate with `Retry-After` (Perl delays 20 s); `module-uplink` reports a connected module only when one is. Gone from the list as of this round, because the server now behaves as Perl: the status of a vehicle with no record (`{}`), the history count types and `distinctrecs`, `since` on the summary, multipart `POST /api/token`, the `none` permit, and the paranoid fields of `/api/protocol`.
+
+    `Access-Control-Allow-Origin: *` is kept on v1 (SPEC §8.3). SPEC §8.4 forbids `*` together with credentials on v2. v1 still sends `*`.
+
+    Rate limit (SPEC §8.3, §14): per client address, after PROXY or `X-Forwarded-For` processing; `127.0.0.1` is exempt. An address starts with 120 requests (`limits.v1_rate_burst`), regains 60 a minute (`limits.v1_rate_per_minute`) up to a cap of 240 (`limits.v1_rate_max`), and is forgotten after 5 idle minutes (`ApiHttp.pm:129-175`). Perl delays an over-limit request by 20 s and then sends `429` with no body (`ApiHttp.pm:130`, `:150-156`). This server answers at once with `429` and `Retry-After`, and no body. SPEC §9.2's device-login throttle is a different rule (`503` / MQTT `0x03`), not this `429`.
+
+    Credentials accepted in `username` and `password`, as query or form fields (SPEC §8.3): the account password, or a legacy token. Perl reads only the query (`ApiHttpCore.pm:1021-1022`). An account password is full rights (`AuthDrupal.pm:85-89` returns `*`). A legacy token's rights are its `permit` (`AuthDrupal.pm:92-97`). SPEC §8.3 refuses a modern `ovk_` API key on v1 (SPEC §9.2 lists none for v1). A JWT and the vehicle password are refused. Any credential accepted on v1 may be used to get the cookie; there is no `session` permit (SPEC §8.3). The `ovmsapisession` cookie lasts `http.v1_session_seconds` (default 300), fixed from the login that set it; use does not extend it. It is `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when `http.public_url` is https or the request came over TLS, directly or through a trusted proxy's `X-Forwarded-Proto: https` (SPEC §8.3, §9.2). Perl sets only the name and value (`ApiHttpCore.pm:139`) and expires it a fixed `timeout_api` (default 120 s) after login; it is not sliding (`ApiHttpCore.pm:98-109`, `:133`). This server follows Perl: the lifetime is fixed from creation and is not extended by use.
+
+    `username` is any Drupal-valid name (SPEC §9.1). In a query or form a space is `%20` or `+` and a literal plus sign is `%2B`, because `+` decodes to a space (as in Perl's URI decoding). In a path a segment is percent-encoded. A vehicle id never needs encoding beyond that.
+
+    A request with no vehicle segment (for example `/api/status`) goes to the ownership check with no id and gets `403` `Forbidden\n` (`ApiHttpCore.pm:393`). The paths below all require `{vehicleid}`, so this case has no path item.
+
+    Example key order in this file is for reading; the wire order is `JSON::XS` canonical (byte order, so for example `tr_open` sorts before `tripmeter`).
+
+tags:
+  - name: session
+    description: Login cookie.
+  - name: tokens
+    description: Legacy API tokens.
+  - name: vehicles
+    description: Vehicle list and the HTTP app peer.
+  - name: records
+    description: Status, charge, location, TPMS and raw records.
+  - name: history
+    description: Historical summaries and rows.
+  - name: not-implemented
+    description: Routes Perl answers with 501, kept as 501.
+
+servers:
+  - url: http://{host}:6868
+    description: Plaintext HTTP (SPEC §5).
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+  - url: https://{host}:6869
+    description: HTTPS (SPEC §5). The session cookie is `Secure` on this server.
+    variables:
+      host:
+        description: DNS name or IP the client connects to.
+        default: localhost
+
+security:
+  - v1Cookie: []
+  - v1Username: []
+    v1Password: []
+
+paths:
+  /api/cookie:
+    get:
+      tags: [session]
+      operationId: v1Login
+      summary: Create a session cookie
+      description: |
+        Authenticate and set `ovmsapisession`. Body `Login ok\n` (`ApiHttpCore.pm:122-139`). Replaces any session this request already had (`:127`). Perl's route list requires permit `session` (`:122`). SPEC §8.3 does not, and says there is no separate `session` permission, so an account password or any legacy token may call this route. An account password is `*` and would pass Perl's check (`AuthDrupal.pm:85-89`). A legacy token whose permit is only `auth` would get `Insufficient rights` from Perl.
+
+        **TOTP accounts** (SPEC §9.2, D7): the bare account password of an account with TOTP is refused here with `401` `Authentication failed\n`, the answer of any refused v1 login, so a long-lived session is not started with a password alone. A legacy token of that account still works. Per-request calls with the same password keep working.
+      responses:
+        "200":
+          $ref: "#/components/responses/LoginOk"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [session]
+      operationId: v1Logout
+      summary: Delete the session cookie
+      description: |
+        Drops the session and its HTTP app peers, and sends `Z` to each module (`ApiHttpCore.pm:77-94`, `:145-155`). Body `Logout ok\n`. Perl requires permit `session` (`:145`). SPEC §8.3 names no `session` permission, so this route uses the same credentials as `v1Login`.
+      responses:
+        "200":
+          $ref: "#/components/responses/LogoutOk"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/cookie:
+    get:
+      tags: [session]
+      operationId: v1LoginPrefixed
+      summary: Create a session cookie
+      description: Same operation as `v1Login`, on the `/api/v1` prefix (SPEC §8.3), including the refusal of the bare password of a TOTP account (`401` `Authentication failed\n`, SPEC §9.2, D7).
+      responses:
+        "200":
+          $ref: "#/components/responses/LoginOk"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [session]
+      operationId: v1LogoutPrefixed
+      summary: Delete the session cookie
+      description: Same operation as `v1Logout`, on the `/api/v1` prefix (SPEC §8.3).
+      responses:
+        "200":
+          $ref: "#/components/responses/LogoutOk"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/token:
+    get:
+      tags: [tokens]
+      operationId: v1ListTokens
+      summary: List API tokens
+      description: |
+        Requires legacy permit `token.admin` or `admin`, or an account password (`ApiHttpCore.pm:163`, `:1032-1039`). Each `token` is masked as `****` plus its last 4 characters (SPEC §8.3). Perl returns the plaintext token (`ApiHttpCore.pm:169-174`).
+      responses:
+        "200":
+          $ref: "#/components/responses/TokenList"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    post:
+      tags: [tokens]
+      operationId: v1CreateToken
+      summary: Create an API token
+      description: |
+        Same rights as `v1ListTokens` (`ApiHttpCore.pm:180`). `application`, `purpose` and `permit` come from the query or the form. Each defaults to `notspecified`, except `permit`, which defaults to `auth` (`:185-187`). The full token is returned only here (SPEC §8.3). It is stored as SHA-256, not plaintext.
+
+        `[limits] api_keys_per_user` (default 50, `0` = no limit) counts the user's API keys and legacy tokens together. A call at or above the limit answers `409` with the body `Too many API keys. Delete unused keys first.` (SPEC §14, owner, 2026-12-19). Perl had no limit.
+
+        The fields are also read from `multipart/form-data` (`curl -F`), as Perl does; the 64 KiB body cap applies. A non-admin account may mint any `permit` text, as Perl allowed: a word, `*` or a comma list. The token's effective permissions stay the intersection with its owner's current rights (SPEC §8.4), so `admin` or `*` on a non-admin's token gives no admin right. A word that SPEC §9.2 does not map is stored and has no effect. A token whose permit is empty or exactly `none` is refused with `401` on every route (`ApiHttpCore.pm:1030`).
+
+        **TOTP accounts** (SPEC §9.2, D7): the bare account password of an account with TOTP is refused with `401` `Authentication failed\n`, the answer of any refused v1 login; a legacy token of that account may still create tokens if its rights allow. For a non-admin, `push` is removed from the effective rights of a token with permit `*` (SPEC §8.3, F3).
+      requestBody:
+        required: false
+        description: The same three fields may come in the body, as Perl's `$req->parm` reads them (`ApiHttpCore.pm:183-187`). So `curl -F` works (reversed 2026-12-17, Perl parity).
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      parameters:
+        - $ref: "#/components/parameters/application"
+        - $ref: "#/components/parameters/purpose"
+        - $ref: "#/components/parameters/permit"
+      responses:
+        "201":
+          $ref: "#/components/responses/TokenCreated"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "409":
+          $ref: "#/components/responses/TokenLimitReached"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [tokens]
+      operationId: v1DeleteTokenMissing
+      summary: Delete with no token segment
+      description: |
+        `DELETE` with no token segment. Same rights check as the delete route, then `404` `Token not specified\n` (`ApiHttpCore.pm:238-243`, SPEC §8.3). Perl has no path item for this form; it reaches the same handler.
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "404":
+          $ref: "#/components/responses/TokenMissing"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/token:
+    get:
+      tags: [tokens]
+      operationId: v1ListTokensPrefixed
+      summary: List API tokens
+      description: Same operation as `v1ListTokens`, on the `/api/v1` prefix (SPEC §8.3).
+      responses:
+        "200":
+          $ref: "#/components/responses/TokenList"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    post:
+      tags: [tokens]
+      operationId: v1CreateTokenPrefixed
+      summary: Create an API token
+      description: Same operation as `v1CreateToken`, on the `/api/v1` prefix (SPEC §8.3), with the same `409` at the API key limit and the same refusal of the bare password of a TOTP account (`401` `Authentication failed\n`, SPEC §9.2, D7).
+      requestBody:
+        required: false
+        description: The same three fields may come in the body, as Perl's `$req->parm` reads them (`ApiHttpCore.pm:183-187`). So `curl -F` works (reversed 2026-12-17, Perl parity).
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      parameters:
+        - $ref: "#/components/parameters/application"
+        - $ref: "#/components/parameters/purpose"
+        - $ref: "#/components/parameters/permit"
+      responses:
+        "201":
+          $ref: "#/components/responses/TokenCreated"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "409":
+          $ref: "#/components/responses/TokenLimitReached"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [tokens]
+      operationId: v1DeleteTokenMissingPrefixed
+      summary: Delete with no token segment
+      description: |
+        `DELETE` with no token segment. Same rights check as the delete route, then `404` `Token not specified\n` (`ApiHttpCore.pm:238-243`, SPEC §8.3). Same operation as `v1DeleteTokenMissing`, on the `/api/v1` prefix.
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "404":
+          $ref: "#/components/responses/TokenMissing"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/token/{token}:
+    delete:
+      tags: [tokens]
+      operationId: v1DeleteToken
+      summary: Delete an API token
+      description: |
+        Deletes that owner's token (`ApiHttpCore.pm:218-233`). The response repeats `owner` and the token exactly as the path segment was sent (`:229-233`); the caller already holds the value, so nothing new is revealed. Only `GET /api/token` masks tokens (SPEC §8.3). A `DELETE /api/token` with no segment is `Token not specified\n` (`:240`), documented on `/api/token` and `/api/v1/token`, not the generic 404.
+      parameters:
+        - $ref: "#/components/parameters/token"
+      responses:
+        "200":
+          $ref: "#/components/responses/TokenDeleted"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "404":
+          $ref: "#/components/responses/TokenMissing"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/token/{token}:
+    delete:
+      tags: [tokens]
+      operationId: v1DeleteTokenPrefixed
+      summary: Delete an API token
+      description: Same operation as `v1DeleteToken`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/token"
+      responses:
+        "200":
+          $ref: "#/components/responses/TokenDeleted"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/InsufficientRights"
+        "404":
+          $ref: "#/components/responses/TokenMissing"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/vehicles:
+    get:
+      tags: [vehicles]
+      operationId: v1ListVehicles
+      summary: List the caller's vehicles
+      description: |
+        One object per vehicle owned by the caller (`ApiHttpCore.pm:250-268`). OVMS-X calls this URL and reads `id` (`ovmsv2user.tsx:79-94`). No rights list, so a legacy token with permit `auth` is enough.
+      responses:
+        "200":
+          $ref: "#/components/responses/Vehicles"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/vehicles:
+    get:
+      tags: [vehicles]
+      operationId: v1ListVehiclesPrefixed
+      summary: List the caller's vehicles
+      description: Same operation as `v1ListVehicles`, on the `/api/v1` prefix (SPEC §8.3).
+      responses:
+        "200":
+          $ref: "#/components/responses/Vehicles"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/vehicle/{vehicleid}:
+    get:
+      tags: [vehicles]
+      operationId: v1GetVehicle
+      summary: Attach an HTTP app peer
+      description: |
+        If the vehicle is not owned, `Forbidden\n` (`ApiHttpCore.pm:280-285`). Otherwise registers an app peer. Perl's id is `http:` plus the session id and it sends `Z` with the new app count (`:293-296`). SPEC §8.3 names the interface `http-v1`. A call with a cookie has one peer per vehicle for that session. A call authenticated by `username` and `password` has one peer per (user, vehicle), like Perl's fixed key `http:-`: every later call reuses and touches it, so 40 calls leave one peer. It ends after `http.v1_session_seconds` with no call (Perl never expired it) or at `DELETE`. A 10 s sweep removes expired cookie sessions and releases their peers, with a `Z` to the module (`ApiHttpCore.pm:60,77-112`; reversed 2026-12-17: Perl parity). `v_first_peer` is `1` when this call took the app count from 0 to 1 (`:292`, `:302`).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Vehicle"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [vehicles]
+      operationId: v1DisconnectVehicle
+      summary: Detach the HTTP app peer
+      description: |
+        Disconnects `http:` plus the session and sends `Z` (`ApiHttpCore.pm:337-340`). Body is the text `Disconnect OK\n`, which is not JSON, and `Content-Type` stays `application/json` as Perl sends it (`:342`). Bytes are kept exactly (owner decision, SPEC §8.3). Not owned is `Forbidden\n` (`:325-330`).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/DisconnectOk"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/vehicle/{vehicleid}:
+    get:
+      tags: [vehicles]
+      operationId: v1GetVehiclePrefixed
+      summary: Attach an HTTP app peer
+      description: Same operation as `v1GetVehicle`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Vehicle"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    delete:
+      tags: [vehicles]
+      operationId: v1DisconnectVehiclePrefixed
+      summary: Detach the HTTP app peer
+      description: Same operation as `v1DisconnectVehicle`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/DisconnectOk"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/protocol/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetProtocol
+      summary: Raw rendered records
+      description: |
+        One object per stored record (`ApiHttpCore.pm:350-377`). `m_paranoid` and `m_ptoken` carry the stored values (SPEC §8.3), as Perl copies the database columns (`:369-371`). This call does not attach an app peer.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Protocol"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/protocol/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetProtocolPrefixed
+      summary: Raw rendered records
+      description: Same operation as `v1GetProtocol`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Protocol"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/status/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetStatus
+      summary: Status from records S and D
+      description: |
+        Parses rendered `S` then `D` (`ApiHttpCore.pm:385-478`). Missing records leave their fields out, so a vehicle with no record at all answers `{}`, as Perl does (it used to render zeros; reversed 2026-12-17: Perl parity). A vehicle whose records were persisted before a restart answers from them (SPEC §7.6). `carawake` uses doors3 bit 0 (`0x01`, metric `v.e.awake`), and `alarmsounding` uses doors4 bit 1 (`0x02`, metric `v.e.alarm`). Perl tests `0b10` and `0b100` (`:467`, `:474`), which are the cooling bit and an unused bit (`v2.cpp:86`, `:101`). The values stay mask integers: awake is `0` or `1`, alarm is `0` or `2`.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/status/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetStatusPrefixed
+      summary: Status from records S and D
+      description: Same operation as `v1GetStatus`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/tpms/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetTpms
+      summary: TPMS from Y, else W
+      description: |
+        Uses rendered `Y` when present (`ApiHttpCore.pm:507-551`). Otherwise `W` (`:555-577`). Wheel names are lowercased. `*_pressure_kpa` is the Y pressure string. `*_pressure` is that number times `0.14503773773020923` (`:537`), a JSON number. `staletpms` on the Y path is the numeric maximum of the four stale fields (`:551`). `max` is not imported in this file, so that line would die in Perl; the real Perl response for `Y` is unverified and needs a fixture (SPEC §20). This contract returns the numeric maximum. Wheel names come from the stored `Y` name list; a vehicle without one (for example an MQTT-only vehicle) uses `fl`, `fr`, `rl`, `rr`. Keys are JSON::XS canonical (sorted).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Tpms"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/tpms/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetTpmsPrefixed
+      summary: TPMS from Y, else W
+      description: Same operation as `v1GetTpms`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Tpms"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/location/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetLocation
+      summary: Location from record L
+      description: |
+        Parses the first 14 fields of rendered `L` (`ApiHttpCore.pm:590-636`). Later L fields are ignored. No record yields `{}`.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Location"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/location/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetLocationPrefixed
+      summary: Location from record L
+      description: Same operation as `v1GetLocation`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Location"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/charge/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetCharge
+      summary: Charge from records S and D
+      description: |
+        Parses rendered `S` and a subset of `D` (`ApiHttpCore.pm:645-755`). S indices 13 and 14 are split off and not returned (`:671-672`). `carawake` is doors3 bit 0, not Perl's bit 1 (`:744`, SPEC §8.3). The charge body has no `alarmsounding`.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Charge"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutCharge
+      summary: Not implemented
+      description: |
+        `501` `Not yet implemented\n` (`ApiHttpCore.pm:760-766`). The handler does not check that the vehicle exists.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [not-implemented]
+      operationId: v1DeleteCharge
+      summary: Not implemented
+      description: "`501` `Not yet implemented\\n` (`ApiHttpCore.pm:770-776`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/charge/{vehicleid}:
+    get:
+      tags: [records]
+      operationId: v1GetChargePrefixed
+      summary: Charge from records S and D
+      description: Same operation as `v1GetCharge`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "200":
+          $ref: "#/components/responses/Charge"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutChargePrefixed
+      summary: Not implemented
+      description: Same operation as `v1PutCharge`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [not-implemented]
+      operationId: v1DeleteChargePrefixed
+      summary: Not implemented
+      description: Same operation as `v1DeleteCharge`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/lock/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetLock
+      summary: Not implemented
+      description: |
+        `501` (`ApiHttpCore.pm:783-789`). The sub is `http_request_api_locK_get` (`:784`). The `BEGIN` at `:783` takes a reference to `http_request_api_lock_get`, a different name, so Perl may not reach this body. SPEC §8.3 still requires this route to answer `501`.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutLock
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:793-799`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [not-implemented]
+      operationId: v1DeleteLock
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:803-809`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/lock/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetLockPrefixed
+      summary: Not implemented
+      description: Same operation as `v1GetLock`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutLockPrefixed
+      summary: Not implemented
+      description: Same operation as `v1PutLock`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [not-implemented]
+      operationId: v1DeleteLockPrefixed
+      summary: Not implemented
+      description: Same operation as `v1DeleteLock`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/valet/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetValet
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:816-822`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutValet
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:826-832`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [not-implemented]
+      operationId: v1DeleteValet
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:836-842`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/valet/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetValetPrefixed
+      summary: Not implemented
+      description: Same operation as `v1GetValet`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutValetPrefixed
+      summary: Not implemented
+      description: Same operation as `v1PutValet`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    delete:
+      tags: [not-implemented]
+      operationId: v1DeleteValetPrefixed
+      summary: Not implemented
+      description: Same operation as `v1DeleteValet`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/features/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetFeatures
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:849-855`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutFeatures
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:859-865`). The comment above the sub says `/api/feature/`, but the route key is `PUT:features`."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/features/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetFeaturesPrefixed
+      summary: Not implemented
+      description: Same operation as `v1GetFeatures`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutFeaturesPrefixed
+      summary: Not implemented
+      description: Same operation as `v1PutFeatures`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/parameters/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetParameters
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:872-878`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutParameters
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:882-888`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/parameters/{vehicleid}:
+    get:
+      tags: [not-implemented]
+      operationId: v1GetParametersPrefixed
+      summary: Not implemented
+      description: Same operation as `v1GetParameters`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    put:
+      tags: [not-implemented]
+      operationId: v1PutParametersPrefixed
+      summary: Not implemented
+      description: Same operation as `v1PutParameters`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/reset/{vehicleid}:
+    put:
+      tags: [not-implemented]
+      operationId: v1Reset
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:895-901`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/reset/{vehicleid}:
+    put:
+      tags: [not-implemented]
+      operationId: v1ResetPrefixed
+      summary: Not implemented
+      description: Same operation as `v1Reset`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/homelink/{vehicleid}:
+    put:
+      tags: [not-implemented]
+      operationId: v1Homelink
+      summary: Not implemented
+      description: "`501` (`ApiHttpCore.pm:908-914`)."
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/v1/homelink/{vehicleid}:
+    put:
+      tags: [not-implemented]
+      operationId: v1HomelinkPrefixed
+      summary: Not implemented
+      description: Same operation as `v1Homelink`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+      responses:
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /api/historical/{vehicleid}:
+    get:
+      tags: [history]
+      operationId: v1GetHistoricalSummary
+      summary: Historical summary
+      description: |
+        One row per record type (`ApiHttpCore.pm:940-950`, `DbDBI.pm:324-334`). `since` defaults to `1970-01-01` and the comparison is `h_timestamp > since` (`DbDBI.pm:328`, `:332`). `since` filters the rows before they are counted, so the counts and `first` and `last` cover only the rows after `since` (reversed 2026-12-17: Perl parity). There is no row cap on the summary. Notification records (type `*-Log-Notification`, data `<A|I|E>,<text>`; SPEC §7.3, §26.14) are rows like any other type, as in Perl, so they appear here and in the type route below.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+        - $ref: "#/components/parameters/since"
+      responses:
+        "200":
+          $ref: "#/components/responses/HistoricalSummary"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/historical/{vehicleid}:
+    get:
+      tags: [history]
+      operationId: v1GetHistoricalSummaryPrefixed
+      summary: Historical summary
+      description: Same operation as `v1GetHistoricalSummary`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+        - $ref: "#/components/parameters/since"
+      responses:
+        "200":
+          $ref: "#/components/responses/HistoricalSummary"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/historical/{vehicleid}/{type}:
+    get:
+      tags: [history]
+      operationId: v1GetHistoricalRecords
+      summary: Historical rows
+      description: |
+        Rows for one type, ordered by `h_timestamp`, `h_recordnumber` (`ApiHttpCore.pm:956-964`, `DbDBI.pm:311`). SPEC §7.5 says "`/api/historical` (v1) returns at most 10,000 rows per call. `since` is the only paging key, so more than 10,000 rows in the same second can be skipped." Perl returns every row (`ApiHttpCore.pm:921-968`). The next page uses `since` equal to the last returned `h_timestamp`. That key is exclusive (`DbDBI.pm:311`), so rows that share the last returned second and did not fit under the cap are skipped by the next page. Decision: paging is by `since` only, and this same-second edge is accepted and documented; there is no other cursor.
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+        - $ref: "#/components/parameters/recordType"
+        - $ref: "#/components/parameters/since"
+      responses:
+        "200":
+          $ref: "#/components/responses/HistoricalRecords"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/historical/{vehicleid}/{type}:
+    get:
+      tags: [history]
+      operationId: v1GetHistoricalRecordsPrefixed
+      summary: Historical rows
+      description: Same operation as `v1GetHistoricalRecords`, on the `/api/v1` prefix (SPEC §8.3).
+      parameters:
+        - $ref: "#/components/parameters/vehicleid"
+        - $ref: "#/components/parameters/recordType"
+        - $ref: "#/components/parameters/since"
+      responses:
+        "200":
+          $ref: "#/components/responses/HistoricalRecords"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+components:
+  securitySchemes:
+    v1Username:
+      type: apiKey
+      in: query
+      name: username
+      description: |
+        Account name. Paired with `v1Password`. SPEC §8.3 also accepts the same pair as form fields. Perl reads the query only (`ApiHttpCore.pm:1021`).
+    v1Password:
+      type: apiKey
+      in: query
+      name: password
+      description: |
+        Account password, or a legacy token. A legacy token's rights are its `permit` (`AuthDrupal.pm:92-97`). An account password has full rights (`AuthDrupal.pm:85-89`). A modern `ovk_` API key, a JWT, and the vehicle password are not accepted on v1 (SPEC §8.3, §9.2, §8.4).
+    v1Cookie:
+      type: apiKey
+      in: cookie
+      name: ovmsapisession
+      description: |
+        Session from `GET /api/cookie`. Lasts `http.v1_session_seconds` (default 300). `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when `http.public_url` is https or the request came over TLS, directly or through a trusted proxy's `X-Forwarded-Proto: https` (SPEC §8.3, §9.2). Tried before the query (`ApiHttpCore.pm:1013-1018`).
+  parameters:
+    vehicleid:
+      name: vehicleid
+      in: path
+      required: true
+      description: Vehicle id owned by the caller. Not owned is `Forbidden\n`.
+      schema:
+        type: string
+        description: Vehicle id segment. Compared as stored, upper case on v2 (DEFINITIONS.md).
+        examples: [DEMO]
+    token:
+      name: token
+      in: path
+      required: true
+      description: Legacy token value to delete. The stored form is the SHA-256 of this value (SPEC §8.3).
+      schema:
+        type: string
+        description: Token path segment.
+        examples: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
+    recordType:
+      name: type
+      in: path
+      required: true
+      description: History record type, for example `*-OVM-Utilisation`.
+      schema:
+        type: string
+        description: Record type segment.
+        examples: ["*-OVM-Utilisation"]
+    since:
+      name: since
+      in: query
+      required: false
+      description: |
+        Paging key. Omitted means `1970-01-01` (`DbDBI.pm:309`, `:328`). Rows with `h_timestamp` strictly greater than this value are returned (`:311`). Format `YYYY-MM-DD HH:MM:SS`, compared as text.
+      schema:
+        type: string
+        description: Exclusive lower bound on h_timestamp.
+        examples: ["1970-01-01"]
+    application:
+      name: application
+      in: query
+      required: false
+      description: Token label. Default `notspecified` (`ApiHttpCore.pm:185`). The same name is accepted as a form field.
+      schema:
+        type: string
+        description: Application name.
+        examples: ["ovms-x"]
+    purpose:
+      name: purpose
+      in: query
+      required: false
+      description: Token purpose. Default `notspecified` (`ApiHttpCore.pm:186`).
+      schema:
+        type: string
+        description: Purpose text.
+        examples: ["phone"]
+    permit:
+      name: permit
+      in: query
+      required: false
+      description: |
+        Comma-separated legacy permits. Default `auth` (`ApiHttpCore.pm:187`). `auth` can call the vehicle and record routes. `token.admin` or `admin` is required for `/api/token`.
+      schema:
+        type: string
+        description: Permit list.
+        examples: ["auth"]
+  headers:
+    Access-Control-Allow-Origin:
+      description: Kept as `*` on v1 (SPEC §8.3, `ApiHttpCore.pm:139`).
+      schema:
+        type: string
+        const: "*"
+        description: The single allowed origin value.
+    Cache-Control:
+      description: SPEC §14 requires `no-store` on API responses. Perl does not send it.
+      schema:
+        type: string
+        const: no-store
+        description: Cache directive.
+    Retry-After:
+      description: Seconds the client should wait. SPEC §8.3, §8.4 and §14 require the header and do not set the number.
+      schema:
+        type: integer
+        description: Delay in seconds. SPEC §8.3, §8.4 and §14 require the header and do not set this number.
+    Set-Cookie:
+      description: |
+        `ovmsapisession=<id>; HttpOnly; SameSite=Lax; Path=/`, and `Secure` when `http.public_url` is https or the request came over TLS, directly or through a trusted proxy's `X-Forwarded-Proto: https` (SPEC §8.3, §9.2). Perl sends only `ovmsapisession=<id>` (`ApiHttpCore.pm:139`).
+      schema:
+        type: string
+        description: Set-Cookie header value.
+        examples: ["ovmsapisession=6f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7; HttpOnly; SameSite=Lax; Path=/"]
+  responses:
+    LoginOk:
+      description: Session created. Body is exactly `Login ok\n`.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+        Set-Cookie:
+          $ref: "#/components/headers/Set-Cookie"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Login acknowledgement, including the newline.
+            const: "Login ok\n"
+    LogoutOk:
+      description: Session deleted. Body is exactly `Logout ok\n` (`ApiHttpCore.pm:155`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Logout acknowledgement, including the newline.
+            const: "Logout ok\n"
+    DisconnectOk:
+      description: |
+        Peer removed. Body is exactly `Disconnect OK\n` (`ApiHttpCore.pm:342`). `Content-Type` is `application/json` as in Perl, although the body is not JSON.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            type: string
+            description: Disconnect acknowledgement, including the newline.
+            const: "Disconnect OK\n"
+    AuthenticationFailed:
+      description: No cookie and no accepted password (`ApiHttpCore.pm:1046`). Body `Authentication failed\n`.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Authentication failure, including the newline.
+            const: "Authentication failed\n"
+    InsufficientRights:
+      description: The session is valid and lacks `token.admin` or `admin` (`ApiHttpCore.pm:1039`). Body `Insufficient rights\n`.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Rights failure, including the newline.
+            const: "Insufficient rights\n"
+    Forbidden:
+      description: The vehicle is not owned by the caller (`ApiHttpCore.pm:283`). Body `Forbidden\n`.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Ownership failure, including the newline.
+            const: "Forbidden\n"
+    TokenMissing:
+      description: "`DELETE` of `/api/token` with no token segment (`ApiHttpCore.pm:240`). Body `Token not specified\\n`."
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Missing token segment, including the newline.
+            const: "Token not specified\n"
+    NotImplemented:
+      description: "Body `Not yet implemented\\n`, `Content-Type: text/plain` (`ApiHttpCore.pm:765`)."
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Unimplemented route, including the newline.
+            const: "Not yet implemented\n"
+    TokenLimitReached:
+      description: |
+        The user already has `[limits] api_keys_per_user` API keys and tokens together (default 50; `0` = no limit; SPEC §14, owner, 2026-12-19). Body `Too many API keys. Delete unused keys first.\n`, `Content-Type: text/plain`. The v2 problem code is `limit_reached`. Perl had no limit.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        text/plain:
+          schema:
+            type: string
+            description: Limit message, including the newline.
+            const: "Too many API keys. Delete unused keys first.\n"
+    TooManyRequests:
+      description: |
+        Sent immediately, with `Retry-After` (SPEC §8.3, §8.4, §14), when a client address is over its allowance (start 120, +60 per minute, cap 240; `127.0.0.1` exempt). Perl waits 20 s and sends no body and no `Retry-After` (`ApiHttp.pm:150-156`). This response has no body.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+        Retry-After:
+          $ref: "#/components/headers/Retry-After"
+    Vehicles:
+      description: JSON array plus a newline (`ApiHttpCore.pm:267-268`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/VehicleList"
+    Vehicle:
+      description: JSON object plus a newline (`ApiHttpCore.pm:312-313`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Vehicle"
+          example:
+            m_msgage_s: 12
+            m_msgtime_s: "2026-12-12 10:00:00"
+            v_apps_connected: 1
+            v_btcs_connected: 0
+            v_first_peer: 1
+            v_net_connected: 1
+    Protocol:
+      description: JSON array plus a newline (`ApiHttpCore.pm:376-377`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ProtocolList"
+    Status:
+      description: JSON object plus a newline (`ApiHttpCore.pm:478-479`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Status"
+          example:
+            alarmsounding: 0
+            bt_open: 0
+            cac100: "180"
+            carawake: 1
+            carlocked: 8
+            caron: 128
+            chargestate: charging
+            charging: 16
+            charging_12v: 0
+            cooldown_active: "-1"
+            cp_dooropen: 4
+            estimatedrange: "180"
+            fl_dooropen: 1
+            fr_dooropen: 0
+            handbrake: 0
+            idealrange: "200"
+            idealrange_max: "250"
+            m_msgage_d: 12
+            m_msgage_s: 12
+            m_msgtime_d: "2026-12-12 10:00:00"
+            m_msgtime_s: "2026-12-12 10:00:00"
+            mode: standard
+            odometer: "100"
+            parkingtimer: "0"
+            pilotpresent: 8
+            soc: "80"
+            soh: "98"
+            speed: "0"
+            staleambient: "1"
+            staletemps: "1"
+            temperature_ambient: "21"
+            temperature_battery: "22"
+            temperature_cabin: "20"
+            temperature_charger: "24"
+            temperature_motor: "30"
+            temperature_pem: "25"
+            tripmeter: "10"
+            tr_open: 0
+            units: K
+            valetmode: 0
+            vehicle12v: "12.6"
+            vehicle12v_current: "0"
+            vehicle12v_ref: "12.8"
+    Tpms:
+      description: JSON object plus a newline (`ApiHttpCore.pm:581-582`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Tpms"
+          examples:
+            y:
+              summary: Rendered Y record
+              value:
+                m_msgtime_y: "2026-12-12 10:00:00"
+                m_msgage_y: 12
+                fl_pressure_kpa: "220.0"
+                fl_pressure: 31.90830230064603
+                fl_temperature: "30"
+                fl_health: "100"
+                fl_alert: "0"
+                fr_pressure_kpa: "230.0"
+                fr_pressure: 33.35867967794812
+                fr_temperature: "31"
+                stale_pressure: "1"
+                stale_temperature: "1"
+                stale_health: "-1"
+                stale_alert: "-1"
+                m_msgtime_w: "2026-12-12 10:00:00"
+                m_msgage_w: 12
+                staletpms: "1"
+            w:
+              summary: W fallback when Y is absent
+              value:
+                m_msgtime_w: "2026-12-12 10:00:00"
+                m_msgage_w: 12
+                fr_pressure: "33"
+                fr_temperature: "22"
+                rr_pressure: "33"
+                rr_temperature: "22"
+                fl_pressure: "33"
+                fl_temperature: "22"
+                rl_pressure: "33"
+                rl_temperature: "22"
+                staletpms: "1"
+    Location:
+      description: JSON object plus a newline (`ApiHttpCore.pm:636-637`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Location"
+          example:
+            altitude: "10"
+            direction: "90"
+            drivemode: a
+            energyrecd: "0.300"
+            energyused: "1.200"
+            gpslock: "1"
+            invefficiency: "0"
+            invpower: "0"
+            latitude: "22.300000"
+            longitude: "114.170000"
+            m_msgage_l: 12
+            m_msgtime_l: "2026-12-12 10:00:00"
+            power: "5.000"
+            speed: "30.0"
+            stalegps: "1"
+            tripmeter: "12"
+    Charge:
+      description: JSON object plus a newline (`ApiHttpCore.pm:754-755`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Charge"
+          example:
+            batt_capacity: "75"
+            batt_current: "20"
+            batt_range_speed: "60"
+            battvoltage: "380"
+            cac100: "180"
+            carawake: 1
+            caron: 128
+            charge_estimate: "0"
+            charge_etr_full: "60"
+            charge_etr_limit: "45"
+            charge_etr_range: "45"
+            charge_etr_soc: "60"
+            charge_kwh_grid: "1.2"
+            charge_kwh_grid_total: "10"
+            charge_limit_range: "160"
+            charge_limit_soc: "80"
+            chargeb4: "0"
+            chargecurrent: "10.5"
+            chargeduration: "0"
+            chargekwh: "15"
+            chargelimit: "32"
+            chargepower: "0"
+            chargepowerinput: "7.5"
+            chargerefficiency: "90"
+            chargestarttime: "0"
+            chargestate: charging
+            chargesubstate: "13"
+            chargetimerstale: "0"
+            chargetimermode: "0"
+            chargetype: "0"
+            charging: 16
+            charging_12v: 0
+            cooldown_active: "-1"
+            cooldown_tbattery: "0"
+            cooldown_timelimit: "0"
+            cp_dooropen: 4
+            estimatedrange: "180"
+            idealrange: "200"
+            idealrange_max: "250"
+            linevoltage: "240"
+            m_msgage_d: 12
+            m_msgage_s: 12
+            m_msgtime_d: "2026-12-12 10:00:00"
+            m_msgtime_s: "2026-12-12 10:00:00"
+            mode: standard
+            pilotpresent: 8
+            soc: "80"
+            soh: "98"
+            staleambient: "1"
+            staletemps: "1"
+            temperature_ambient: "21"
+            temperature_battery: "22"
+            temperature_cabin: "20"
+            temperature_charger: "24"
+            temperature_motor: "30"
+            temperature_pem: "25"
+            units: K
+            vehicle12v: "12.6"
+            vehicle12v_current: "0"
+            vehicle12v_ref: "12.8"
+    HistoricalSummary:
+      description: JSON array plus a newline (`ApiHttpCore.pm:967-968`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/HistoricalSummary"
+    HistoricalRecords:
+      description: JSON array plus a newline, at most 10,000 objects (`ApiHttpCore.pm:967-968`, SPEC §7.5).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/HistoricalRecords"
+    TokenList:
+      description: JSON array plus a newline. Tokens are masked (SPEC §8.3, `ApiHttpCore.pm:174`).
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TokenList"
+    TokenCreated:
+      description: "`201` JSON object plus a newline. This is the only response that contains the full token (`ApiHttpCore.pm:210-211`)."
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TokenCreated"
+    TokenDeleted:
+      description: JSON object plus a newline. `token` is the path segment, unmodified (`ApiHttpCore.pm:229-233`). It is not masked.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: "#/components/headers/Access-Control-Allow-Origin"
+        Cache-Control:
+          $ref: "#/components/headers/Cache-Control"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TokenDeleted"
+  schemas:
+    VehicleList:
+      type: array
+      description: Vehicles owned by the caller (`ApiHttpCore.pm:255-265`).
+      items:
+        $ref: "#/components/schemas/VehicleCounts"
+      examples:
+        - - id: DEMO
+            v_net_connected: 1
+            v_apps_connected: 0
+            v_btcs_connected: 0
+    VehicleCounts:
+      type: object
+      description: One vehicle in the list.
+      additionalProperties: false
+      required: [id, v_net_connected, v_apps_connected, v_btcs_connected]
+      properties:
+        id:
+          type: string
+          description: Vehicle id (`ApiHttpCore.pm:263`).
+          examples: [DEMO]
+        v_net_connected:
+          type: integer
+          description: Module sessions for this vehicle. Perl's `CarConnectionCount` (`ApiHttpCore.pm:259`). JSON integer.
+          examples: [1]
+        v_apps_connected:
+          type: integer
+          description: App peers, batch excluded. Perl's `AppConnectionCount` (`ApiHttpCore.pm:260`). SPEC §7.2 counts every non-batch interface.
+          examples: [0]
+        v_btcs_connected:
+          type: integer
+          description: Batch peers. Perl's `BatchConnectionCount` (`ApiHttpCore.pm:261`).
+          examples: [0]
+    Vehicle:
+      type: object
+      description: |
+        Peer counts plus the age of record S when S exists (`ApiHttpCore.pm:299-309`). Counts are always present.
+      additionalProperties: false
+      required: [v_net_connected, v_apps_connected, v_btcs_connected, v_first_peer]
+      properties:
+        v_net_connected:
+          type: integer
+          description: Module sessions (`ApiHttpCore.pm:299`).
+          examples: [1]
+        v_apps_connected:
+          type: integer
+          description: App peers after this call attaches (`ApiHttpCore.pm:300`).
+          examples: [1]
+        v_btcs_connected:
+          type: integer
+          description: Batch peers (`ApiHttpCore.pm:301`).
+          examples: [0]
+        v_first_peer:
+          type: integer
+          description: "`1` if the app count was 0 before this call, else `0` (`ApiHttpCore.pm:302`). JSON integer, not a string."
+          examples: [1]
+        m_msgtime_s:
+          type: string
+          description: Record S timestamp, `YYYY-MM-DD HH:MM:SS` UTC (`ApiHttpCore.pm:308`). Omitted when S is absent.
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_s:
+          type: integer
+          description: Seconds since `m_msgtime_s` (`ApiHttpCore.pm:309`). JSON integer.
+          examples: [12]
+    ProtocolList:
+      type: array
+      description: Rendered records for the vehicle (`ApiHttpCore.pm:365-374`).
+      items:
+        $ref: "#/components/schemas/ProtocolRecord"
+      examples:
+        - - m_msgtime: "2026-12-12 10:00:00"
+            m_paranoid: 0
+            m_ptoken: ""
+            m_code: S
+            m_msg: "80,K,240,10.5,charging,standard,200,180"
+    ProtocolRecord:
+      type: object
+      description: One stored record (SPEC §7.6, §8.3). `m_paranoid` is `1` for a paranoid record, else `0`, and `m_ptoken` is the token that record carries, else an empty string, as Perl copies the columns (`ApiHttpCore.pm:369`).
+      additionalProperties: false
+      required: [m_msgtime, m_paranoid, m_ptoken, m_code, m_msg]
+      properties:
+        m_msgtime:
+          type: string
+          description: When the record was stored, `YYYY-MM-DD HH:MM:SS` UTC.
+          examples: ["2026-12-12 10:00:00"]
+        m_paranoid:
+          type: integer
+          enum: [0, 1]
+          description: The paranoid flag of the stored record (`ApiHttpCore.pm:369`). JSON number.
+          examples: [0]
+        m_ptoken:
+          type: string
+          description: The paranoid token of the stored record, or empty (`ApiHttpCore.pm:369`).
+          examples: [""]
+        m_code:
+          type: string
+          description: Record code, one character, such as `S` or `D`.
+          examples: [S]
+        m_msg:
+          type: string
+          description: Rendered CSV for that code, without the code character.
+          examples: ["80,K"]
+    Status:
+      type: object
+      description: |
+        Fields from rendered S (`ApiHttpCore.pm:411-432`) and D (`:439-474`). All S and D text fields are JSON strings. Door fields are JSON integers. Absent when that record is missing.
+      additionalProperties: false
+      properties:
+        m_msgtime_s:
+          type: string
+          description: S timestamp (`ApiHttpCore.pm:421`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_s:
+          type: integer
+          description: Seconds since the S timestamp (`:422`).
+          examples: [12]
+        soc:
+          type: string
+          description: S index 0, metric `v.b.soc` (`:423`).
+          examples: ["80"]
+        units:
+          type: string
+          description: S index 1, stored as `v2.S.1`. The module's own `K` or `M` flag (SPEC §7.1, `:424`).
+          examples: ["K"]
+        idealrange:
+          type: string
+          description: S index 6, metric `v.b.range.ideal`, kilometres (`:425`).
+          examples: ["200"]
+        idealrange_max:
+          type: string
+          description: S index 29, metric `v.b.range.full` (`:426`).
+          examples: ["250"]
+        estimatedrange:
+          type: string
+          description: S index 7, metric `v.b.range.est` (`:427`).
+          examples: ["180"]
+        mode:
+          type: string
+          description: S index 5, metric `v.c.mode` (`:428`).
+          examples: ["standard"]
+        chargestate:
+          type: string
+          description: S index 4, metric `v.c.state` (`:429`).
+          examples: ["charging"]
+        cac100:
+          type: string
+          description: S index 18, metric `v.b.cac` (`:430`).
+          examples: ["180"]
+        soh:
+          type: string
+          description: S index 33, metric `v.b.soh` (`:431`).
+          examples: ["98"]
+        cooldown_active:
+          type: string
+          description: S index 23, metric `v.e.cooling`. Wire `0` means on and `-1` means off (`:432`).
+          examples: ["-1"]
+        m_msgtime_d:
+          type: string
+          description: D timestamp (`:444`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_d:
+          type: integer
+          description: Seconds since the D timestamp (`:445`).
+          examples: [12]
+        fl_dooropen:
+          type: integer
+          description: D doors1 bit `0x01`, metric `v.d.fl`. `1` or `0` (`:446`).
+          examples: [1]
+        fr_dooropen:
+          type: integer
+          description: D doors1 bit `0x02`, metric `v.d.fr`. `2` or `0` (`:447`).
+          examples: [0]
+        cp_dooropen:
+          type: integer
+          description: D doors1 bit `0x04`, metric `v.d.cp`. `4` or `0` (`:448`).
+          examples: [4]
+        pilotpresent:
+          type: integer
+          description: D doors1 bit `0x08`, metric `v.c.pilot`. `8` or `0` (`:449`).
+          examples: [8]
+        charging:
+          type: integer
+          description: D doors1 bit `0x10`, metric `v.c.charging`. `16` or `0` (`:450`).
+          examples: [16]
+        handbrake:
+          type: integer
+          description: D doors1 bit `0x40`, metric `v.e.handbrake`. `64` or `0` (`:451`).
+          examples: [0]
+        caron:
+          type: integer
+          description: D doors1 bit `0x80`, metric `v.e.on`. `128` or `0` (`:452`).
+          examples: [128]
+        carlocked:
+          type: integer
+          description: D doors2 bit `0x08`, metric `v.e.locked`. `8` or `0` (`:453`).
+          examples: [8]
+        valetmode:
+          type: integer
+          description: D doors2 bit `0x10`, metric `v.e.valet`. `16` or `0` (`:454`).
+          examples: [0]
+        bt_open:
+          type: integer
+          description: D doors2 bit `0x40`, metric `v.d.hood`. `64` or `0` (`:455`).
+          examples: [0]
+        tr_open:
+          type: integer
+          description: D doors2 bit `0x80`, metric `v.d.trunk`. `128` or `0` (`:456`).
+          examples: [0]
+        temperature_pem:
+          type: string
+          description: D index 3, metric `v.i.temp`, degrees C (`:457`).
+          examples: ["25"]
+        temperature_motor:
+          type: string
+          description: D index 4, metric `v.m.temp` (`:458`).
+          examples: ["30"]
+        temperature_battery:
+          type: string
+          description: D index 5, metric `v.b.temp` (`:459`).
+          examples: ["22"]
+        temperature_charger:
+          type: string
+          description: D index 18, metric `v.c.temp` (`:460`).
+          examples: ["24"]
+        temperature_cabin:
+          type: string
+          description: D index 20, metric `v.e.cabintemp` (`:461`).
+          examples: ["20"]
+        tripmeter:
+          type: string
+          description: D index 6, metric `v.p.trip`, tenths of a kilometre, still the tenths text (`:462`).
+          examples: ["10"]
+        odometer:
+          type: string
+          description: D index 7, metric `v.p.odometer`, tenths of a kilometre (`:463`).
+          examples: ["100"]
+        speed:
+          type: string
+          description: D index 8, metric `v.p.speed`. The firmware sends km/h here (`v2.cpp:1852`, `:464`).
+          examples: ["0"]
+        parkingtimer:
+          type: string
+          description: D index 9, metric `v.e.parktime`, seconds (`:465`).
+          examples: ["0"]
+        temperature_ambient:
+          type: string
+          description: D index 10, metric `v.e.temp` (`:466`).
+          examples: ["21"]
+        carawake:
+          type: integer
+          description: |
+            D doors3 bit `0x01`, metric `v.e.awake`. `1` or `0`. SPEC §8.3 corrects Perl's `doors3 & 0b00000010` (`ApiHttpCore.pm:467`), which is `v.e.cooling`.
+          examples: [1]
+        staletemps:
+          type: string
+          description: D index 12, `v2.D.12`. `0` when all six temperatures are stale, else `1` (`:468`).
+          examples: ["1"]
+        staleambient:
+          type: string
+          description: D index 13, `v2.D.13`. `0` when ambient is stale, else `1` (`:469`).
+          examples: ["1"]
+        charging_12v:
+          type: integer
+          description: D doors5 bit `0x10`, metric `v.e.charging12v`. `16` or `0` (`:470`).
+          examples: [0]
+        vehicle12v:
+          type: string
+          description: D index 14, metric `v.b.12v.voltage` (`:471`).
+          examples: ["12.6"]
+        vehicle12v_ref:
+          type: string
+          description: D index 16, metric `v.b.12v.voltage.ref` (`:472`).
+          examples: ["12.8"]
+        vehicle12v_current:
+          type: string
+          description: D index 19, metric `v.b.12v.current` (`:473`).
+          examples: ["0"]
+        alarmsounding:
+          type: integer
+          description: |
+            D doors4 bit `0x02`, metric `v.e.alarm`. `2` or `0`. SPEC §8.3 corrects Perl's `doors4 & 0b00000100` (`ApiHttpCore.pm:474`), which the firmware never sets (`v2.cpp:102`).
+          examples: [0]
+    Location:
+      type: object
+      description: First 14 fields of rendered L, as JSON strings (`ApiHttpCore.pm:615-633`).
+      additionalProperties: false
+      properties:
+        m_msgtime_l:
+          type: string
+          description: L timestamp (`:618`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_l:
+          type: integer
+          description: Seconds since the L timestamp (`:619`).
+          examples: [12]
+        latitude:
+          type: string
+          description: L index 0, metric `v.p.latitude` (`:620`).
+          examples: ["22.300000"]
+        longitude:
+          type: string
+          description: L index 1, metric `v.p.longitude` (`:621`).
+          examples: ["114.170000"]
+        direction:
+          type: string
+          description: L index 2, metric `v.p.direction` (`:622`).
+          examples: ["90"]
+        altitude:
+          type: string
+          description: L index 3, metric `v.p.altitude`, metres (`:623`).
+          examples: ["10"]
+        gpslock:
+          type: string
+          description: L index 4, metric `v.p.gpslock`, wire `1` or `0` (`:624`).
+          examples: ["1"]
+        stalegps:
+          type: string
+          description: L index 5, metric `v.p.gpsstale`. Wire `0` means stale and `1` means fresh (`:625`).
+          examples: ["1"]
+        speed:
+          type: string
+          description: L index 6, metric `v.p.speed`, km/h after rendering (`:626`).
+          examples: ["30.0"]
+        tripmeter:
+          type: string
+          description: L index 7, metric `v.p.trip`, tenths of a kilometre (`:627`).
+          examples: ["12"]
+        drivemode:
+          type: string
+          description: L index 8, metric `v.e.drivemode`, hexadecimal (`:628`).
+          examples: ["a"]
+        power:
+          type: string
+          description: L index 9, metric `v.b.power`, kW (`:629`).
+          examples: ["5.000"]
+        energyused:
+          type: string
+          description: L index 10, metric `v.b.energy.used` (`:630`).
+          examples: ["1.200"]
+        energyrecd:
+          type: string
+          description: L index 11, metric `v.b.energy.recd` (`:631`).
+          examples: ["0.300"]
+        invpower:
+          type: string
+          description: L index 12, metric `v.i.power` (`:632`).
+          examples: ["0"]
+        invefficiency:
+          type: string
+          description: L index 13, metric `v.i.efficiency` (`:633`).
+          examples: ["0"]
+    Charge:
+      type: object
+      description: |
+        S fields as JSON strings (`ApiHttpCore.pm:681-720`) and a D subset (`:734-750`). S indices 13 and 14 are not included.
+      additionalProperties: false
+      properties:
+        m_msgtime_s:
+          type: string
+          description: S timestamp (`:681`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_s:
+          type: integer
+          description: Seconds since the S timestamp (`:682`).
+          examples: [12]
+        linevoltage:
+          type: string
+          description: S index 2, metric `v.c.voltage` (`:683`).
+          examples: ["240"]
+        battvoltage:
+          type: string
+          description: S index 32, metric `v.b.voltage` (`:684`).
+          examples: ["380"]
+        chargecurrent:
+          type: string
+          description: S index 3, metric `v.c.current` (`:685`).
+          examples: ["10.5"]
+        chargepower:
+          type: string
+          description: S index 31, `v2.S.31`, derived from `v.b.power` when charging (`ApiHttpCore.pm:670-678`, `:685`).
+          examples: ["0"]
+        chargepowerinput:
+          type: string
+          description: S index 34, metric `v.c.power` (`ApiHttpCore.pm:670-678`, `:686`).
+          examples: ["7.5"]
+        chargerefficiency:
+          type: string
+          description: S index 35, metric `v.c.efficiency` (`:688`).
+          examples: ["90"]
+        chargetype:
+          type: string
+          description: S index 30, `v2.S.30`. The firmware sends `0` (`:689`).
+          examples: ["0"]
+        chargestate:
+          type: string
+          description: S index 4, metric `v.c.state` (`:690`).
+          examples: ["charging"]
+        soc:
+          type: string
+          description: S index 0, metric `v.b.soc` (`:691`).
+          examples: ["80"]
+        units:
+          type: string
+          description: S index 1, stored as `v2.S.1`, the module's own `K` or `M` flag (`:692`).
+          examples: ["K"]
+        idealrange:
+          type: string
+          description: S index 6, metric `v.b.range.ideal` (`:693`).
+          examples: ["200"]
+        estimatedrange:
+          type: string
+          description: S index 7, metric `v.b.range.est` (`:694`).
+          examples: ["180"]
+        mode:
+          type: string
+          description: S index 5, metric `v.c.mode` (`:695`).
+          examples: ["standard"]
+        chargelimit:
+          type: string
+          description: S index 8, metric `v.c.climit` (`:696`).
+          examples: ["32"]
+        chargeduration:
+          type: string
+          description: S index 9, metric `v.c.time`, seconds (`:697`).
+          examples: ["0"]
+        chargeb4:
+          type: string
+          description: S index 10, `v2.S.10`. The firmware sends `0` (`:698`).
+          examples: ["0"]
+        chargekwh:
+          type: string
+          description: S index 11, metric `v.c.kwh`, tenths text (`:699`).
+          examples: ["15"]
+        chargesubstate:
+          type: string
+          description: S index 12, metric `v.c.substate`, the integer key as text (`:700`).
+          examples: ["13"]
+        chargetimermode:
+          type: string
+          description: S index 15, metric `v.c.timermode`, wire `1` or `0` (`:701`).
+          examples: ["0"]
+        chargestarttime:
+          type: string
+          description: S index 16, metric `v.c.timerstart` (`:702`).
+          examples: ["0"]
+        chargetimerstale:
+          type: string
+          description: S index 17, `v2.S.17`. The firmware sends `0` (`:703`).
+          examples: ["0"]
+        cac100:
+          type: string
+          description: S index 18, metric `v.b.cac` (`:704`).
+          examples: ["180"]
+        soh:
+          type: string
+          description: S index 33, metric `v.b.soh` (`:705`).
+          examples: ["98"]
+        charge_etr_full:
+          type: string
+          description: S index 19, metric `v.c.duration.full`, minutes (`:706`).
+          examples: ["60"]
+        charge_etr_limit:
+          type: string
+          description: S index 20, `v2.S.20`, derived from `v.c.duration.range` and `v.c.duration.soc` (`:707`).
+          examples: ["45"]
+        charge_limit_range:
+          type: string
+          description: S index 21, metric `v.c.limit.range`, kilometres (`:708`).
+          examples: ["160"]
+        charge_limit_soc:
+          type: string
+          description: S index 22, metric `v.c.limit.soc` (`:709`).
+          examples: ["80"]
+        cooldown_active:
+          type: string
+          description: S index 23, metric `v.e.cooling`, `0` or `-1` (`:710`).
+          examples: ["-1"]
+        cooldown_tbattery:
+          type: string
+          description: S index 24, `v2.S.24`. The firmware sends `0` (`:711`).
+          examples: ["0"]
+        cooldown_timelimit:
+          type: string
+          description: S index 25, `v2.S.25`. The firmware sends `0` (`:712`).
+          examples: ["0"]
+        charge_estimate:
+          type: string
+          description: S index 26, `v2.S.26`. The firmware sends `0` (`:713`).
+          examples: ["0"]
+        charge_etr_range:
+          type: string
+          description: S index 27, metric `v.c.duration.range` (`:714`).
+          examples: ["45"]
+        charge_etr_soc:
+          type: string
+          description: S index 28, metric `v.c.duration.soc` (`:715`).
+          examples: ["60"]
+        idealrange_max:
+          type: string
+          description: S index 29, metric `v.b.range.full` (`:716`).
+          examples: ["250"]
+        batt_current:
+          type: string
+          description: S index 36, metric `v.b.current` (`:717`).
+          examples: ["20"]
+        batt_range_speed:
+          type: string
+          description: S index 37, metric `v.b.range.speed`, km/h (`:718`).
+          examples: ["60"]
+        charge_kwh_grid:
+          type: string
+          description: S index 38, metric `v.c.kwh.grid` (`:719`).
+          examples: ["1.2"]
+        charge_kwh_grid_total:
+          type: string
+          description: S index 39, metric `v.c.kwh.grid.total` (`:720`).
+          examples: ["10"]
+        batt_capacity:
+          type: string
+          description: S index 40, metric `v.b.capacity` (`:720`). S index 41 is not copied.
+          examples: ["75"]
+        m_msgtime_d:
+          type: string
+          description: D timestamp (`:732`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_d:
+          type: integer
+          description: Seconds since the D timestamp (`:733`).
+          examples: [12]
+        cp_dooropen:
+          type: integer
+          description: D doors1 bit `0x04`, metric `v.d.cp`. `4` or `0` (`:734`).
+          examples: [4]
+        pilotpresent:
+          type: integer
+          description: D doors1 bit `0x08`, metric `v.c.pilot`. `8` or `0` (`:735`).
+          examples: [8]
+        charging:
+          type: integer
+          description: D doors1 bit `0x10`, metric `v.c.charging`. `16` or `0` (`:736`).
+          examples: [16]
+        caron:
+          type: integer
+          description: D doors1 bit `0x80`, metric `v.e.on`. `128` or `0` (`:737`).
+          examples: [128]
+        temperature_pem:
+          type: string
+          description: D index 3, metric `v.i.temp` (`:738`).
+          examples: ["25"]
+        temperature_motor:
+          type: string
+          description: D index 4, metric `v.m.temp` (`:739`).
+          examples: ["30"]
+        temperature_battery:
+          type: string
+          description: D index 5, metric `v.b.temp` (`:740`).
+          examples: ["22"]
+        temperature_charger:
+          type: string
+          description: D index 18, metric `v.c.temp` (`:741`).
+          examples: ["24"]
+        temperature_ambient:
+          type: string
+          description: D index 10, metric `v.e.temp` (`:742`).
+          examples: ["21"]
+        temperature_cabin:
+          type: string
+          description: D index 20, metric `v.e.cabintemp` (`:743`).
+          examples: ["20"]
+        carawake:
+          type: integer
+          description: |
+            D doors3 bit `0x01`, metric `v.e.awake`. `1` or `0`. SPEC §8.3 corrects Perl's bit 1 test at `ApiHttpCore.pm:744`.
+          examples: [1]
+        staletemps:
+          type: string
+          description: D index 12, `v2.D.12` (`:745`).
+          examples: ["1"]
+        staleambient:
+          type: string
+          description: D index 13, `v2.D.13` (`:746`).
+          examples: ["1"]
+        charging_12v:
+          type: integer
+          description: D doors5 bit `0x10`, metric `v.e.charging12v`. `16` or `0` (`:747`).
+          examples: [0]
+        vehicle12v:
+          type: string
+          description: D index 14, metric `v.b.12v.voltage` (`:748`).
+          examples: ["12.6"]
+        vehicle12v_ref:
+          type: string
+          description: D index 16, metric `v.b.12v.voltage.ref` (`:749`).
+          examples: ["12.8"]
+        vehicle12v_current:
+          type: string
+          description: D index 19, metric `v.b.12v.current` (`:750`).
+          examples: ["0"]
+    Tpms:
+      description: |
+        Y form, W fallback, or `{}` when neither record exists (`ApiHttpCore.pm:502-582`).
+      oneOf:
+        - $ref: "#/components/schemas/TpmsY"
+        - $ref: "#/components/schemas/TpmsW"
+        - $ref: "#/components/schemas/TpmsEmpty"
+    TpmsY:
+      type: object
+      description: |
+        Rendered Y (`ApiHttpCore.pm:507-551`). Extra properties are one field per lowercased wheel name (default names `fl,fr,rl,rr` when the vehicle has no stored name list). `<name>_pressure_kpa`, `<name>_temperature`, `<name>_health` and `<name>_alert` are JSON strings. `<name>_pressure` is a JSON number, kPa times `0.14503773773020923` (`:537`).
+      additionalProperties: true
+      required: [m_msgtime_y, m_msgage_y, stale_pressure, stale_temperature, stale_health, stale_alert, m_msgtime_w, m_msgage_w, staletpms]
+      properties:
+        m_msgtime_y:
+          type: string
+          description: Y timestamp (`:517`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_y:
+          type: integer
+          description: Seconds since the Y timestamp (`:518`).
+          examples: [12]
+        stale_pressure:
+          type: string
+          description: Y pressure validity, `-1`, `0` or `1` (`:543`). JSON string.
+          examples: ["1"]
+        stale_temperature:
+          type: string
+          description: Y temperature validity (`:544`).
+          examples: ["1"]
+        stale_health:
+          type: string
+          description: Y health validity (`:545`).
+          examples: ["-1"]
+        stale_alert:
+          type: string
+          description: Y alert validity (`:546`).
+          examples: ["-1"]
+        m_msgtime_w:
+          type: string
+          description: Copied from the Y timestamp for old clients (`:549`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_w:
+          type: integer
+          description: Seconds since that timestamp (`:550`).
+          examples: [12]
+        staletpms:
+          type: string
+          description: |
+            The numeric maximum of the four stale strings (`:551`). `max` is not defined in this Perl file. JSON string.
+          examples: ["1"]
+        fl_pressure_kpa:
+          type: string
+          description: Example wheel. Metric `v.tp.fl.p` rendered as kPa (`:536`).
+          examples: ["220.0"]
+        fl_pressure:
+          type: number
+          description: "`fl_pressure_kpa` times `0.14503773773020923` (`:537`). Other wheel names follow the same pattern."
+          examples: [31.90830230064603]
+        fl_temperature:
+          type: string
+          description: Wheel temperature string (`:538`).
+          examples: ["30"]
+        fl_health:
+          type: string
+          description: Wheel health string (`:539`).
+          examples: ["100"]
+        fl_alert:
+          type: string
+          description: Wheel alert string (`:540`).
+          examples: ["0"]
+    TpmsW:
+      type: object
+      description: |
+        W fallback when Y is absent (`ApiHttpCore.pm:565-577`). Pressures and temperatures are the raw psi and °C strings. No kPa conversion.
+      additionalProperties: false
+      required: [m_msgtime_w, m_msgage_w, fr_pressure, fr_temperature, rr_pressure, rr_temperature, fl_pressure, fl_temperature, rl_pressure, rl_temperature, staletpms]
+      properties:
+        m_msgtime_w:
+          type: string
+          description: W timestamp (`:567`).
+          examples: ["2026-12-12 10:00:00"]
+        m_msgage_w:
+          type: integer
+          description: Seconds since the W timestamp (`:568`).
+          examples: [12]
+        fr_pressure:
+          type: string
+          description: W index 0, metric `v.tp.fr.p` (`:569`).
+          examples: ["33"]
+        fr_temperature:
+          type: string
+          description: W index 1, metric `v.tp.fr.t` (`:570`).
+          examples: ["22"]
+        rr_pressure:
+          type: string
+          description: W index 2, metric `v.tp.rr.p` (`:571`).
+          examples: ["33"]
+        rr_temperature:
+          type: string
+          description: W index 3, metric `v.tp.rr.t` (`:572`).
+          examples: ["22"]
+        fl_pressure:
+          type: string
+          description: W index 4, metric `v.tp.fl.p` (`:573`).
+          examples: ["33"]
+        fl_temperature:
+          type: string
+          description: W index 5, metric `v.tp.fl.t` (`:574`).
+          examples: ["22"]
+        rl_pressure:
+          type: string
+          description: W index 6, metric `v.tp.rl.p` (`:575`).
+          examples: ["33"]
+        rl_temperature:
+          type: string
+          description: W index 7, metric `v.tp.rl.t` (`:576`).
+          examples: ["22"]
+        staletpms:
+          type: string
+          description: W index 8, `v2.W.8` (`:577`). JSON string.
+          examples: ["1"]
+    TpmsEmpty:
+      type: object
+      description: Neither Y nor W is stored (`ApiHttpCore.pm:581`).
+      additionalProperties: false
+      maxProperties: 0
+    HistoricalSummary:
+      type: array
+      description: |
+        Grouped history (`DbDBI.pm:330-333`). `distinctrecs` and `totalrecs` are JSON numbers and `totalsize` is a JSON string, as the golden corpus shows for Perl (reversed 2026-12-17: Perl parity).
+      items:
+        $ref: "#/components/schemas/HistoricalSummaryRow"
+      examples:
+        - - h_recordtype: "*-OVM-Utilisation"
+            distinctrecs: 2
+            totalrecs: 2
+            totalsize: "40"
+            first: "2026-12-01 00:00:00"
+            last: "2026-12-12 00:00:00"
+    HistoricalSummaryRow:
+      type: object
+      description: One record type (`ApiHttpCore.pm:946-949`).
+      additionalProperties: false
+      required: [h_recordtype, distinctrecs, totalrecs, totalsize, first, last]
+      properties:
+        h_recordtype:
+          type: string
+          description: History type.
+          examples: ["*-OVM-Utilisation"]
+        distinctrecs:
+          type: integer
+          description: "`COUNT(DISTINCT h_recordnumber)` over the rows after `since` (`DbDBI.pm:330`). JSON number. Not equal to `totalrecs` in general."
+          examples: [2]
+        totalrecs:
+          type: integer
+          description: "`COUNT(*)` over the rows after `since` (`DbDBI.pm:330`). JSON number."
+          examples: [2]
+        totalsize:
+          type: string
+          description: "`SUM(LENGTH(type)+LENGTH(data)+LENGTH(vehicleid)+20)` in bytes over the rows after `since` (`DbDBI.pm:331`). JSON string, as DBI returns a `SUM`."
+          examples: ["40"]
+        first:
+          type: string
+          description: "`MIN(h_timestamp)` (`DbDBI.pm:331`)."
+          examples: ["2026-12-01 00:00:00"]
+        last:
+          type: string
+          description: "`MAX(h_timestamp)` (`DbDBI.pm:331`). Use this as the next `since` when paging records."
+          examples: ["2026-12-12 00:00:00"]
+    HistoricalRecords:
+      type: array
+      description: At most 10,000 rows (SPEC §7.5).
+      maxItems: 10000
+      items:
+        $ref: "#/components/schemas/HistoricalRecord"
+      examples:
+        - - h_timestamp: "2026-12-12 00:00:00"
+            h_recordnumber: 1
+            h_data: "2026-12-12,12"
+    HistoricalRecord:
+      type: object
+      description: One history row (`ApiHttpCore.pm:959-962`). `h_recordnumber` is a JSON number, as Perl sends it (golden corpus).
+      additionalProperties: false
+      required: [h_timestamp, h_recordnumber, h_data]
+      properties:
+        h_timestamp:
+          type: string
+          description: "`YYYY-MM-DD HH:MM:SS` (`ovms_server.sql:116`)."
+          examples: ["2026-12-12 00:00:00"]
+        h_recordnumber:
+          type: integer
+          description: Record number (`ovms_server.sql:118`). JSON number.
+          examples: [1]
+        h_data:
+          type: string
+          description: Record payload (`ovms_server.sql:119`).
+          examples: ["2026-12-12,12"]
+    TokenRequest:
+      type: object
+      description: The fields of `POST /api/token` in a form or multipart body. All are optional text.
+      properties:
+        application:
+          type: string
+          description: Token label. Default `notspecified`.
+        purpose:
+          type: string
+          description: Token purpose. Default `notspecified`.
+        permit:
+          type: string
+          description: Legacy permit text, any text. Default `auth`.
+    TokenList:
+      type: array
+      description: The caller's tokens (`ApiHttpCore.pm:169-174`). `token` is masked.
+      items:
+        $ref: "#/components/schemas/TokenListed"
+      examples:
+        - - owner: demo
+            token: "****cdef"
+            application: ovms-x
+            purpose: phone
+            permit: auth
+            created: "2026-12-12 09:00:00"
+            refreshed: "2026-12-12 09:00:00"
+            lastused: "2026-12-12 09:00:00"
+    TokenListed:
+      type: object
+      description: One stored token. Times are the insert values. Perl never updates them (D §1.5).
+      additionalProperties: false
+      required: [owner, token, application, purpose, permit, created, refreshed, lastused]
+      properties:
+        owner:
+          type: string
+          description: Account name.
+          examples: [demo]
+        token:
+          type: string
+          description: "`****` plus the last 4 characters of the token (SPEC §8.3). Not the stored hash and not the full secret."
+          examples: ["****cdef"]
+        application:
+          type: string
+          description: Application label.
+          examples: ["ovms-x"]
+        purpose:
+          type: string
+          description: Purpose label.
+          examples: ["phone"]
+        permit:
+          type: string
+          description: Legacy permit list.
+          examples: ["auth"]
+        created:
+          type: string
+          description: Insert time, `YYYY-MM-DD HH:MM:SS`.
+          examples: ["2026-12-12 09:00:00"]
+        refreshed:
+          type: string
+          description: Set at insert, not refreshed afterwards.
+          examples: ["2026-12-12 09:00:00"]
+        lastused:
+          type: string
+          description: Set at insert. Perl does not update it on use (D §1.5).
+          examples: ["2026-12-12 09:00:00"]
+    TokenCreated:
+      type: object
+      description: The created token (`ApiHttpCore.pm:203-208`). This object contains the only full token.
+      additionalProperties: false
+      required: [application, owner, permit, purpose, token]
+      properties:
+        application:
+          type: string
+          description: Application label, or `notspecified`.
+          examples: ["ovms-x"]
+        owner:
+          type: string
+          description: Account name.
+          examples: [demo]
+        permit:
+          type: string
+          description: Permit list, or `auth`.
+          examples: ["auth"]
+        purpose:
+          type: string
+          description: Purpose, or `notspecified`.
+          examples: ["phone"]
+        token:
+          type: string
+          description: |
+            64 hexadecimal characters, `sha256_hex` of 512 random bytes (`ApiHttpCore.pm:199`). Shown once. Stored as SHA-256 only (SPEC §8.3).
+          examples: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
+    TokenDeleted:
+      type: object
+      description: Delete acknowledgement (`ApiHttpCore.pm:229-230`). The `token` is the path segment as sent.
+      additionalProperties: false
+      required: [owner, token]
+      properties:
+        owner:
+          type: string
+          description: Account name.
+          examples: [demo]
+        token:
+          type: string
+          description: The path segment exactly as the client sent it (`ApiHttpCore.pm:230`). Not masked.
+          examples: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
