@@ -5053,8 +5053,9 @@ fn login_problem(err: AuthError) -> Problem
   }
 
 /// Maps an auth error in an operation context: scope, disabled account,
-/// or the reauth requirement (SPEC §8.4).
-fn decide_problem(err: AuthError, operation: &str) -> Problem
+/// or the reauth requirement (SPEC §8.4). The MCP entry reuses it for its
+/// own `mcp.post` decision (SPEC §32 M3).
+pub(crate) fn decide_problem(err: AuthError, operation: &str) -> Problem
   {
   match err
     {

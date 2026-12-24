@@ -611,6 +611,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
   - A `403` for insufficient permission carries `error="insufficient_scope"`.
   - A token in the query string is never accepted.
 - **Rate limits** answer `429` with `Retry-After`.
+- **MCP.** `mcp.post` (`POST /api/v2/mcp`) is REST only and takes an API key with `read`. It is the one operation that refuses a JWT and ignores the session cookie. Section 32 has the rules.
 - **Interactive-only operations.** `auth.reauth`, `me.update`, `me.delete`, `me.password.set`, `vehicle.password.set`, `me.totp.*` except `get`, `me.passkeys.create`, `me.passkeys.delete`, `me.identities.delete`, `me.keys.create`, `me.keys.delete`, `me.sessions.delete`, `me.sessions.deleteOthers` and `vehicle.grants.create` refuse API keys with `403` and code `forbidden`. A leaked key cannot mint keys or change credentials.
 - **Recent re-authentication.** `me.password.set`, an email change through `me.update`, `me.totp.setup`, `me.totp.confirm`, `me.passkeys.create`, `me.passkeys.delete`, `me.identities.delete`, `me.keys.create`, `me.delete` and `vehicle.password.set` (ten operations besides `auth.reauth`) also need a credential check made within the last 10 minutes (section 9.2). When it is too old the answer is `403` with code `reauth_required`. The client calls `auth.reauth` and repeats the request.
 - **Forced password change.** While `must_change_password` is set, only `me.get`, `me.password.set`, `auth.logout` and `auth.refresh` work. Everything else answers `403` `password_change_required`.
@@ -706,6 +707,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 | Module summaries (section 8.6) | `vehicle.summaries.list` (`GET /api/v2/vehicles/{vehicle_id}/summaries`), `vehicle.summaries.upload` (`POST` the same path), `vehicle.summary.get` (`GET …/summaries/{summary_id}`) and `vehicle.summary.delete` (`DELETE` the same path) |
 | Live | `vehicle.metrics.list` S (items `{name, value, updated, stale}`, optional `prefix`; `source` is shown to admins only), `vehicle.apps.list` S (per app peer: interface, `kind` (`app` or `web`), client name and version when known, `user_agent` for a WebSocket, remote address, `connected_at`, `last_message_at`, and `current` over a WebSocket; newest `connected_at` first; owner and admin; section 7.2), `vehicle.notifications.list` S (with a history backend it reads the `*-Log-Notification` records newest first; `q`, `type`, `limit`, `cursor`; section 26.14) |
 | Commands | `vehicle.commands.create` (query parameter `monitor`, WebSocket only), `vehicle.command.get` S, `vehicle.commands.list` |
+| MCP (REST only; section 32) | `mcp.post` (`POST /api/v2/mcp`: one JSON-RPC 2.0 message of the Model Context Protocol; API key with `read`; the action tools need `command` too). Not callable over WebSocket and not subscribable |
 | History | `vehicle.history.summary`, `vehicle.history.list` (`type`, `from`, `to`, cursor) |
 | Push | `vehicle.push.list` (rows carry `last_used_at` and `last_error`, section 11), `vehicle.push.create` (email; the vehicle's user and admin; the new target is unverified until confirmed, section 11), `vehicle.push.resend` (`POST …/push/{push_id}/resend`: sends the confirmation mail again), `push.email.verify` (REST only, no credential: `POST /api/v2/push/email/verify`, body `{token}`, answers `204`), `vehicle.push.delete` (a target of any type; the vehicle's user and admin), `vehicle.notify.send` |
 | Admin | `users.list` (returns each user's `moderator` and `support` flags), `users.create` (may include `password_hash`, a `$S$` hash, for an import; may set the flags `moderator` and `support`), `user.get` (returns the flags), `user.update` (may set the flags; only an admin changes them, section 9.1), `user.delete` (full cascade, section 9.1), `admin.vehicles.list`, `user.keys.list`, `user.keys.delete`, `user.sessions.list`, `user.sessions.delete` (admin; the revocation of `me.sessions.delete`, section 9.2), `user.totp.reset` (`DELETE /api/v2/users/{username}/totp`: clears a user's TOTP, section 9.2). `users.list` takes `q` (case-insensitive substring over username, email and the ids and names of the user's vehicles) and `admin.vehicles.list` takes `q` (over vehicle id, name, phone, and the owner's username and email); both answer `total`, the number of rows that match `q` and the filters, over all pages and independent of the page. Both are paged on the server (owner, 2026-12-19): `limit` (1–1000, default 100, unchanged), `cursor`, and `offset` (integer, 0 or more) so the UI can jump to page N. `offset` and `cursor` together are `400` `validation`. `users.list` also takes `filter` (`admin`, `disabled`, `no_email`; absent = all), `sort` (`username` default, `email`, `created`, `last_login`) and `order` (`asc` default, `desc`). `admin.vehicles.list` also takes `username` (that user's vehicles), `status` (`online`, `offline`, `disabled`; absent = all), `sort` (`id` default, `name`, `owner`, `last_seen`) and `order`. Sort and filter run on the server, and ties break on username or vehicle id. `me.keys.create` answers `409` `limit_reached` at the API key limit (section 14) |
@@ -715,6 +717,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 - **Discussion operations** (`forum.*`, `support.*`, `discuss.preview`, `files.*`) take a sign-in session or a JWT, except `support.*`, which take the session cookie only: a bearer JWT gets `403` `forbidden` (section 30, F8); an API key gets `403` `forbidden` on all of them, except the three feeds, which ignore every credential. Only the anonymous reads named in the Forum row work with no credential.
 - A user reaches their own vehicles. An admin reaches all vehicles.
 - API keys carry permissions from this set: `read`, `command`, `vehicle`, `push`, `admin`, `mqtt`, `v2`. The permissions are independent: `admin` does not imply any other. A key's effective permissions are the intersection of its own permissions and its owner's current rights, so a demoted owner's `admin` key loses `admin` at once. The registry enforces this, not only the HTTP layer (section 30, D5, D6): an operation with no permission mapping refuses every API key (`403` `forbidden`); an admin's key reaches another user's vehicle only with the `admin` permission, whatever its other permissions; and an API key never uses a grant (`grant_user` refuses a key). A test covers every operation in `ops.rs`, so a new operation must be mapped or listed as interactive-only.
+- `mcp.post` needs `read`. The action tools it offers need `command` as well (section 32). It does not call the kernel or the stores itself: every tool runs an existing operation with the key's own rights, so the rules above apply to each tool call.
 - Every request checks the in-memory disabled and revoked sets. Claims inside a JWT are not enough on their own.
 - A user also reaches a vehicle that another user has granted to them, within the grant (below).
 - An admin reaches the vehicle of a disabled owner. The registry and the HTTP handlers agree on this.
@@ -1156,6 +1159,11 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
 - `[democar]`: `enabled`, `owner`, `public`
 - `[metrics]`: `forget_after`, `persist_interval_seconds`
   - `persist_interval_seconds` (default 10) is the write-behind interval of the persisted vehicle records (section 7.6). It is hot-reloadable.
+- `[mcp]`: `enabled`, `raw_console`, `command_wait_seconds`. The section is optional.
+  - `enabled` (default `true`): with `false`, `POST /api/v2/mcp` answers `404` (section 32).
+  - `raw_console` (default `false`): lists and allows the `run_console_command` tool (section 32, O3).
+  - `command_wait_seconds` (default 5): how long an MCP action waits for the command result (section 32, M7).
+  - All three hot-reload. A reload applies to the next request. A tool list already sent to a client is not recalled.
 - `[notify]`: `vece_dir` (default empty: the embedded `vece/*.vece` tables, section 7.3)
 
 The key names are those in `ovms-server-x.sample.toml`, which also lists every default.
@@ -1333,6 +1341,8 @@ A test sends the remaining-length sequence `80 80 80 7F` and expects a clean ref
 
 A discussion request over a limit answers `429` `rate_limited` with `Retry-After`, and the page shows the message.
 
+**MCP (section 32).** `POST /api/v2/mcp` is an ordinary HTTP v2 route. The header size, the body cap (`http_body_bytes`, 64 KiB), the header and body times, the connection caps and the handler timeout of this section apply to it. It has no limit of its own. Each tool call runs one existing operation, so the command rate limits (30 /min per vehicle and 30 /min per principal) apply to every action tool and to `run_console_command`. A command refused by a limit comes back as a tool result with `isError: true`, not as HTTP `429`.
+
 **Stage 7 limits** (owner, 2026-12-20; section 30). All are `[limits]` keys unless the table names another section. "Reload" says whether a reload changes the running value.
 
 | Limit | Default | Key | Reload | Decision |
@@ -1496,7 +1506,7 @@ Machine-readable contracts are the only API documents. They live in `docs/api/`.
 | File | Standard | Covers |
 | :-- | :-- | :-- |
 | `http-v1.openapi.yaml` | OpenAPI 3.1 | HTTP v1 |
-| `http-v2.openapi.yaml` | OpenAPI 3.1 | HTTP v2 REST, including schemas for every item, document and problem `code` |
+| `http-v2.openapi.yaml` | OpenAPI 3.1 | HTTP v2 REST, including schemas for every item, document and problem `code`, and the MCP route `mcp.post` |
 | `ws-v2.asyncapi.yaml` | AsyncAPI 3.0 | `/api/v2/ws`: session, calls (`$ref` to OpenAPI), subscriptions, close codes, limits |
 | `mqtt-v3.asyncapi.yaml` | AsyncAPI 3.0 + MQTT bindings | Topics, access rules, presence, commands, push extension |
 | `mp-v2.asyncapi.yaml` | AsyncAPI 3.0 | Session kinds, exact line formats, message codes, field layouts, command translation table |
@@ -1515,6 +1525,7 @@ Machine-readable contracts are the only API documents. They live in `docs/api/`.
 - **Tooling.** `scripts/api-docs.sh` lints the contracts (`@redocly/cli`, `@asyncapi/cli`) and builds HTML into `target/api-docs/`, using pinned `npx` versions.
 - **Guard test.** A Rust test checks that the router's operation table, the OpenAPI `operationId`s and the WebSocket-visible AsyncAPI operations all name the same set. It compares the router with the operations whose `x-feature` is unset or names a built feature, so a feature operation registered in a build without that feature fails the test.
 - **Routes outside `/api/v2`.** `files.create`, `files.get`, the three feeds, `site.sitemap`, `site.sitemap.part` and `site.robots` are listed with their real paths and carry `x-websocket: false` and `x-access: read` (`write` for `files.create`). Their response bodies are not JSON (XML, plain text or the file). The guard compares the id, method and path, so it needs no change to tell them from `/api` routes. `site.*` carry no `x-feature`: the `ovms-http` guard lists them in its `PLANNED` list until the router serves them, and the feeds are in the `ovms-discuss` guard `PLANNED` lists until served.
+- **MCP is one operation in the contract.** `mcp.post` carries `x-websocket: false` and `x-access: write`. The body is a permissive JSON-RPC 2.0 object. The contract names the MCP specification versions and lists the tools, their arguments, the operation each one runs and the permission it needs, in the description. It does not copy the MCP schemas, and the tool schemas that the server sends to a client are not in the contract (section 32).
 - **Discussion operations are in the contract.** The `forum.*`, `support.*`, `discuss.*` and `files.*` operations are in the OpenAPI file with `x-feature` (section 26.1). The forum and support pages are React pages of the web UI and are not operations (section 26.3).
 
 ## 18. Repository layout and build
@@ -1621,6 +1632,7 @@ The loop repeats until the work is clean. Progress is recorded below, with a dat
 | **4. Hardening** | MySQL parity in CI, fuzzing (removed 2026-12-17), a load test at 10,000 connections, a Sonnet security re-review, deployment docs and packaging. Contracts written first (section 25): full user deletion, `me.sessions.*`, recent re-authentication, the real counters, the `$S$` import contract and `import-perl` | Release candidate |
 | **5. Grants and support** | Account flags (section 9.1). Vehicle access grants, the access log and their operations, the Access tab and the grantee view (section 8.4). Cargo features `forum` and `support`, and the CI matrix (section 26.1). `ovms-discuss` core: threads, posts, Markdown, follows and mail, attachments (section 26). Support tickets with the grant panel and the ticket activity (section 26.5), as React pages of the site frame over the `support.*` operations (sections 15.1, 26.3), with `discuss.preview`, `files.create` and `files.get`. The site frame of section 15.1 (menu, landing pages, the Forum and Support places). CAPTCHA and StopForumSpam (section 9.1). `[http] ui_path` (section 15), and a check of `X-Forwarded-Proto` behind a proxy (already built, SB-8). Every `discuss_*` table, including the forum-only ones, with the `reviewed_by` and `reviewed_at` columns and the index on (`thread_id`, `id`), is created in the migrations. The read-marker rules of section 26.6 for tickets. The split layout of the support pages (section 26.10). There is no username mapping in this stage: `import-perl` imports names as they are (decision 18, section 25) | An owner opens a ticket, attaches a log, grants the assigned engineer access for 48 hours, and watches what the engineer does |
 | **6. Forum, website and cutover** | Forum pages, categories, moderation and search are built in stage 5 (sections 26.12, 26.13). Stage 6 adds, in section 26.14: edit and delete of forum and ticket posts with revisions and soft delete; category follow, category mail (immediate, digest or off) and the Following page; RSS 2.0 feeds, `/sitemap.xml` and `/robots.txt`; server-side rendering of the public forum pages; and notification history in the history store. It also adds the header count and the split layout on the forum pages (sections 26.6, 26.10). The mail checklist runs once at the end-of-stage checkpoint on dev with the owner's mailbox (section 29, decision 10), and the production release plan is written after the features (decision 12). `import-drupal-forum` (section 26.11). The text and images of the five landing pages in the site frame (sections 15.1, 27.1). The remaining `forum.*` operations of section 26.14. Apache configuration (forward everything except `/firmware/` and `/plugins/`), certificates and redirects, tested on a staging host with a copy of the Drupal database (sections 27.2 to 27.5). A load check through Apache. The cutover runbook, in this import order: `import-perl` (full mode, with the server stopped: owners and cars), then the history and the forum, which run while production is live (`import-perl --history-only`, `import-drupal-forum --live`, section 26.14), then the web UI at `/` | www.openvehicles.com runs without Drupal |
+| **9. MCP endpoint** | `POST /api/v2/mcp` in the server binary, the `[mcp]` config section, named tools over the existing operations, the `.well-known` probe answers, the contract entry `mcp.post` and the owner guide `docs/user/mcp.md` (section 32). Branch `mcp`; `main` stays the cutover candidate until the owner asks for the merge | An AI client with an API key lists the vehicle's metrics and, with `command`, starts a charge on the demo module |
 
 Stages 5 and 6 are planned in `~/Documents/Hermes-OVMS/plan/stage-5/`: BRIEF.md, PROMPT.md, run-coder.sh and gate.sh are prepared before the start. The coder is GLM 5.3 Flash (cursor-agent `glm-5p3-flash-high`). After two failures in one round, that round alone falls back to `x-ai/grok-4.7` on Nous Portal. The biggest server rounds (grant authorization, CAPTCHA and StopForumSpam, the attachment pipeline) run on `x-ai/grok-4.7` from the start (owner, 2026-12-17).
 
@@ -2616,6 +2628,76 @@ The owner answered the delta review of stage 6 (`~/Documents/Hermes-OVMS/review/
 **Section D: orchestrator correction to F2**
 
 36. **F2, `base-uri` (orchestrator correction, d0b).** F2 (section 30, item 47) wrote `base-uri 'none'`. The server writes a `<base href>` into the web UI's index page (`with_base_href` in `crates/ovms-http/src/ui.rs`, section 15), and a browser ignores that element under `base-uri 'none'`, which breaks every relative URL of the SPA under a `ui_path` other than `/`. The CSP is now `frame-ancestors 'none'; base-uri 'self'; form-action 'self'`. Sections 14, 15, 30.
+
+## 32. MCP endpoint (owner, 2026-12-24)
+
+The server has one Model Context Protocol (MCP) endpoint, so that an AI client can read a vehicle and, if the owner allows it, send it a command. The three owner decisions are marked **Owner**. Everything else is marked **Orchestrator decision, pending owner confirmation**. `docs/user/mcp.md` is the guide for a vehicle owner.
+
+**Owner decisions (2026-12-24)**
+
+- **O1. Place.** **Owner.** The endpoint is in the server binary, on the existing HTTP ports. There is no separate process.
+- **O2. Credential.** **Owner.** API keys only. There is no OAuth in this version. The non-goal of section 2 about a full OAuth 2.0 authorization server stands. A client that supports only OAuth cannot connect.
+- **O3. Actions.** **Owner.** The tools are named actions. A raw console tool exists behind a config switch, `[mcp] raw_console`, which is off by default.
+
+**Design (orchestrator decision, pending owner confirmation)**
+
+- **M1. Route.** `POST /api/v2/mcp`, operation `mcp.post`. REST only (`x-websocket: false`, `x-access: write`). Any other method is `405` with `Allow: POST`. With `[mcp] enabled = false` the route answers `404`.
+- **M2. Library.** `rmcp` 3.17, the official Rust SDK, with `default-features = false` and the features `server` and `transport-streamable-http-server`. The server has no hand-written MCP protocol code. Settings: no legacy session mode; answers are JSON (no event stream); the library's host allow-list is off, because the server is public and checks `Origin` itself (M4); the body cap is the server's own HTTP body cap. This serves the stateless MCP specification `2026-07-28` and the older clients that start with `initialize`. The server keeps no session.
+- **M3. Credential.** `Authorization: Bearer` with a modern API key (`ovk_...`) that has `read`.
+  - No credential, or a bad one: `401` problem+json with `WWW-Authenticate: Bearer`.
+  - A session cookie is ignored.
+  - A JWT access token is `403` `forbidden`.
+  - A key without `read` is `403` with `error="insufficient_scope"`.
+  - A deleted, revoked or expired key is a bad credential (`401`). A live key of a disabled account is `403` `account_disabled`.
+  - A key is not limited to one vehicle. It reaches every vehicle of its owner, as the same key does on the ordinary API (section 8.4). An admin's key reaches another user's vehicle only with `admin`.
+- **M4. Origin.** When `Origin` is present it must pass the rule that `GET /api/v2/ws` uses (section 8.4, `origin_matches`). Otherwise the answer is `403`. A missing `Origin` is allowed.
+- **M5. One permission path.** Every tool calls the HTTP v2 dispatcher (`invoke` in `ovms-http`) with the key's own caller and an existing operation id. MCP adds no access check of its own and never calls the kernel or the stores directly. Command rate limits, redaction and the command log apply unchanged (sections 7.4 and 14).
+- **M6. Tools.** Every vehicle tool takes `vehicle_id`.
+
+  Read tools. The key needs `read`:
+
+  | Tool | Arguments | Operation |
+  | :-- | :-- | :-- |
+  | `list_vehicles` | `limit`, `cursor` | `vehicles.list` |
+  | `get_vehicle` | | `vehicle.get` |
+  | `get_metrics` | `prefix`, `limit`, `cursor` | `vehicle.metrics.list` |
+  | `list_notifications` | `limit`: 1 to 200, default 50; `cursor` | `vehicle.notifications.list` |
+  | `get_history_summary` | | `vehicle.history.summary` |
+  | `get_history` | `type`, `from`, `to`, `order`, `limit`, `cursor` | `vehicle.history.list` |
+  | `get_command` | `command_id` | `vehicle.command.get` |
+
+  Action tools. They are listed and callable only when the key also has `command`. Each one runs `vehicle.commands.create`:
+
+  | Tool | Arguments | Code, params |
+  | :-- | :-- | :-- |
+  | `start_charge` | none | 11 |
+  | `stop_charge` | none | 12 |
+  | `set_charge_mode` | `mode`: `standard`, `storage`, `range` or `performance` | 10; 0, 1, 3, 4 |
+  | `set_charge_current` | `amps`: integer 1 to 255 | 15 |
+  | `start_cooldown` | none | 25 |
+  | `set_climate` | `on`: boolean | 26; 1 or 0 |
+  | `wake_vehicle` | none | 18 |
+  | `lock_vehicle` | `pin`: 1 to 32 characters, no comma and no control character | 20 |
+
+  Unlock, valet (on and off) and homelink have no named tool. Unlock and homelink give physical access to the car or the garage. They stay reachable with `run_console_command` when the owner turns it on.
+- **M7. Raw console and waiting.**
+  - `run_console_command` (`command`: 1 to 512 characters, no control character) is sent as a text command. It is listed and callable only with `[mcp] raw_console = true` and a key with `command`.
+  - The handler timeout is 10 s and a command may take 30 s (sections 7.4 and 14). An action submits the command and then waits. The wait ends at the earlier of two times: the submission plus `[mcp] command_wait_seconds` (default 5), and the request start plus `[limits] handler_timeout_seconds` minus 2. With a handler timeout of 0 only the first bound applies. A handler timeout of 1 or 2 means no wait. The raw console waits the same way as the named actions.
+  - A command that is still open is returned with its state and id as a normal result. The text has the JSON, then a sentence that names `get_command`.
+  - A wait that times out never submits the command again.
+  - A command that ends in a final state other than success is a tool result with `isError: true` and the same body, for the actions and the raw console. `get_command` returns the same command as a normal result.
+  - If the state of a submitted command cannot be read, the result carries the command and its id. It says that the command was sent and that the client must check `get_command` before it sends the command again.
+- **M8. Results.** The REST body of the operation is returned as `structuredContent` and as the same JSON in text. A refused operation is a tool result with `isError: true` that carries the problem `code` and `detail`. It is not a protocol error. A tool that is unknown or not listed for the key, and bad arguments, are the protocol's invalid-params error. When the refusal is a validation failure, the list of errors is in the `data` of the JSON-RPC error. A `503` or a dropped connection may mean the command was already sent. The client must check the vehicle or its command log (`vehicle.commands.list`) before it sends again.
+- **M9. Annotations.** The read tools set `readOnlyHint`. `run_console_command` sets `destructiveHint`.
+- **M10. Discovery probes.** After a `401`, an MCP client probes `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`, with or without a path suffix. The web UI fallback would answer `200` with HTML. These paths answer `404`.
+- **M11. Config.** `[mcp]`: `enabled = true`, `raw_console = false`, `command_wait_seconds = 5`. All three hot-reload. The section is optional (section 12).
+
+**What this does not change**
+
+- The endpoint leaves the ordinary HTTP API unchanged. `[mcp] raw_console` limits the MCP endpoint only. The same key, with `command`, can still send any command, text included, through `vehicle.commands.create`. A key with `command` is therefore a key that can send any command, MCP or not. The named tools narrow what an AI client is offered, not what the key can do.
+- A key is not limited to one vehicle (M3). The tools take a `vehicle_id`, and the registry decides, as it does for REST. A vehicle that the key's owner cannot reach is refused exactly as REST refuses it.
+- `lock_vehicle` takes the vehicle PIN as an argument. The PIN passes through the AI client and its provider. The command log redacts it (section 7.4); the AI provider's log may not.
+- A key is revoked as before, with `me.keys.delete`. It takes effect on the next request.
 
 ## Open questions for the owner
 

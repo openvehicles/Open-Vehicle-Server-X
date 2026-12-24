@@ -135,6 +135,9 @@ pub static OPERATIONS: &[Op] = &[
   op("user.sessions.list", Method::GET, "/api/v2/users/{username}/sessions", true, false, "read", Authn::Required),
   op("user.sessions.delete", Method::DELETE, "/api/v2/users/{username}/sessions/{session_id}", true, false, "write", Authn::Required),
   op("user.totp.reset", Method::DELETE, "/api/v2/users/{username}/totp", true, false, "write", Authn::Required),
+  // SPEC §32: the MCP endpoint. REST only; the body is one JSON-RPC 2.0
+  // message. The router answers it before the generic REST path.
+  op("mcp.post", Method::POST, "/api/v2/mcp", false, false, "write", Authn::Required),
   // SPEC §26.14: the site routes of every build. No credential, GET and
   // HEAD only; the handler sits before the UI fallback (crate::site).
   op("site.sitemap", Method::GET, "/sitemap.xml", false, false, "read", Authn::None),

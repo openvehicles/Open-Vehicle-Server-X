@@ -159,6 +159,9 @@ pub fn permission_for(operation: &str) -> Option<&'static str>
     "server.get" | "server.reload" | "users.list" | "users.create" | "user.get" | "user.update" | "user.delete" | "admin.vehicles.list" | "user.keys.list" | "user.keys.delete" | "user.sessions.list" | "user.sessions.delete" | "user.totp.reset" => "admin",
     "vehicles.create" | "vehicle.update" | "vehicle.delete" | "vehicle.password.reveal" | "vehicle.password.regenerate" | "vehicle.password.set" => "vehicle",
     "vehicle.commands.create" => "command",
+    // SPEC §32 M3: the MCP endpoint itself needs `read`; the action tools
+    // it offers need `command` as well.
+    "mcp.post" => "read",
     "vehicle.notify.send" | "vehicle.push.create" | "vehicle.push.delete" | "vehicle.push.resend" | "push.deliver" => "push",
     "me.get" | "me.totp.get" | "me.passkeys.list" | "me.identities.list" | "me.keys.list" | "me.sessions.list" | "vehicles.list" | "vehicle.get" | "vehicle.metrics.list" | "vehicle.apps.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.push.list" | "vehicle.grants.list" | "vehicle.summaries.list" | "vehicle.summary.get" | "vehicle.access.list" => "read",
     // `vehicle.grant.delete` is `vehicle` for an API key (the contract: an

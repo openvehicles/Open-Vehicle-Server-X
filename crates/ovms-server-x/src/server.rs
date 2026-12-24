@@ -458,6 +458,19 @@ impl HttpSettings for LiveHttp
     {
     self.config.load().limits.ws_outbound_total_bytes
     }
+
+  /// SPEC §32 M11: the `[mcp]` settings, read live so a reload applies to
+  /// the next request without a restart.
+  fn mcp(&self) -> ovms_http::McpSettings
+    {
+    let config = self.config.load();
+    ovms_http::McpSettings
+      {
+      enabled: config.mcp.enabled,
+      raw_console: config.mcp.raw_console,
+      command_wait_seconds: config.mcp.command_wait_seconds,
+      }
+    }
   }
 
 /// The port of a `listen` address (`host:port`), 0 when the listener is off.

@@ -701,6 +701,26 @@ persist_interval_seconds = 10
 # embedded tables. SPEC §7.3, §12. Read at start and on reload.
 vece_dir = ""
 
+# The MCP endpoint (SPEC §32). POST /api/v2/mcp serves AI clients that hold
+# an API key. The whole section is optional; the values here are the
+# defaults. All three keys hot-reload (SPEC §32 M11, §12).
+[mcp]
+
+# With false, POST /api/v2/mcp answers 404. SPEC §32 M1.
+enabled = true
+
+# The raw console tool `run_console_command` is listed and callable only
+# with this switch on and a key that has `command`. Off by default (owner
+# decision O3). The switch limits the MCP endpoint only; the same key can
+# still send any command through vehicle.commands.create. SPEC §32 M7.
+raw_console = false
+
+# How long an action tool waits for its command before it answers with the
+# command's state and id and points the client at get_command. It never
+# waits past the handler timeout (limits.handler_timeout_seconds) minus 2.
+# Valid from 0 to 30. SPEC §32 M7, M11.
+command_wait_seconds = 5
+
 # [support] and [forum] apply only to a build with those features
 # (FEATURES=forum,support tools/package.sh). Uncomment them there. In a build
 # without the feature a present section is ignored with one startup WARN.

@@ -59,6 +59,10 @@ jsonwebtoken = "9"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "ring"] }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "charset", "http2", "json"] }
+# SPEC §32 M2: the official Rust SDK for the Model Context Protocol. No
+# macros, no base64, no client: the server speaks Streamable HTTP only and
+# builds its tool table by hand.
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }
 ring = "0.17"
 sha2 = "0.10"
 zeroize = { version = "1", features = ["zeroize_derive"] }

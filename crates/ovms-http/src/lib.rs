@@ -12,6 +12,7 @@ mod feed;
 mod gate;
 mod handle;
 mod headers;
+mod mcp;
 mod mqtt_ws;
 mod ops;
 mod problem;
@@ -84,6 +85,7 @@ pub use router::
   ClientSlot,
   ClientIp,
   ConnParts,
+  McpSettings,
   Rebind,
   HelloLimits,
   HttpSettings,

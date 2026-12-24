@@ -153,6 +153,8 @@ tags:
     description: Support tickets (feature `support`, SPEC §26).
   - name: discuss
     description: Markdown preview and attachments, shared by the forum and the support feature.
+  - name: mcp
+    description: Model Context Protocol endpoint for AI clients. REST only (SPEC §32).
 
 paths:
   /api/v2:
@@ -256,6 +258,176 @@ paths:
           $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v2/mcp:
+    post:
+      operationId: mcp.post
+      tags: [mcp]
+      summary: "Model Context Protocol endpoint"
+      description: |
+        One Model Context Protocol (MCP) endpoint for AI clients (SPEC §32). The body is one JSON-RPC 2.0 message as MCP defines it. This file does not copy the MCP schemas. The server speaks the stateless MCP specification version `2026-07-28` and the older `initialize`-based versions. It keeps no session. Every request stands alone.
+
+        The server answers `application/json`. It never opens an event stream. The endpoint answers `POST` only; any other method is `405` with `Allow: POST`. With `[mcp] enabled = false` the route answers `404` `not_found`.
+
+        **Credential.** `Authorization: Bearer <key>` with a modern API key (`ovk_...`) that has the `read` permission. A request with no credential, or a bad one, is `401` with `WWW-Authenticate: Bearer`. A session cookie is ignored. A JWT access token is `403` `forbidden`. A key without `read` is `403` `insufficient_scope`. When `Origin` is present it must pass the same-origin rule of `GET /api/v2/ws` (SPEC §8.4), otherwise the answer is `403` `forbidden`. A missing `Origin` is allowed. A key is not limited to one vehicle: it reaches every vehicle of its owner. An admin's key reaches another user's vehicle only with `admin`, as everywhere (SPEC §8.4).
+
+        **One permission path.** Every tool calls an existing operation of this file with the key's own rights. MCP adds no access check and no operation of its own. Command rate limits, redaction and the command log apply unchanged (SPEC §7.4, §14). A refused operation is not an HTTP error. It is a tool result with `isError: true` that carries the problem `code` and `detail`. A tool that is unknown, not listed for this key, or called with bad arguments is the MCP invalid-params error. Every tool takes `vehicle_id` except `list_vehicles`.
+
+        **Tools that need `read`:**
+
+        | Tool | Arguments | Operation |
+        | :-- | :-- | :-- |
+        | `list_vehicles` | `limit`, `cursor` | `vehicles.list` |
+        | `get_vehicle` | `vehicle_id` | `vehicle.get` |
+        | `get_metrics` | `vehicle_id`, `prefix`, `limit`, `cursor` | `vehicle.metrics.list` |
+        | `list_notifications` | `vehicle_id`, `limit` (1 to 200, default 50), `cursor` | `vehicle.notifications.list` |
+        | `get_history_summary` | `vehicle_id` | `vehicle.history.summary` |
+        | `get_history` | `vehicle_id`, `type`, `from`, `to`, `order`, `limit`, `cursor` | `vehicle.history.list` |
+        | `get_command` | `vehicle_id`, `command_id` | `vehicle.command.get` |
+
+        **Tools that need `read` and `command`.** They are listed and callable only when the key also has `command`. Each one calls `vehicle.commands.create`:
+
+        | Tool | Arguments | Code and params |
+        | :-- | :-- | :-- |
+        | `start_charge` | `vehicle_id` | `11` |
+        | `stop_charge` | `vehicle_id` | `12` |
+        | `set_charge_mode` | `vehicle_id`, `mode`: `standard`, `storage`, `range` or `performance` | `10`; `0`, `1`, `3`, `4` |
+        | `set_charge_current` | `vehicle_id`, `amps`: integer 1 to 255 | `15` |
+        | `start_cooldown` | `vehicle_id` | `25` |
+        | `set_climate` | `vehicle_id`, `on`: boolean | `26`; `1` or `0` |
+        | `wake_vehicle` | `vehicle_id` | `18` |
+        | `lock_vehicle` | `vehicle_id`, `pin`: 1 to 32 characters, no comma or control character | `20` |
+
+        Unlock, valet (on and off) and homelink have no named tool. Unlock and homelink give physical access to the car or the garage.
+
+        **Raw console.** `run_console_command` (`vehicle_id`, `command`: 1 to 512 characters, no control character) sends the text as a console command through `vehicle.commands.create`. It is listed and callable only with `[mcp] raw_console = true` and a key that has `command`. The switch limits this endpoint only. The same key can still send any command through `vehicle.commands.create` on the ordinary API.
+
+        **Waiting.** An action submits the command and then waits. The wait ends at the earlier of two times: the submission plus `[mcp] command_wait_seconds` (default 5), and the request start plus `limits.handler_timeout_seconds` minus 2. A handler timeout of 0 leaves only the first bound. The raw console waits the same way. A command that is still open comes back as a normal result with its state and `id`, as JSON in a text item and then a sentence that names `get_command`. A wait that times out never submits the command again.
+
+        **Failed commands.** A command that ends in a final state other than success is a tool result with `isError: true` and the same body, for the actions and the raw console. `get_command` returns the same command as a normal result. If the state of a submitted command cannot be read, the result carries the command and its `id`, and says to check `get_command` before the command is sent again.
+
+        **A `503` or a dropped connection may mean the command was already sent.** The server submits a command before it waits. The client or user must check the vehicle, or the command log (`vehicle.commands.list`), before it sends the command again.
+
+        **Arguments.** `list_vehicles` takes `limit` and `cursor`, as `vehicles.list` does. `list_notifications` takes `limit` from 1 to 200 (default 50). `run_console_command` refuses a `command` with a control character. When an operation refuses the arguments with `validation`, the list of errors is in the `data` of the JSON-RPC error.
+
+        **Results.** The REST body of the operation is returned as `structuredContent` and as the same JSON in a text item. The read tools set the `readOnlyHint` annotation. `run_console_command` sets `destructiveHint`.
+
+        **Answers.**
+
+        - `200`: one JSON-RPC response as `application/json`.
+        - `202`: the body was a JSON-RPC notification or a response. There is no reply body.
+        - `400`: the body cannot be read as a JSON-RPC message. The protocol layer answers with a JSON-RPC error body. The server's own checks answer with problem+json.
+        - `401`: no credential, or a bad one.
+        - `403`: a JWT, a key without `read`, an `Origin` that does not match, a disabled account (`account_disabled`), or an account that must change its password (`password_change_required`).
+        - `404`: `[mcp] enabled = false` (problem+json). Also an MCP method the server does not have, from a client of the `2026-07-28` specification (a JSON-RPC error with code `-32601`). An older client gets `200` with the same `-32601` error.
+        - `405`: any method but `POST`, with `Allow: POST`.
+        - `406`: the `Accept` header does not name both `application/json` and `text/event-stream`. `*/*` is refused too. The body is plain text.
+        - `413`: the body is over the body cap (64 KiB, SPEC §14).
+        - `415`: the `Content-Type` is not `application/json`.
+        - `429`: the per-address limit, and only when a trusted proxy names the client address (`X-Forwarded-For`, SPEC §14). Command rate limits are not `429`. They arrive as tool results with `isError: true`.
+        - `503`: the handler timeout or the store pool timeout (SPEC §14). The command may already have been sent (see above).
+
+        A client that supports only OAuth cannot use this endpoint. The server has no authorization server (SPEC §2). The paths `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`, with or without a path suffix, answer `404`, so a client that probes them after a `401` does not get the web UI page.
+
+        **Who:** the vehicle's user or an admin, through an API key. **API key permission:** `read`; the action tools need `command` as well. REST only (`x-websocket: false`). `x-access` is `write` because a key with `command` can change a vehicle.
+      x-websocket: false
+      x-access: write
+      requestBody:
+        required: true
+        description: "One JSON-RPC 2.0 message, as the MCP specification defines it."
+        content:
+          application/json:
+            schema:
+              type: object
+              description: "A JSON-RPC 2.0 request, notification or response. The members depend on the MCP method; see the MCP specification."
+              required: [jsonrpc]
+              properties:
+                jsonrpc:
+                  type: string
+                  enum: ["2.0"]
+                method:
+                  type: string
+                  description: "An MCP method such as `tools/list` or `tools/call`."
+                id:
+                  type: [string, integer]
+                params:
+                  type: object
+              additionalProperties: true
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "One JSON-RPC 2.0 response."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                description: "A JSON-RPC 2.0 response with `result` or `error`."
+                additionalProperties: true
+        "202":
+          description: "The body was a notification or a response. No body."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+        "400":
+          description: "The body is not a JSON-RPC message. A JSON-RPC error body from the protocol layer, or a problem+json body from the server's own checks."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                description: "A JSON-RPC 2.0 error response."
+                additionalProperties: true
+            application/problem+json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ValidationProblem"
+                  - $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`[mcp] enabled = false` (problem+json `not_found`), or a method the server does not have from a `2026-07-28` client (a JSON-RPC error with code `-32601`)."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+            application/json:
+              schema:
+                type: object
+                description: "A JSON-RPC 2.0 error response with code `-32601`."
+                additionalProperties: true
+        "406":
+          description: "The `Accept` header does not name both `application/json` and `text/event-stream`. `*/*` is refused too. The body is plain text."
+          content:
+            text/plain:
+              schema:
+                type: string
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          description: "The per-address limit, applied only when a trusted proxy names the client address. Command limits are tool results with `isError: true`, not `429`."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /api/v2/auth/login:
@@ -7844,8 +8016,8 @@ components:
       description: |
         API key permission (SPEC §8.4).
 
-        - `read`: read operations.
-        - `command`: `vehicle.commands.create`.
+        - `read`: read operations, and `mcp.post` (the endpoint refuses a key without it).
+        - `command`: `vehicle.commands.create`. On `mcp.post` it also lists the action tools.
         - `vehicle`: create, update and delete vehicles; reveal and regenerate the vehicle password (`vehicle.password.set` needs a recent re-authentication, so keys cannot call it). An admin acting on another user's vehicle also needs `admin`.
         - `push`: push registrations, `vehicle.notify.send`, and `push.deliver` (admin-created only).
         - `admin`: admin operations (admin-created only).

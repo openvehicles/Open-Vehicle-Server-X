@@ -227,6 +227,44 @@ pub trait HttpSettings: Send + Sync
     {
     536_870_912
     }
+  /// SPEC §32 M11: the `[mcp]` section. The defaults are the SPEC defaults
+  /// (`enabled = true`, `raw_console = false`, `command_wait_seconds = 5`);
+  /// the server's live settings override it, so all three hot-reload.
+  fn mcp(&self) -> McpSettings
+    {
+    McpSettings::default()
+    }
+  }
+
+/// The `[mcp]` settings of one request (SPEC §32 M11). Read per request, so
+/// a reload applies without a restart. Not a member of [`HttpSnapshot`]:
+/// the MCP route is the only reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpSettings
+  {
+  /// With `false`, `POST /api/v2/mcp` answers `404` (SPEC §32 M1).
+  pub enabled: bool,
+  /// `run_console_command` is listed and callable only with `true` and a
+  /// key with `command` (SPEC §32 M7).
+  pub raw_console: bool,
+  /// How long an action waits for its command before it answers with the
+  /// state and id and points at `get_command` (SPEC §32 M7). Never past
+  /// `handler_timeout_seconds` minus 2.
+  pub command_wait_seconds: u64,
+  }
+
+impl Default for McpSettings
+  {
+  /// The SPEC defaults (SPEC §32 M11).
+  fn default() -> Self
+    {
+    Self
+      {
+      enabled: true,
+      raw_console: false,
+      command_wait_seconds: 5,
+      }
+    }
   }
 
 /// Result of moving a connection onto the client address named by `X-Forwarded-For`.
@@ -605,13 +643,30 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response
   response
   }
 
-/// The GET dispatch after the HEAD rewrite: site routes, the UI fallback,
-/// the WebSocket upgrades, v1, then the v2 REST path.
+/// The GET dispatch after the HEAD rewrite: the MCP endpoint, the OAuth
+/// discovery probes, site routes, the UI fallback, the WebSocket upgrades,
+/// v1, then the v2 REST path.
 async fn entry_get(state: AppState, request: Request) -> Response
   {
+  // SPEC §32 M1: the MCP endpoint answers before the generic REST path.
+  // With `[mcp] enabled = false` it answers `404` for every method (M1);
+  // otherwise any method but `POST` is `405` with `Allow: POST`.
+  if request.uri().path() == "/api/v2/mcp"
+    {
+    return crate::mcp::serve(&state.settings, state.tls, state.services.clone(), request).await;
+    }
   if request.method() == Method::GET
     {
     let path = request.uri().path();
+    // SPEC §32 M10: MCP clients probe the OAuth and OpenID discovery
+    // paths after a `401`; the web UI fallback would answer `200` with
+    // HTML. They answer `404`, with or without a path suffix. Every other
+    // `/.well-known/` path keeps today's answer.
+    if let Some(rest) = path.strip_prefix("/.well-known/")
+      && well_known_probe(rest)
+      {
+      return problem_response(not_found("No such resource."), None);
+      }
     // SPEC §12, §15: the UI, its assets and its client routes live under
     // `ui_path`, read from the snapshot so a reload applies at once.
     let snap = state.settings.load();
@@ -686,6 +741,14 @@ fn ui_route<'a>(ui_path: &str, path: &'a str) -> Option<&'a str>
     return Some(path);
     }
   path.strip_prefix(ui_path)
+  }
+
+/// Whether the path under `/.well-known/` is one of the OAuth and OpenID
+/// discovery paths MCP clients probe (SPEC §32 M10). The suffix form
+/// (`/.well-known/oauth-protected-resource/…`) matches too.
+fn well_known_probe(rest: &str) -> bool
+  {
+  ["oauth-protected-resource", "oauth-authorization-server", "openid-configuration"].iter().any(|name| rest == *name || rest.strip_prefix(name).is_some_and(|tail| tail.starts_with('/')))
   }
 
 /// Whether the path is one of the server's own route trees: the API, the

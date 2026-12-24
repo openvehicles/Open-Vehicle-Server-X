@@ -68,6 +68,10 @@ pub struct Config
   pub log: Log,
   #[serde(default)]
   pub democar: Democar,
+  /// SPEC §32, §12: the MCP endpoint. Optional section; every key
+  /// defaults, and all three hot-reload.
+  #[serde(default)]
+  pub mcp: Mcp,
   #[serde(default)]
   pub metrics: Metrics,
   #[serde(default)]
@@ -780,6 +784,33 @@ pub struct Democar
   pub enabled: bool,
   pub owner: String,
   pub public: bool,
+  }
+
+/// SPEC §32, §12: the MCP endpoint. The section is optional and every key
+/// defaults; all three hot-reload (SPEC §32 M11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mcp
+  {
+  /// With `false`, `POST /api/v2/mcp` answers `404` (SPEC §32 M1).
+  #[serde(default = "default_true")]
+  pub enabled: bool,
+  /// `run_console_command` is listed and callable only with `true` and a
+  /// key with `command` (SPEC §32 M7). Off by default (owner decision O3).
+  #[serde(default)]
+  pub raw_console: bool,
+  /// How long an action waits for its command before it answers with the
+  /// state and id and points at `get_command` (SPEC §32 M7). Valid from 0
+  /// to 30; a reload applies to the next request.
+  #[serde(default = "default_mcp_command_wait_seconds")]
+  pub command_wait_seconds: u64,
+  }
+
+/// SPEC §32 M7, M11: an action waits 5 s by default, never past the
+/// handler timeout minus 2.
+fn default_mcp_command_wait_seconds() -> u64
+  {
+  5
   }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1533,6 +1564,21 @@ impl Default for Democar
     }
   }
 
+impl Default for Mcp
+  {
+  /// MCP defaults (SPEC §32 M11): the endpoint on, the raw console off,
+  /// a 5 s action wait.
+  fn default() -> Self
+    {
+    Self
+      {
+      enabled: true,
+      raw_console: false,
+      command_wait_seconds: 5,
+      }
+    }
+  }
+
 impl Default for Metrics
   {
   /// Metric defaults: a week's forget-after, a 10 s persist interval.
@@ -1611,6 +1657,12 @@ impl Config
     if !(1..=100).contains(&self.limits.module_summaries_per_vehicle)
       {
       return Err("limits.module_summaries_per_vehicle must be from 1 to 100".to_string());
+      }
+    // SPEC §32 M11: the action wait is bounded so it never runs past the
+    // handler timeout (the clamp is `timeout - 2` at use time).
+    if self.mcp.command_wait_seconds > 30
+      {
+      return Err("mcp.command_wait_seconds must be from 0 to 30".to_string());
       }
     if !self.http.ui_path.starts_with('/') || !self.http.ui_path.ends_with('/') || self.http.ui_path.starts_with("//")
       {
@@ -2295,6 +2347,11 @@ mod tests
     // Round a1, SPEC §12: the new keys parse with their defaults.
     assert_eq!(config.http.ui_path, "/");
     assert_eq!(config.auth.captcha, super::Captcha::Altcha);
+    // SPEC §32, §12: the `[mcp]` section and its defaults.
+    assert!(config.mcp.enabled);
+    assert!(!config.mcp.raw_console);
+    assert_eq!(config.mcp.command_wait_seconds, 5);
+    assert_eq!(Config::default().mcp, config.mcp);
     assert!(!config.auth.stopforumspam.enabled);
     assert_eq!(config.auth.stopforumspam.api_key_file, "");
     assert_eq!(config.auth.stopforumspam.min_confidence, 50);
@@ -2520,6 +2577,23 @@ client_id = "com.example.signin"
     config.http.public_url = "https://ovms.example".to_string();
     assert!(config.validate().is_ok());
     }
+
+/// SPEC §32 M11: `mcp.command_wait_seconds` is valid from 0 to 30; any
+/// other value refuses the config the way every other range refusal does.
+#[test]
+fn mcp_command_wait_seconds_range_is_refused()
+  {
+  let mut config = Config::default();
+  config.mcp.command_wait_seconds = 0;
+  assert!(config.validate().is_ok());
+  config.mcp.command_wait_seconds = 30;
+  assert!(config.validate().is_ok());
+  config.mcp.command_wait_seconds = 31;
+  let err = config.validate().expect_err("31");
+  assert!(err.contains("mcp.command_wait_seconds"), "{err}");
+  config.mcp.command_wait_seconds = 5;
+  assert!(config.validate().is_ok());
+  }
 
   #[test]
   fn env_overrides_single_level_keys_only()

@@ -170,6 +170,18 @@ Reloads.
 | `forget_after` | `604800` | Seconds a car may be offline before its metrics are deleted (7 days). The last record of each type is not deleted: it stays, marked old, until the vehicle is deleted. Reloads. |
 | `persist_interval_seconds` | `10` | How often the last record of each type is written to the core database. A crash loses at most this much. Reloads. |
 
+### `[mcp]`
+
+The MCP endpoint, `POST /api/v2/mcp`, for AI clients. The section is optional. It uses the HTTP listeners above. The guide for users is [../user/mcp.md](../user/mcp.md).
+
+| Key | Default | What to do |
+| :-- | :-- | :-- |
+| `enabled` | `true` | Set `false` to switch the endpoint off. It then answers `404`. Reloads. |
+| `raw_console` | `false` | `true` adds the tool `run_console_command`, which sends any console command, unlock included, for a key with the `command` permission. Leave it `false` unless you want that. It limits the MCP endpoint only. A key with `command` can still send any command through the ordinary API. Reloads. |
+| `command_wait_seconds` | `5` | How long an MCP action, or the raw console, waits for the module's answer before it returns the command as still open. The wait ends at the earlier of this time after the command is submitted and `limits.handler_timeout_seconds` minus 2 after the request starts (10 s by default, so 8 s). A handler timeout of 0 leaves only this setting. Reloads. |
+
+The endpoint takes an API key only, with the `read` permission. The action tools need `command` as well. The key reaches every vehicle of its owner. A client that supports only OAuth cannot connect. The size and time limits are those of `[limits]`. The server answers `404` for `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`.
+
 ### `[notify]`
 
 | Key | Default | What to do |
