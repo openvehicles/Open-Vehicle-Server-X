@@ -245,7 +245,8 @@ def main():
   hidden.append(new_password)
   api.hidden = hidden
   status, _ = api.call("PUT", "/api/v2/me/password", {"current_password": admin_password, "new_password": new_password}, token=access)
-  if status != 204:
+  # D16: a JWT caller gets 200 with a fresh token pair.
+  if status != 200:
     die("the admin password change failed (%s)" % status)
   status, body = api.call("POST", "/api/v2/auth/login", {"username": "admin", "password": new_password})
   access = (body or {}).get("access_token") if status == 200 else None

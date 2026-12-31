@@ -103,6 +103,11 @@ for old, new in replacements.items():
         raise SystemExit(f"sample config is missing {old}")
     text = text.replace(old, new, 1)
 data = pathlib.Path(sys.argv[2])
+# SPEC 9.1: the sample has the CAPTCHA on. The registration check sends none.
+old = 'captcha = "altcha"'
+if old not in text:
+    raise SystemExit("sample config is missing the captcha line")
+text = text.replace(old, 'captcha = "off"', 1)
 text = text.replace('data_dir = "./data"', 'data_dir = "%s"' % data.as_posix(), 1)
 path.write_text(text)
 print("%s %s" % (https, mqtts))

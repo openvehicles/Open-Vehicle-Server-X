@@ -1467,7 +1467,7 @@ async fn me_password_change(ctx: &Ctx<'_>, caller: &Caller, user: &User, new_pas
     {
     None
     };
-  let floor = caller.issued_at.unwrap_or_else(|| unix_ms() / 1000);
+  let floor = caller.issued_at.unwrap_or(unix_ms() / 1000);
   ctx.services.auth.set_password(user, new_password, keep, floor).await.map_err(auth_problem)?;
   // SPEC §9.2: a password change revokes the v1 sessions too. The v1 cookie
   // map lives in the HTTP layer, so the drop happens here; the legacy

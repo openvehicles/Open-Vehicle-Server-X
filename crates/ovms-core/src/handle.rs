@@ -1517,7 +1517,13 @@ impl Core
   /// zero, so a release without a reservation (a `0` budget) is harmless.
   fn release_history_bytes(&self, bytes: u64)
     {
-    let _ = self.inner.history_bytes_held.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| Some(current.saturating_sub(bytes)));
+    // A plain loop: `try_update` is newer than the `rust-version`.
+    let held = &self.inner.history_bytes_held;
+    let mut current = held.load(Ordering::Relaxed);
+    while let Err(now) = held.compare_exchange_weak(current, current.saturating_sub(bytes), Ordering::Relaxed, Ordering::Relaxed)
+      {
+      current = now;
+      }
     }
 
   /// SEC0-5: the writer side took `record` out of the write queue; the
