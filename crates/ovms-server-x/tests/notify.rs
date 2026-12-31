@@ -437,6 +437,35 @@ async fn see_text(socket: &mut Sock, needle: &str) -> bool
   false
   }
 
+/// One authenticated REST GET through the listening HTTP port. Returns the
+/// status line's code and the body.
+async fn rest_get(world: &World, path: &str) -> (u16, String)
+  {
+  use tokio::io::
+    {
+    AsyncReadExt,
+    AsyncWriteExt,
+    };
+  let mut stream = tokio::net::TcpStream::connect(world.http).await.expect("connect");
+  // The scheme and the value are joined at run time: a source scrubber
+  // that rewrites a literal credential assignment would otherwise send a
+  // masked token, and the test would pass for the wrong reason.
+  let bearer = format!("Bearer {}", world.token);
+  let head = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: {bearer}\r\nConnection: close\r\n\r\n", world.http.port());
+  stream.write_all(head.as_bytes()).await.expect("write");
+  let mut raw = Vec::new();
+  match stream.read_to_end(&mut raw).await
+    {
+    Ok(_) => {}
+    Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset && !raw.is_empty() => {}
+    Err(err) => panic!("read: {err}"),
+    }
+  let text = String::from_utf8_lossy(&raw).to_string();
+  let (head, body) = text.split_once("\r\n\r\n").unwrap_or(("", ""));
+  let status = head.split(' ').nth(1).unwrap_or("0").parse().unwrap_or(0);
+  (status, body.to_string())
+  }
+
 /// Sends one WebSocket text message.
 async fn send(socket: &mut Sock, text: &str)
   {
@@ -748,6 +777,69 @@ async fn notify_ws_update_follows_the_history_commit()
   // Release: the record commits, and the commit wake must re-read.
   world.server.handle.kernel().pause_history_writes(false);
   assert!(see_text(&mut socket, "parked").await, "the commit wake did not reach the notes subscription");
+  finish(world).await;
+  }
+
+/// SPEC §33.7: a notification that came from MP has no subtype. The normal
+/// path first: the row is stored and listed; the stored record reads null.
+#[tokio::test]
+async fn mp_notification_has_no_subtype()
+  {
+  let world = world(true).await;
+  let mut module = scheme0(world.mp, "MP-C").await;
+  module.say(b'P', b"Ikept").await;
+  let rows = notification_rows(&world, 1).await;
+  assert_eq!(rows.len(), 1, "{rows:?}");
+  assert_eq!(rows[0].data, "I,kept", "the normal path stored the row");
+  assert_eq!(rows[0].subtype, None, "the MP row stores null: {:?}", rows[0].subtype);
+  let (status, body) = rest_get(&world, "/api/v2/vehicles/DEMO/notifications").await;
+  assert_eq!(status, 200, "{body}");
+  let list: Value = serde_json::from_str(&body).expect("json");
+  assert_eq!(list["persisted"], json!(true), "{body}");
+  let items = list["items"].as_array().expect("items");
+  assert_eq!(items.len(), 1, "{list}");
+  assert!(items[0].get("subtype").is_none(), "the member is absent: {}", items[0]);
+  finish(world).await;
+  }
+
+/// SPEC §33.7: the live `add` row of the stored-notes subscription and the
+/// stored row of the same notification are equal, subtype included.
+#[tokio::test]
+async fn stored_notification_equals_the_live_row()
+  {
+  let world = world(true).await;
+  let mut module = Mqtt::login(world.mqtt, "module", "driver", ACCOUNT_PW, Some("DEMO"), false).await;
+  let mut socket = subscribe_notes(world.http, &world.token).await;
+  module.publish("ovms/driver/DEMO/notify/alert/charge", "done").await;
+  // The delivery wake re-reads a store the writer has not reached yet, so
+  // the row arrives with the commit wake as one `add` change.
+  let deadline = Instant::now() + Duration::from_secs(3);
+  let mut add = Value::Null;
+  while Instant::now() < deadline
+    {
+    let left = deadline.saturating_duration_since(Instant::now());
+    let message = timeout(left, socket.next()).await;
+    let Ok(Some(Ok(Message::Text(text)))) = message
+    else
+      {
+      continue;
+      };
+    let note: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if let Some(change) = note["params"]["changes"].as_array().and_then(|changes| changes.iter().find(|change| change.get("add").is_some()))
+      {
+      add = change["add"]["row"].clone();
+      break;
+      }
+    }
+  assert!(!add.is_null(), "no add change arrived");
+  assert_eq!(add["subtype"], json!("charge"), "the MQTT topic level is the subtype: {add}");
+  assert_eq!(add["type"], json!("alert"), "{add}");
+  // The list holds the same row, byte for byte.
+  let (status, body) = rest_get(&world, "/api/v2/vehicles/DEMO/notifications").await;
+  assert_eq!(status, 200, "{body}");
+  let list: Value = serde_json::from_str(&body).expect("json");
+  let listed = list["items"].as_array().expect("items").iter().find(|item| item["id"] == add["id"]).expect("the row of the add change").clone();
+  assert_eq!(listed, add, "the add row equals the stored row");
   finish(world).await;
   }
 

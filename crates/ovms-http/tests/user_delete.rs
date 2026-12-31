@@ -430,6 +430,7 @@ async fn plant_history(history: &HistoryStore, vehicle: &str, record_number: i64
     lifetime: 86_400,
     expires_at: now + 86_400_000,
     data: "1,2,3".to_string(),
+    subtype: None,
     }).await.expect("history row");
   }
 

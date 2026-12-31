@@ -1,0 +1,11 @@
+-- sqlx 0.8 hardcodes the migrations table as _sqlx_migrations and has no
+-- set_table_name. Core versions stay in the 1.. range. History versions
+-- start at 1001 so the two never share a version. Each migrator sets
+-- ignore_missing, so a shared database accepts the other set's rows.
+-- Timestamps are UTC epoch milliseconds on both engines.
+-- SPEC section 33.7: a stored notification keeps its subtype, so the app
+-- shows the same icon and filter after a restart. Only a
+-- `*-Log-Notification` record writes it, null when the subtype is empty
+-- or is `-`; the importer and every other record write null. The column
+-- is not part of the record key (section 7.5).
+ALTER TABLE history_records ADD COLUMN subtype TEXT NULL;

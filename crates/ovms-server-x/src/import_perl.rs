@@ -2253,6 +2253,8 @@ impl RunState
       lifetime,
       expires_at,
       data: row.h_data.clone(),
+      // SPEC §33.7: an imported Perl row has no subtype.
+      subtype: None,
       }))
     }
 

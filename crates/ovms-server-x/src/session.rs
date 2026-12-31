@@ -2052,6 +2052,8 @@ fn queue_log_record(shared: &Shared, live: &Live, code: u8, body: &str)
     lifetime: seconds,
     expires_at: stamp.saturating_add(seconds.saturating_mul(1000)),
     data: body.to_string(),
+    // SPEC §33.7: only the notification log writes a subtype.
+    subtype: None,
     };
   if let Err(err) = shared.kernel.queue_history(&record)
     {
@@ -2176,6 +2178,8 @@ async fn store_history(shared: &Shared, live: &Live, record: &HistoryRecord, ack
     lifetime: record.lifetime,
     expires_at,
     data: record.data.clone(),
+    // SPEC §33.7: only the notification log writes a subtype.
+    subtype: None,
     };
   // SPEC §7.5: an acknowledged `h` record is written inline, before the ack;
   // an unacknowledged `H` record joins the bounded write queue, so the

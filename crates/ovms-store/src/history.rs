@@ -85,16 +85,17 @@ where
   }
 
 /// The SQL of one multi-row INSERT of `rows` rows into `history_records`.
+/// `subtype` is the SPEC §33.7 column; the utilisation writes bind null.
 fn insert_rows_sql(rows: usize) -> String
   {
-  let mut sql = String::from("INSERT INTO history_records (vehicle_id, vehicle_key, record_type, record_number, timestamp, lifetime, expires_at, data) VALUES ");
+  let mut sql = String::from("INSERT INTO history_records (vehicle_id, vehicle_key, record_type, record_number, timestamp, lifetime, expires_at, data, subtype) VALUES ");
   for index in 0..rows
     {
     if index > 0
       {
       sql.push_str(", ");
       }
-    sql.push_str("(?, ?, ?, ?, ?, ?, ?, ?)");
+    sql.push_str("(?, ?, ?, ?, ?, ?, ?, ?, ?)");
     }
   sql
   }
@@ -140,7 +141,7 @@ async fn insert_chunk_tx(db: &Db, chunk: &[(String, &NewHistory)]) -> Result<u64
     let mut insert = sqlx::query(&sql);
     for (key, record) in chunk
       {
-      insert = insert.bind(&record.vehicle_id).bind(key).bind(&record.record_type).bind(record.record_number).bind(record.timestamp).bind(record.lifetime).bind(record.expires_at).bind(&record.data);
+      insert = insert.bind(&record.vehicle_id).bind(key).bind(&record.record_type).bind(record.record_number).bind(record.timestamp).bind(record.lifetime).bind(record.expires_at).bind(&record.data).bind(&record.subtype);
       }
     let result = insert.execute(&mut *tx).await.map_err(map_db)?;
     tx.commit().await.map_err(map_db)?;
@@ -280,7 +281,7 @@ async fn add_chunk_tx(db: &Db, written: &[ToWrite], record_type: &str, stamp: i6
     let mut insert = sqlx::query(&sql);
     for row in written
       {
-      insert = insert.bind(&row.vehicle_id).bind(&row.key).bind(record_type).bind(row.number).bind(row.timestamp).bind(row.lifetime).bind(row.expires_at).bind(&row.data);
+      insert = insert.bind(&row.vehicle_id).bind(&row.key).bind(record_type).bind(row.number).bind(row.timestamp).bind(row.lifetime).bind(row.expires_at).bind(&row.data).bind(Option::<String>::None);
       }
     insert.execute(&mut *tx).await.map_err(map_db)?;
     tx.commit().await.map_err(map_db)?;
@@ -299,7 +300,7 @@ macro_rules! replace_or_insert
     {
     {
     sqlx::query("DELETE FROM history_records WHERE vehicle_key = ? AND record_type = ? AND record_number = ? AND timestamp = ?").bind($key).bind(&$record.record_type).bind($record.record_number).bind($record.timestamp).execute(&mut *$tx).await.map_err(map_db)?;
-    let result = sqlx::query("INSERT INTO history_records (vehicle_id, vehicle_key, record_type, record_number, timestamp, lifetime, expires_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(&$record.vehicle_id).bind($key).bind(&$record.record_type).bind($record.record_number).bind($record.timestamp).bind($record.lifetime).bind($record.expires_at).bind(&$record.data).execute(&mut *$tx).await.map_err(map_db)?;
+    let result = sqlx::query("INSERT INTO history_records (vehicle_id, vehicle_key, record_type, record_number, timestamp, lifetime, expires_at, data, subtype) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(&$record.vehicle_id).bind($key).bind(&$record.record_type).bind($record.record_number).bind($record.timestamp).bind($record.lifetime).bind($record.expires_at).bind(&$record.data).bind(&$record.subtype).execute(&mut *$tx).await.map_err(map_db)?;
     result.inserted()?
     }
     };
@@ -632,7 +633,7 @@ impl HistoryStore
       };
     let key = canonical("vehicle", &filter.vehicle_id)?;
     let limit = filter.limit.clamp(1, HISTORY_QUERY_LIMIT);
-    let mut sql = String::from("SELECT id, vehicle_id, record_type, record_number, timestamp, lifetime, expires_at, data FROM history_records WHERE vehicle_key = ? AND expires_at > ?");
+    let mut sql = String::from("SELECT id, vehicle_id, record_type, record_number, timestamp, lifetime, expires_at, data, subtype FROM history_records WHERE vehicle_key = ? AND expires_at > ?");
     if filter.record_type.is_some()
       {
       sql.push_str(" AND record_type = ?");
@@ -938,7 +939,7 @@ impl HistoryStore
     let key = canonical("vehicle", vehicle_id)?;
     on_pool!(db, pool,
       {
-      let row = sqlx::query("SELECT id, vehicle_id, record_type, record_number, timestamp, lifetime, expires_at, data FROM history_records WHERE vehicle_key = ? AND record_type = ? AND record_number = ? AND timestamp = ? LIMIT 1").bind(&key).bind(record_type).bind(record_number).bind(timestamp).fetch_optional(pool).await.map_err(map_db)?;
+      let row = sqlx::query("SELECT id, vehicle_id, record_type, record_number, timestamp, lifetime, expires_at, data, subtype FROM history_records WHERE vehicle_key = ? AND record_type = ? AND record_number = ? AND timestamp = ? LIMIT 1").bind(&key).bind(record_type).bind(record_number).bind(timestamp).fetch_optional(pool).await.map_err(map_db)?;
       match row
         {
         Some(row) => history_from(&row).map(Some).map_err(map_db),
@@ -958,7 +959,7 @@ impl HistoryStore
       };
     on_pool!(db, pool,
       {
-      let row = sqlx::query("SELECT id, vehicle_id, record_type, record_number, timestamp, lifetime, expires_at, data FROM history_records WHERE id = ?").bind(id).fetch_one(pool).await.map_err(map_db)?;
+      let row = sqlx::query("SELECT id, vehicle_id, record_type, record_number, timestamp, lifetime, expires_at, data, subtype FROM history_records WHERE id = ?").bind(id).fetch_one(pool).await.map_err(map_db)?;
       history_from(&row).map_err(map_db)
       })
     }
@@ -995,6 +996,7 @@ fn history_from(row: &impl ReadRow) -> Result<HistoryRecord, sqlx::Error>
     lifetime: row.i64("lifetime")?,
     expires_at: row.i64("expires_at")?,
     data: row.string("data")?,
+    subtype: row.opt_string("subtype")?,
     })
   }
 #[cfg(test)]

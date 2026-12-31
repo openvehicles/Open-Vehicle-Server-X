@@ -812,6 +812,11 @@ pub struct HistoryRecord
   pub lifetime: i64,
   pub expires_at: i64,
   pub data: String,
+  /// SPEC §33.7: the notification subtype. Only a `*-Log-Notification`
+  /// record carries it, null when the subtype is empty or is `-`; the
+  /// importer and every other record read null. Not part of the record
+  /// key (§7.5).
+  pub subtype: Option<String>,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -824,6 +829,10 @@ pub struct NewHistory
   pub lifetime: i64,
   pub expires_at: i64,
   pub data: String,
+  /// SPEC §33.7: the notification subtype. Only the notification log
+  /// writes it, null when the subtype is empty or is `-`; every other
+  /// writer leaves it null.
+  pub subtype: Option<String>,
   }
 
 /// Round A15: one `add` to a history row, as the utilisation flush sends

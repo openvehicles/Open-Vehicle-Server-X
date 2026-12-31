@@ -872,6 +872,7 @@ fn history_row(vehicle: &str, kind: &str, number: i64, timestamp: i64, expires_a
     lifetime: 86_400,
     expires_at,
     data: "payload".to_string(),
+    subtype: None,
     }
   }
 
@@ -889,6 +890,75 @@ async fn history_row_cap_deletes_oldest_first()
   drop(history);
   let _ = std::fs::remove_dir_all(&dir);
   mysql_history("cap", row_cap_check).await;
+  }
+
+/// SPEC §33.7: a stored `*-Log-Notification` keeps its subtype across a
+/// restart, a row whose notification had none reads null, and `data` keeps
+/// the `<letter>,<text>` form. Runs on SQLite and on MariaDB/MySQL: store,
+/// close the pool, reopen on the same database, list.
+#[tokio::test]
+async fn notification_subtype_survives_a_restart()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-subtype-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  subtype_reopen(Engine::Sqlite, &sqlite_url(&dir.join("history.db")), "").await;
+  let _ = std::fs::remove_dir_all(&dir);
+  let Some(target) = mysql_target()
+    else
+    {
+    if mysql_required()
+      {
+      panic!("OVMS_TEST_MYSQL_REQUIRED=1 but no MariaDB target");
+      }
+    eprintln!("ovms-store: notification subtype MariaDB half skipped");
+    return;
+    };
+  let _mysql = mysql_gate().lock().await;
+  let admin = admin_pool(&target).await;
+  let name = db_name("subtype");
+  create_db(&admin, &name).await;
+  subtype_reopen(Engine::Mysql, &mysql_url(&target, &name), &target.password_file).await;
+  drop_db(&admin, &name).await;
+  }
+
+/// The body of `notification_subtype_survives_a_restart`, on one database
+/// of either engine: store, reopen, list.
+async fn subtype_reopen(engine: Engine, url: &str, password_file: &str)
+  {
+  let notification = |number: i64, subtype: Option<&str>| NewHistory
+    {
+    vehicle_id: "DEMO".to_string(),
+    // The record type of a stored notification (SPEC §26.14, §33.7).
+    record_type: "*-Log-Notification".to_string(),
+    record_number: number,
+    timestamp: T0 + 1_000 * number,
+    lifetime: 30 * 86_400,
+    expires_at: T0 + 30 * 86_400_000,
+    data: if number == 1 { "I,charging done".to_string() } else { "A,plain".to_string() },
+    subtype: subtype.map(str::to_string),
+    };
+  let (history, _) = HistoryStore::connect(engine, url, password_file).await.expect("history");
+  history.append(&notification(1, Some("charge.done"))).await.expect("stored").expect("row");
+  history.append(&notification(2, None)).await.expect("stored").expect("row");
+  history.close().await;
+  drop(history);
+  let (reopened, _) = HistoryStore::connect(engine, url, password_file).await.expect("reopen");
+  let rows = reopened.query(&HistoryFilter
+    {
+    vehicle_id: "DEMO".to_string(),
+    record_type: Some("*-Log-Notification".to_string()),
+    now: T0 + 1,
+    limit: 10,
+    ..Default::default()
+    }).await.expect("rows");
+  assert_eq!(rows.len(), 2, "{rows:?}");
+  let typed = rows.iter().find(|row| row.record_number == 1).expect("the typed row");
+  assert_eq!(typed.subtype.as_deref(), Some("charge.done"), "the subtype survived the restart");
+  assert_eq!(typed.data, "I,charging done", "data is unchanged");
+  let plain = rows.iter().find(|row| row.record_number == 2).expect("the plain row");
+  assert_eq!(plain.subtype, None, "a notification without a subtype reads null");
+  assert_eq!(plain.data, "A,plain", "data is unchanged");
+  reopened.close().await;
   }
 
 /// D30 (SPEC §7.5, review SCL-03): the hourly expiry sweep deletes in
@@ -1656,7 +1726,7 @@ async fn shared_sqlite(path: &std::path::Path)
   let url = sqlite_url(path);
   shared_stores(Engine::Sqlite, &url, "").await;
   let versions = sqlite_versions(path).await;
-  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1001]);
+  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1001, 1002]);
   let tables = sqlite_tables(path).await;
   assert!(tables.iter().any(|name| name == "users"));
   assert!(tables.iter().any(|name| name == "history_records"));
@@ -1709,7 +1779,7 @@ async fn assert_mysql_layout(pool: &sqlx::MySqlPool, core: &str, history: &str, 
   assert!(!history_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "history_records"));
-  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1001]);
+  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1001, 1002]);
   }
 
 /// The table names of one MariaDB schema, sorted.

@@ -2390,7 +2390,7 @@ paths:
       description: |
         Lists the notifications of the vehicle, newest first (SPEC §7.3, §26.14). Rows created before the `created_at` of the current vehicle row are not returned, as for history (SPEC §7.5, §31 L13); a grantee with `read` sees the whole history from that floor (§31 L20). The order was oldest first before stage 6; the web UI is the only client.
 
-        With a history backend (`[history] backend` not `none`) it reads the `*-Log-Notification` history records, which survive a restart: `limit` (default 50, at most 200) and `cursor` page to older rows, `q` keeps the rows whose text contains the given substring (case-insensitive) and `type` keeps one type (`info`, `alert` or `error`). Imported Perl rows of that type appear the same way. A row whose data does not start with a letter and a comma is shown as `info` with the whole data as its text. A stored notification has no `subtype`, and its `id` is `<unix seconds>-<record number>`, the same id as the live `add` row. The answer has `persisted: true`.
+        With a history backend (`[history] backend` not `none`) it reads the `*-Log-Notification` history records, which survive a restart: `limit` (default 50, at most 200) and `cursor` page to older rows, `q` keeps the rows whose text contains the given substring (case-insensitive) and `type` keeps one type (`info`, `alert` or `error`). Imported Perl rows of that type appear the same way. A row whose data does not start with a letter and a comma is shown as `info` with the whole data as its text. A stored notification has a `subtype` when the notification had one (SPEC §33.7), and its `id` is `<unix seconds>-<record number>`, the same id as the live `add` row. The answer has `persisted: true`.
 
         With `backend = "none"` it answers the last 50 notifications held in memory, newest first (`q` and `type` filter those rows; `next_cursor` is `null`), with `persisted: false`.
 
@@ -8667,7 +8667,7 @@ components:
           description: Notification type.
         subtype:
           type: string
-          description: "Subtype, for example `charge.done`. Absent on a stored notification: the subtype is not stored (SPEC §26.14)."
+          description: "Subtype, for example `charge.done`. A stored row has it when the notification had one; it is absent for an MP notification and for an imported Perl row (SPEC §33.7)."
         text:
           type: string
           description: Message text.

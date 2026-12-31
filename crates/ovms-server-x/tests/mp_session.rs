@@ -920,6 +920,7 @@ async fn remember(world: &World, kind: &str, number: i64, at: i64, data: &str)
     lifetime: 86_400,
     expires_at: unix_ms() + 86_400_000 * 10,
     data: data.to_string(),
+    subtype: None,
     }).await.expect("history");
   }
 
@@ -1834,6 +1835,7 @@ async fn c32_d_reads_the_message_log()
       lifetime: 86_400,
       expires_at: unix_ms() + 86_400_000 * 10,
       data: data.to_string(),
+      subtype: None,
       }).await.expect("history");
     }
   let rows = world.server.handle.kernel().history().query(&ovms_store::HistoryFilter

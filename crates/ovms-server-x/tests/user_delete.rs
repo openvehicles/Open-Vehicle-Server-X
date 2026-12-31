@@ -685,6 +685,7 @@ async fn vehicle_delete_removes_history_and_sessions()
       lifetime: 86_400,
       expires_at: now + 86_400_000,
       data: "1,2,3".to_string(),
+      subtype: None,
       }).await.expect("history row");
     }
   assert!(kernel.apply(ovms_core::Change::Metric

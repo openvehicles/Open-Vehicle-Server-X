@@ -315,6 +315,7 @@ fn note(vehicle: &str, number: i64, at: i64, data: &str) -> NewHistory
     lifetime: 30 * 86_400,
     expires_at: at + 30 * 86_400 * 1000,
     data: data.to_string(),
+    subtype: None,
     }
   }
 

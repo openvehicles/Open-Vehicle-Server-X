@@ -3075,8 +3075,9 @@ fn memory_note(index: usize, note: &ovms_core::Notification) -> Value
 
 /// The stored notifications, newest first (SPEC §26.14). `limit` is 1 to
 /// 200, default 50; `cursor` pages to older rows; `q` is a case-insensitive
-/// substring of the text and `type` keeps one type. A stored row has no
-/// `subtype`, and its id is `<unix seconds>-<record number>`.
+/// substring of the text and `type` keeps one type. A stored row carries
+/// the `subtype` of its notification (SPEC §33.7), and its id is
+/// `<unix seconds>-<record number>`.
 async fn stored_notes(ctx: &Ctx<'_>, vehicle_id: &str, created_at: i64, params: &Value) -> Result<Answer, Problem>
   {
   let limit = note_limit(params)?;
@@ -3110,7 +3111,8 @@ async fn stored_notes(ctx: &Ctx<'_>, vehicle_id: &str, created_at: i64, params: 
 
 /// One stored notification. A row whose data does not start with a letter
 /// and a comma is shown as `info`, with the whole data as its text
-/// (SPEC §26.14).
+/// (SPEC §26.14). The `subtype` member is present only when the record
+/// carries one (SPEC §33.7).
 fn stored_note(record: &ovms_store::HistoryRecord) -> Value
   {
   let (kind, text) = match record.data.split_once(',')
@@ -3121,13 +3123,18 @@ fn stored_note(record: &ovms_store::HistoryRecord) -> Value
     _ => ("info", record.data.as_str()),
     };
   let seconds = record.timestamp.div_euclid(1000);
-  json!(
+  let mut row = json!(
     {
     "id": format!("{seconds}-{}", record.record_number),
     "type": kind,
     "text": text,
     "at": rfc3339(record.timestamp),
-    })
+    });
+  if let Some(subtype) = &record.subtype
+    {
+    row["subtype"] = json!(subtype);
+    }
+  row
   }
 
 /// `limit` of `vehicle.notifications.list`: 1 to 200, default 50

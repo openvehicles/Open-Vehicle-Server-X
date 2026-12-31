@@ -2115,8 +2115,8 @@ async fn history_only_import_is_idempotent()
   let seed = vec![
     owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
     car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
-    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2026-12-31 00:00:00"),
-    hmsg(1, "VEH1", "S", 2, "13.0,70", "2026-01-02 03:05:05", "2026-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 2, "13.0,70", "2026-01-02 03:05:05", "2027-12-31 00:00:00"),
     ];
   let Some((source, mut args)) = setup_history_source("honly_idem", &seed, 3650).await
   else
@@ -2157,7 +2157,7 @@ async fn history_only_import_leaves_core_store_unchanged()
   let seed = vec![
     owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
     car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
-    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2026-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
     ];
   let Some((source, mut args)) = setup_history_source("honly_core", &seed, 3650).await
   else
@@ -2191,8 +2191,8 @@ async fn history_only_import_skips_unknown_vehicles()
     owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
     car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
     car(1, "VEH9", "Unknown", "abc123", "CAR", 0),
-    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2026-12-31 00:00:00"),
-    hmsg(1, "VEH9", "S", 1, "9.0,40", "2026-01-02 03:04:05", "2026-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
+    hmsg(1, "VEH9", "S", 1, "9.0,40", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
     ];
   let Some((source, mut args)) = setup_history_source("honly_skip", &seed, 3650).await
   else

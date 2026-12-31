@@ -562,6 +562,7 @@ async fn scenario(world: &World)
     lifetime: 86_400,
     expires_at: now + 86_400,
     data: "5".to_string(),
+    subtype: None,
     }).await.expect("history row");
   world.server.handle.kernel().registry().store().upsert_push(&NewPush
     {

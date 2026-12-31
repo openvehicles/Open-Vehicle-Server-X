@@ -633,6 +633,7 @@ async fn history_none_drops_and_sqlite_keeps()
     lifetime: 10,
     expires_at: T0 + 10,
     data: "a".to_string(),
+    subtype: None,
     }).await.expect("none");
   assert!(dropped.is_none());
   let url = format!("sqlite:{}", lab.dir.join("history.db").display());
@@ -652,6 +653,7 @@ async fn history_none_drops_and_sqlite_keeps()
     lifetime: 10,
     expires_at: T0 + 10,
     data: "a".to_string(),
+    subtype: None,
     }).await.expect("kept");
   assert!(kept.is_some());
   }
@@ -678,6 +680,7 @@ async fn inline_history_for_removed_vehicle_is_dropped()
     lifetime: 10,
     expires_at: T0 + 10,
     data: "a".to_string(),
+    subtype: None,
     };
   let kept = core.record_history(&record(1)).await.expect("kept");
   assert!(kept.is_some(), "a known vehicle keeps its record");
@@ -1060,6 +1063,7 @@ async fn limit_queue_bytes()
     lifetime: 10,
     expires_at: T0 + 10,
     data: data.to_string(),
+    subtype: None,
     };
   // The normal path: a small record is queued and its bytes are held.
   lab.core.queue_history(&record(1, "small")).expect("queued");
@@ -1244,6 +1248,7 @@ async fn reused_vehicle_id_hides_old_history()
     lifetime: 86_400_000,
     expires_at: old.created_at + 86_400_000,
     data: "old history".to_string(),
+    subtype: None,
     }).await.expect("old");
 
   // The normal path first: a row at the floor is returned.
@@ -1256,6 +1261,7 @@ async fn reused_vehicle_id_hides_old_history()
     lifetime: 86_400_000,
     expires_at: old.created_at + 86_400_000,
     data: "own history".to_string(),
+    subtype: None,
     }).await.expect("own");
   let seen = lab.core.history().query_newest_first(&history_filter("REUSE", Some(old.created_at))).await.expect("query");
   assert!(seen.iter().any(|row| row.data == "own history"), "the owner sees their row: {seen:?}");
@@ -1273,6 +1279,7 @@ async fn reused_vehicle_id_hides_old_history()
     lifetime: 86_400_000,
     expires_at: old.created_at + 86_400_000,
     data: "old history".to_string(),
+    subtype: None,
     }).await.expect("retained");
   let bob = lab.core.registry().create_user(&user("Bob", false)).await.expect("bob");
   let fresh = lab.core.registry().create_vehicle(&NewVehicle
@@ -1306,6 +1313,7 @@ async fn reused_vehicle_id_hides_old_notifications()
     lifetime: 86_400_000,
     expires_at: old.created_at + 86_400_000,
     data: "I,old note".to_string(),
+    subtype: None,
     }).await.expect("old");
   lab.core.history().append(&NewHistory
     {
@@ -1316,6 +1324,7 @@ async fn reused_vehicle_id_hides_old_notifications()
     lifetime: 86_400_000,
     expires_at: old.created_at + 86_400_000,
     data: "I,own note".to_string(),
+    subtype: None,
     }).await.expect("own");
 
   // The normal path first: the owner sees their own notification.
@@ -1335,6 +1344,7 @@ async fn reused_vehicle_id_hides_old_notifications()
     lifetime: 86_400_000,
     expires_at: old.created_at + 86_400_000,
     data: "I,old note".to_string(),
+    subtype: None,
     }).await.expect("retained");
   let bob = lab.core.registry().create_user(&user("Bob", false)).await.expect("bob");
   let fresh = lab.core.registry().create_vehicle(&NewVehicle
@@ -1438,6 +1448,7 @@ async fn per_vehicle_history_share()
     lifetime: 10,
     expires_at: T0 + 10,
     data: "ok".to_string(),
+    subtype: None,
     };
   // The normal path: under the share, both records are queued and nothing
   // is dropped.
@@ -1487,6 +1498,7 @@ async fn records_dropped_count_unchanged_by_floor()
     lifetime: 10,
     expires_at: T0 + 10,
     data: "ok".to_string(),
+    subtype: None,
     };
   // The normal path: under the share, both records are queued.
   lab.core.queue_history(&record(1)).expect("queued");
@@ -1537,6 +1549,7 @@ async fn queue_share_still_read_at_startup_only()
     lifetime: 10,
     expires_at: T0 + 10,
     data: "ok".to_string(),
+    subtype: None,
     };
   // The normal path: the startup share of 2 queues two records and drops
   // the third.

@@ -2004,6 +2004,7 @@ async fn sweeper_uses_the_same_cascade()
     lifetime: 86_400,
     expires_at: now + 86_400_000,
     data: "1,2,3".to_string(),
+    subtype: None,
     }).await.expect("history row");
   // The purge with the stale counts removes everything through the cascade.
   crate::stores::apply_unverified_purge(&kernel, crate::config::EmailVerification::Required, &counts).await;
@@ -2094,6 +2095,7 @@ async fn delete_history_failure_still_204_and_logs_error()
     lifetime: 86_400,
     expires_at: now + 86_400_000,
     data: "1,2,3".to_string(),
+    subtype: None,
     }).await.expect("history row");
   let body = r#"{"username":"boss","password":"boss-pass-01"}"#;
   let login = http_call(http, &format!("POST /api/v2/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())).await;

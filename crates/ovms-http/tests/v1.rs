@@ -1653,6 +1653,7 @@ async fn historical_counts_are_numbers()
       lifetime: 86_400 * 365,
       expires_at: unix_ms() + 86_400 * 365 * 1000,
       data: data.to_string(),
+      subtype: None,
       }
     };
   for (number, at, data) in
@@ -1687,6 +1688,40 @@ async fn historical_counts_are_numbers()
   // Ordered by timestamp, so the 2025 row is first.
   assert_eq!(rows[0]["h_recordnumber"], 3);
   assert_eq!(rows[2]["h_recordnumber"], 2);
+  }
+
+/// SPEC §33.7: the v1 historical routes do not show the subtype column.
+/// The record stored with a subtype answers the same body as before it —
+/// the legacy `h_data`, `h_recordnumber` and `h_timestamp` members, and a
+/// summary without the column.
+#[tokio::test]
+async fn v1_historical_output_is_unchanged_by_subtype()
+  {
+  let lab = lab_with_history(snapshot(), true).await;
+  let owner = user(&lab, "demo").await;
+  vehicle(&lab, owner, "DEMO").await;
+  let at = 1_769_904_000_000;
+  lab.history.append(&ovms_store::NewHistory
+    {
+    vehicle_id: "DEMO".to_string(),
+    record_type: "trip".to_string(),
+    record_number: 1,
+    timestamp: at,
+    lifetime: 86_400 * 365,
+    expires_at: unix_ms() + 86_400 * 365 * 1000,
+    data: "10,20,30".to_string(),
+    subtype: Some("charge.done".to_string()),
+    }).await.expect("row");
+  let cookie = cookie_of(&send(&lab.app, "GET", &format!("/api/cookie?username=demo&password={PASSWORD}"), None, "1.2.3.4").await);
+  let records = send(&lab.app, "GET", "/api/historical/DEMO/trip", Some(&cookie), "1.2.3.4").await;
+  assert_eq!(records.status, 200, "{}", records.body);
+  assert_eq!(records.body.trim(), r#"[{"h_data":"10,20,30","h_recordnumber":1,"h_timestamp":"2026-02-01 00:00:00"}]"#, "the records body has no subtype: {}", records.body);
+  let summary = send(&lab.app, "GET", "/api/historical/DEMO", Some(&cookie), "1.2.3.4").await;
+  assert_eq!(summary.status, 200, "{}", summary.body);
+  let doc: Value = serde_json::from_str(summary.body.trim()).expect("json");
+  assert_eq!(doc.as_array().expect("summary").len(), 1);
+  assert!(doc[0].get("subtype").is_none(), "the summary has no subtype: {}", summary.body);
+  assert_eq!(doc[0]["totalrecs"], 1);
   }
 
 /// SPEC §8.3 (Perl `ApiHttpCore.pm:407,511,561,611,666`): when the record a

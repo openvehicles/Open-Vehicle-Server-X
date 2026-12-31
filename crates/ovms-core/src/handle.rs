@@ -1601,6 +1601,8 @@ impl Core
       lifetime,
       expires_at: now.saturating_add(life.saturating_mul(1000)),
       data: data.to_string(),
+      // SPEC §33.7: only the notification log writes a subtype.
+      subtype: None,
       })
     }
 
