@@ -1323,7 +1323,7 @@ fn restart_config(dir: &std::path::Path, http_port: u16) -> String
   {
   format!(
     "[server]\ndata_dir = \"{}\"\n\n[v2]\nlisten = \"127.0.0.1:0\"\ntls_listen = \"\"\n\n[mqtt]\nlisten = \"127.0.0.1:0\"\ntls_listen = \"\"\n\n[http]\nlisten = \"127.0.0.1:{http_port}\"\ntls_listen = \"\"\n\n[tls]\nchain_file = \"\"\nkey_file = \"\"\n\n[mail]\nfrom = \"OVMS <ovms@ovms.test>\"\ntransport = \"sink\"\n\n[democar]\nenabled = false\n\n[limits]\ngrant_mails_per_grantee_day = 5\n",
-    dir.display()
+    dir.display().to_string().replace('\\', "/")
   )
   }
 

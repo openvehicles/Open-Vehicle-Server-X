@@ -1117,13 +1117,28 @@ async fn unchanged_metric_not_projected()
   assert_eq!(reader.subscribe("ovms/alice/#").await, 0);
   // The normal path: the first value is projected.
   lab.core.apply(metric_change("CAR1", "v/b/soc", "50", Source::Mp)).expect("apply");
-  let first = reader.topic_payload_within(Duration::from_secs(5), "ovms/alice/CAR1/metric/v/b/soc").await;
-  assert_eq!(first.as_deref(), Some(&b"50"[..]), "a changed value is projected");
+  // The stored copy for the new subscription (retain set) can come before or
+  // after the live one, because the value is written right after the
+  // subscribe. Only the live copies are counted: there is exactly one.
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+  loop
+    {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let message = reader.next_publish(left).await.expect("a changed value is projected");
+    if !message.retain && message.topic == "ovms/alice/CAR1/metric/v/b/soc"
+      {
+      assert_eq!(message.payload, b"50");
+      break;
+      }
+    }
   let before = lab.core.hubs().projector().skipped_unchanged();
   // The same value again: nothing is published.
   lab.core.apply(metric_change("CAR1", "v/b/soc", "50", Source::Mp)).expect("apply");
   tokio::time::sleep(Duration::from_millis(400)).await;
-  assert!(reader.next_publish(Duration::from_millis(600)).await.is_none(), "an unchanged value publishes nothing");
+  while let Some(extra) = reader.next_publish(Duration::from_millis(600)).await
+    {
+    assert!(extra.retain, "an unchanged value publishes nothing, got {} {:?}", extra.topic, String::from_utf8_lossy(&extra.payload));
+    }
   assert!(lab.core.hubs().projector().skipped_unchanged() > before, "the skip is counted");
   }
 

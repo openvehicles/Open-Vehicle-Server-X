@@ -359,15 +359,25 @@ async fn limit_mqtt_queue_bytes_counts_v5_properties()
   let mut slow = Client::from_plain(connect_small(addr), true, "slow", Some("alice"), Some(PASS)).await;
   assert_eq!(slow.subscribe("ovms/alice/prop/#").await, 0);
   let mut fast = Client::login(addr, true, "fast", Some("alice"), Some(PASS)).await;
-  let before = rss_kb();
-  for index in 0..4
+  // The size is of the whole test process, and other tests run beside this
+  // one. Growth of its own comes back on every try, theirs does not.
+  let mut grew = u64::MAX;
+  for _ in 0..RSS_TRIES
     {
-    fast.publish_user_property(&format!("ovms/alice/prop/{index}"), b"x", 240_000).await;
+    let before = rss_kb();
+    for index in 0..4
+      {
+      fast.publish_user_property(&format!("ovms/alice/prop/{index}"), b"x", 240_000).await;
+      }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let bytes = lab.broker.queue_bytes("slow").await.unwrap_or(0);
+    assert!(bytes <= 8 * 1024 * 1024, "queue bytes {bytes}");
+    grew = grew.min(rss_kb().saturating_sub(before));
+    if grew < 256 * 1024
+      {
+      break;
+      }
     }
-  tokio::time::sleep(Duration::from_millis(400)).await;
-  let bytes = lab.broker.queue_bytes("slow").await.unwrap_or(0);
-  assert!(bytes <= 8 * 1024 * 1024, "queue bytes {bytes}");
-  let grew = rss_kb().saturating_sub(before);
   assert!(grew < 256 * 1024, "rss grew {grew} KiB");
   }
 
@@ -377,16 +387,26 @@ async fn seat_filters_pruned_on_unsubscribe()
   let (lab, addr) = up().await;
   let mut client = Client::login(addr, true, "filt", Some("alice"), Some(PASS)).await;
   assert_eq!(client.code, 0);
-  let before = rss_kb();
   let wide = "x".repeat(60_000);
-  for index in 0..3_000
+  // The size is of the whole test process, and other tests run beside this
+  // one. Growth of its own comes back on every try, theirs does not.
+  let mut grew = u64::MAX;
+  for _ in 0..RSS_TRIES
     {
-    let filter = format!("ovms/alice/{wide}{index}");
-    let _ = client.subscribe(&filter).await;
-    client.unsubscribe(&filter).await;
+    let before = rss_kb();
+    for index in 0..3_000
+      {
+      let filter = format!("ovms/alice/{wide}{index}");
+      let _ = client.subscribe(&filter).await;
+      client.unsubscribe(&filter).await;
+      }
+    assert!(lab.broker.filter_count("filt") <= 100, "filters {}", lab.broker.filter_count("filt"));
+    grew = grew.min(rss_kb().saturating_sub(before));
+    if grew < (64 * 1024 + ARENA_SLACK_KIB) as u64
+      {
+      break;
+      }
     }
-  assert!(lab.broker.filter_count("filt") <= 100, "filters {}", lab.broker.filter_count("filt"));
-  let grew = rss_kb().saturating_sub(before);
   // The arena pool (4 permits x 19 MiB, SPEC §9.2) may warm inside this
   // window; the flood's own growth stays under the old budget.
   assert!(grew < (64 * 1024 + ARENA_SLACK_KIB) as u64, "rss grew {grew} KiB");

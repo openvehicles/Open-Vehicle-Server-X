@@ -616,6 +616,7 @@ fn has_hash(text: &str) -> bool
   #[tokio::test]
   async fn feed_fill_single_flight()
     {
+    let _cache = CACHE_LOCK.lock().await;
     let lab = lab("http://feeds-flight.test").await;
     category(&lab, "flight").await;
     let now = unix_ms();

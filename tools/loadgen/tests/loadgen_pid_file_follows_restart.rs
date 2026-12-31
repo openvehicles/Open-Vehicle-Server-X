@@ -5,7 +5,9 @@
 
 //! The sampler follows a PID file that is rewritten mid-run: two live
 //! segments are reported, and a PID that briefly names a dead process is
-//! a counted sample error, never a panic.
+//! a counted sample error, never a panic. The sampler reads `ps`, so the
+//! test is for Unix.
+#![cfg(unix)]
 
 mod common;
 

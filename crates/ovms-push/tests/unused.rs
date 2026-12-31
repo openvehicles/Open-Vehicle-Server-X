@@ -525,8 +525,10 @@ async fn failed_reminder_is_sent_again_and_never_leads_to_a_removal()
   // While that reminder is on its way, a pass reminds nobody.
   assert_eq!(push.unused_sweep(base, &limits()).await.expect("sweep").phones_reminded, 0);
   // It fails, so a later pass is due again, and nothing was removed.
+  // Windows takes seconds to refuse a connection to a closed port.
   let mut again = 0;
-  for _ in 0..200
+  let deadline = std::time::Instant::now() + Duration::from_secs(60);
+  while std::time::Instant::now() < deadline
     {
     let sweep = push.unused_sweep(base + 20 * DAY_MS, &limits()).await.expect("sweep");
     assert_eq!(sweep.removed, 0, "never removed without a reminder");

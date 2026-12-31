@@ -743,7 +743,7 @@ async fn refused_reload_changes_nothing()
   // different limit. The reload is refused and the limit stays at 2.
   let bad_fcm = dir.join("fcm.json");
   std::fs::write(&bad_fcm, "{}").unwrap();
-  let refused = text.replacen("credentials_file = \"\"", &format!("credentials_file = \"{}\"", bad_fcm.display()), 1).replace("login_failures_per_minute = 2", "login_failures_per_minute = 1");
+  let refused = text.replacen("credentials_file = \"\"", &format!("credentials_file = \"{}\"", bad_fcm.display().to_string().replace('\\', "/")), 1).replace("login_failures_per_minute = 2", "login_failures_per_minute = 1");
   std::fs::write(&path, &refused).unwrap();
   let err = server.handle.reload().expect_err("bad fcm credentials");
   assert!(err.contains("push_fcm.credentials_file"), "{err}");
@@ -1702,9 +1702,9 @@ async fn limit_ws_outbound_queue_bytes()
           }
         // The close frame cannot pass the full kernel buffers of an end that
         // did not read, so on Linux the server drops the socket after the
-        // frame's send window and this end sees a reset. The idle and ping
+        // frame's send window and this end sees `dropped`. The idle and ping
         // clocks are off: only the queue can end this socket.
-        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset =>
+        Err(err) if dropped(&err) =>
           {
           saw_close = Some(4429);
           break;
@@ -2372,9 +2372,10 @@ async fn busy_pool_shortens_first_line_deadline()
 /// Read the flooded socket until the server closes it over the global cap.
 /// The close is 4429. The server drops the socket with calls of the flood
 /// still unread, and Linux then sends a reset that can discard the close
-/// frame, so a reset counts too. Nothing else can end the socket within
-/// these 25 s: the idle and ping clocks are off and the per-connection cap
-/// waits 30 s.
+/// frame, so a reset counts too, and so does the end of the stream, which is
+/// what this half reads when the writing half met the reset first. Nothing
+/// else can end the socket within these 25 s: the idle and ping clocks are
+/// off and the per-connection cap waits 30 s.
 #[cfg(unix)]
 async fn over_total_closed(read: &mut tokio::net::tcp::OwnedReadHalf)
   {
@@ -2393,11 +2394,19 @@ async fn over_total_closed(read: &mut tokio::net::tcp::OwnedReadHalf)
         }
       Err(err) =>
         {
-        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "the over-cap connection is closed: {err}");
+        assert!(dropped(&err), "the over-cap connection is closed: {err}");
         return;
         }
       }
     }
+  }
+
+/// Whether the server dropped the socket: a reset, or the end of the stream
+/// when the writing half took the reset.
+#[cfg(unix)]
+fn dropped(err: &std::io::Error) -> bool
+  {
+  matches!(err.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof)
   }
 
 /// One server WebSocket frame before `deadline`; `TimedOut` after it.

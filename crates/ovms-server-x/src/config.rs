@@ -2803,8 +2803,10 @@ client_id = "com.example.signin"
   fn empty_paths_resolve_under_data_dir()
     {
     let config = Config::default();
-    assert_eq!(config.core_db_url(), "sqlite:./data/ovms.db");
-    assert_eq!(config.history_url(), "sqlite:./data/history.db");
+    // Windows joins with a backslash.
+    let data = std::path::Path::new("./data");
+    assert_eq!(config.core_db_url(), format!("sqlite:{}", data.join("ovms.db").display()));
+    assert_eq!(config.history_url(), format!("sqlite:{}", data.join("history.db").display()));
     assert_eq!(config.jwt_key_path(), std::path::PathBuf::from("./data/jwt.key"));
     assert_eq!(config.data_key_path(), std::path::PathBuf::from("./data/data.key"));
     }
