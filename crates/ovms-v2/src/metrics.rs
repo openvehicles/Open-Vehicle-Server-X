@@ -269,7 +269,7 @@ fn firmware() -> Vec<Slot>
     slot("v.vin", Shape::Encoded),
     slot("m.net.sq", Shape::Signal),
     slot("", Shape::Keep),
-    slot("v.type", Shape::Text),
+    slot("v.type", Shape::Encoded),
     slot("m.net.provider", Shape::Encoded),
     slot("v.e.serv.range", Shape::Text),
     slot("v.e.serv.time", Shape::Text),
@@ -633,7 +633,9 @@ fn write_field(code: u8, index: usize, field: &Slot, units: Unit, get: &impl Fn(
         }
       }
     Shape::Hex => to_hex(&get(field.name).unwrap_or_else(|| "0".to_string())),
-    Shape::Encoded => get(field.name).unwrap_or_else(|| "0".to_string()).replace(',', ";"),
+    // Text the module does not know is empty on the wire, never `0`: a saved
+    // `0` would come back as the VIN or the network of the vehicle.
+    Shape::Encoded => get(field.name).unwrap_or_default().replace(',', ";"),
     Shape::Cooling =>
       {
       if get("v.e.cooling").as_deref() == Some("yes")
@@ -1307,6 +1309,19 @@ mod tests
     // An MQTT module stores dBm itself, and the apps still get 0-31.
     let line = render_metrics(b'F', |name| (name == "m.net.sq").then(|| "-76".to_string()));
     assert_eq!(line.split(',').nth(2), Some("18"));
+    }
+
+  /// A vehicle without a VIN has no VIN after its record was saved and read.
+  #[test]
+  fn unknown_text_in_f_stays_empty()
+    {
+    let line = render_metrics(b'F', |name| (name == "m.version").then(|| "3.3.006".to_string()));
+    assert_eq!(line, "3.3.006,,0,0,,,0,0,,,");
+    let record = unpack(b'F', &line, Unit::Km);
+    for name in ["v.vin", "v.type", "m.net.provider", "m.hardware", "m.net.mdm.mode", "m.net.type"]
+      {
+      assert_eq!(metric(&record, name), "", "{name}");
+      }
     }
 
   #[test]
