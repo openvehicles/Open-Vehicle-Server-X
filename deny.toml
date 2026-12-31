@@ -11,8 +11,11 @@
 version = 2
 yanked = "warn"
 ignore = [
-  # atomic-polyfill (RUSTSEC-2023-0089) and instant (RUSTSEC-2024-0384) are
-  # ignored in .cargo/audit.toml only: cargo deny does not report them.
+  # cargo deny 0.21 (the pinned version) reports these three as unmaintained;
+  # 0.22 does not. None is a vulnerability and none has a fixed upgrade.
+  { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill: unmaintained; via heapless 0.7 / postcard / rmqtt; no fixed upgrade." },
+  { id = "RUSTSEC-2024-0384", reason = "instant: unmaintained; via rmqtt (futures-lite / task-exec-queue); no fixed upgrade." },
+  { id = "RUSTSEC-2026-0374", reason = "basic-toml: unmaintained; via askama_derive, at build time only, on our own files; no fixed upgrade." },
   # libsqlite3-sys 0.30.1 via sqlx-sqlite; fix is 0.39 but sqlx 0.8.6 pins ^0.30.1. Needs a crafted ovms.db plus -wal planted in the 0700 data dir (local only, not network).
   { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 via sqlx-sqlite; fix is 0.39 but sqlx 0.8.6 pins ^0.30.1. Needs a crafted ovms.db plus -wal planted in the 0700 data dir (local only, not network)." },
   # rsa 0.9.10 via sqlx-mysql (not jsonwebtoken). It only encrypts the MariaDB password with the server's public key (Oaep encrypt); no private-key decrypt or sign, so the Marvin timing attack does not apply.

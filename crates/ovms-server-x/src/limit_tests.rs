@@ -1657,38 +1657,6 @@ async fn limit_ws_outbound_queue_bytes()
       progress.fetch_add(1, Ordering::Relaxed);
       }
     });
-  // One frame with a deadline of its own; `ws_frame` times each read out
-  // after 4 s, too tight for the gaps while the machine is loaded.
-  async fn frame(stream: &mut tokio::net::tcp::OwnedReadHalf, deadline: tokio::time::Instant) -> Option<(u8, Vec<u8>)>
-    {
-    async fn exact(stream: &mut tokio::net::tcp::OwnedReadHalf, buf: &mut [u8], deadline: tokio::time::Instant) -> Option<()>
-      {
-      tokio::time::timeout_at(deadline, stream.read_exact(buf)).await.ok()?.ok()?;
-      Some(())
-      }
-    let mut head = [0u8; 2];
-    exact(stream, &mut head, deadline).await?;
-    let opcode = head[0] & 0x0f;
-    let mut len = (head[1] & 0x7f) as usize;
-    if len == 126
-      {
-      let mut ext = [0u8; 2];
-      exact(stream, &mut ext, deadline).await?;
-      len = u16::from_be_bytes(ext) as usize;
-      }
-    else if len == 127
-      {
-      let mut ext = [0u8; 8];
-      exact(stream, &mut ext, deadline).await?;
-      len = u64::from_be_bytes(ext) as usize;
-      }
-    let mut payload = vec![0u8; len];
-    if len > 0
-      {
-      exact(stream, &mut payload, deadline).await?;
-      }
-    Some((opcode, payload))
-    }
   let overall = tokio::time::Instant::now() + Duration::from_secs(420);
   let mut texts = 0u32;
   let closed = loop
@@ -1721,18 +1689,27 @@ async fn limit_ws_outbound_queue_bytes()
     let mut saw_close = None;
     while tokio::time::Instant::now() < window
       {
-      match frame(&mut read, window).await
+      match ws_frame_by(&mut read, window).await
         {
-        Some((8, payload)) =>
+        Ok((8, payload)) =>
           {
           saw_close = Some(frame_close(&payload));
           break;
           }
-        Some((1, _)) => texts += 1,
-        Some(_) =>
+        Ok((1, _)) => texts += 1,
+        Ok(_) =>
           {
           }
-        None => break,
+        // The close frame cannot pass the full kernel buffers of an end that
+        // did not read, so on Linux the server drops the socket after the
+        // frame's send window and this end sees a reset. The idle and ping
+        // clocks are off: only the queue can end this socket.
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset =>
+          {
+          saw_close = Some(4429);
+          break;
+          }
+        Err(_) => break,
         }
       }
     if let Some(code) = saw_close
@@ -1773,12 +1750,14 @@ async fn limit_ws_calls()
   let mut stream = ws_open(addr, &format!("Authorization: Bearer {token}\r\n")).await.expect("open");
   stream.write_all(&hello_frame()).await.expect("hello");
   let _ = ws_frame(&mut stream).await;
-  let one = masked(1, br#"{"jsonrpc":"2.0","id":2,"method":"me.get","params":{}}"#);
-  let two = masked(1, br#"{"jsonrpc":"2.0","id":3,"method":"me.get","params":{}}"#);
-  stream.write_all(&one).await.expect("one");
-  stream.write_all(&two).await.expect("two");
+  // One write, so that the calls overlap: with two writes a fast machine
+  // answers the first call before the second arrives.
+  let calls: Vec<u8> = (2..22)
+    .flat_map(|id| masked(1, format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"me.get","params":{{}}}}"#).as_bytes()))
+    .collect();
+  stream.write_all(&calls).await.expect("calls");
   let mut saw_limit = false;
-  for _ in 0..2
+  for _ in 0..20
     {
     let (opcode, payload) = ws_frame(&mut stream).await;
     if opcode == 1
@@ -1790,7 +1769,7 @@ async fn limit_ws_calls()
         }
       }
     }
-  assert!(saw_limit, "the second call was accepted");
+  assert!(saw_limit, "every overlapping call was accepted");
   finish(server, &dir).await;
   }
 
@@ -2390,9 +2369,65 @@ async fn busy_pool_shortens_first_line_deadline()
   finish(server, &dir).await;
   }
 
+/// Read the flooded socket until the server closes it over the global cap.
+/// The close is 4429. The server drops the socket with calls of the flood
+/// still unread, and Linux then sends a reset that can discard the close
+/// frame, so a reset counts too. Nothing else can end the socket within
+/// these 25 s: the idle and ping clocks are off and the per-connection cap
+/// waits 30 s.
+#[cfg(unix)]
+async fn over_total_closed(read: &mut tokio::net::tcp::OwnedReadHalf)
+  {
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+  loop
+    {
+    match ws_frame_by(read, deadline).await
+      {
+      Ok((8, payload)) =>
+        {
+        assert_eq!(frame_close(&payload), 4429, "the over-cap connection is closed with 4429");
+        return;
+        }
+      Ok(_) =>
+        {
+        }
+      Err(err) =>
+        {
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "the over-cap connection is closed: {err}");
+        return;
+        }
+      }
+    }
+  }
+
+/// One server WebSocket frame before `deadline`; `TimedOut` after it.
+#[cfg(unix)]
+async fn ws_frame_by(stream: &mut tokio::net::tcp::OwnedReadHalf, deadline: tokio::time::Instant) -> std::io::Result<(u8, Vec<u8>)>
+  {
+  let frame = async
+    {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).await?;
+    let mut len = u64::from(head[1] & 0x7f);
+    if len == 126
+      {
+      len = u64::from(stream.read_u16().await?);
+      }
+    else if len == 127
+      {
+      len = stream.read_u64().await?;
+      }
+    let mut payload = vec![0u8; len as usize];
+    stream.read_exact(&mut payload).await?;
+    Ok((head[0] & 0x0f, payload))
+    };
+  tokio::time::timeout_at(deadline, frame).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+  }
+
 /// The WS flood tests hold one gate: they share the process-wide global
 /// outbound counter (D32), so two floods running at once would count each
 /// other's bytes.
+#[cfg(unix)]
 fn ws_flood_gate() -> &'static tokio::sync::Mutex<()>
   {
   static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
@@ -2458,22 +2493,7 @@ async fn ws_outbound_total_cap()
   let (opcode, _) = ws_frame(&mut reader).await;
   assert_eq!(opcode, 1, "the reading socket keeps working during the flood");
   // The flood socket gets the 4429 close.
-  let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-  let mut saw = 0u16;
-  while tokio::time::Instant::now() < deadline
-    {
-    let (opcode, payload) = match tokio::time::timeout_at(deadline, ws_frame(&mut read)).await
-      {
-      Ok(frame) => frame,
-      Err(_) => break,
-      };
-    if opcode == 8
-      {
-      saw = frame_close(&payload);
-      break;
-      }
-    }
-  assert_eq!(saw, 4429, "the over-cap connection is closed with 4429");
+  over_total_closed(&mut read).await;
   writer.abort();
   let _ = writer.await;
   drop(reader);
@@ -2516,22 +2536,7 @@ async fn limit_ws_outbound_total_bytes()
         }
       }
     });
-  let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-  let mut saw = 0u16;
-  while tokio::time::Instant::now() < deadline
-    {
-    let (opcode, payload) = match tokio::time::timeout_at(deadline, ws_frame(&mut read)).await
-      {
-      Ok(frame) => frame,
-      Err(_) => break,
-      };
-    if opcode == 8
-      {
-      saw = frame_close(&payload);
-      break;
-      }
-    }
-  assert_eq!(saw, 4429, "the over-cap connection is closed with 4429");
+  over_total_closed(&mut read).await;
   writer.abort();
   let _ = writer.await;
   finish(server, &dir).await;

@@ -140,11 +140,7 @@ impl Credentials
     std::fs::create_dir_all(dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
     let path = dir.join("credentials.json");
     let text = serde_json::to_string_pretty(self).map_err(|err| err.to_string())?;
-    #[cfg(unix)]
-    write_private(&path, text.as_bytes())?;
-    #[cfg(not(unix))]
-    std::fs::write(&path, text).map_err(|err| format!("write {}: {err}", path.display()))?;
-    Ok(())
+    write_private(&path, text.as_bytes())
     }
   }
 

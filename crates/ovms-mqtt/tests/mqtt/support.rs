@@ -71,6 +71,9 @@ pub const PASS: &str = "correct-horse";
 /// (review 1, R1-3) and warm buffers are reused, not re-allocated.
 pub const ARENA_SLACK_KIB: usize = 4 * ovms_auth::ARENA_BLOCK_KIB;
 
+/// How often a memory test repeats its scenario before it fails.
+pub const RSS_TRIES: usize = 5;
+
 /// The CONNACK code of a bad username or password, per protocol version.
 pub fn code_bad(v5: bool) -> u8
   {
@@ -966,7 +969,7 @@ pub fn connect_small(addr: SocketAddr) -> TcpStream
     {
     let std_stream = std::net::TcpStream::connect(addr).expect("connect");
     std_stream.set_nonblocking(true).expect("nonblocking");
-    return tokio::net::TcpStream::from_std(std_stream).expect("tokio");
+    tokio::net::TcpStream::from_std(std_stream).expect("tokio")
     }
   #[cfg(unix)]
     {

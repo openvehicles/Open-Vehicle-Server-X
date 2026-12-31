@@ -321,6 +321,8 @@ fn tighten_sqlite(path: &Path)
     let _ = std::fs::set_permissions(format!("{text}-wal"), mode.clone());
     let _ = std::fs::set_permissions(format!("{text}-shm"), mode);
     }
+  #[cfg(not(unix))]
+  let _ = path;
   }
 
 /// Opens the MySQL/MariaDB pool: the password comes from `password_file`
