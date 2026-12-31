@@ -2648,7 +2648,7 @@ paths:
       tags: [commands]
       summary: "Send a command"
       description: |
-        Queues a command to the module, over whichever uplink it has (SPEC §7.4). The body is `{"text": ...}` or `{"code": n, "params": "..."}`. The answer is `202 Accepted` with `Location` of the command; poll it with `vehicle.command.get`. The default timeout is 30 s; a command with no answer ends as `expired`.
+        Queues a command to the module, over whichever uplink it has (SPEC §7.4). The body is `{"text": ...}`, `{"code": n, "params": "..."}` or the named form `{"name": ..., "args": {...}}` (SPEC §33.8). The server turns a name into a code and parameters; the stored command and its views show the code and the parameters, never the name. An unknown name or a bad argument is `400` `validation` with pointer `/name` or `/args/<argument>`. The answer is `202 Accepted` with `Location` of the command; poll it with `vehicle.command.get`. The default timeout is 30 s; a command with no answer ends as `expired`.
 
         The body may carry `client_ref`, a UUID, for a safe retry (SPEC §33.4). A second request from the same user for the same vehicle with the same `client_ref` and an equal body answers `202` with the first command in its present state and sends nothing to the module; it is not counted against the rate limits and is not audited again. The same `client_ref` with a different body answers `409` `command_ref_conflict`. A refused request (`vehicle_offline`, `rate_limited`, `command_queue_full`, `forbidden`) does not use the reference up. References are held in memory for `limits.command_ref_minutes` (default 10, `0` = off) and are lost at a restart; the entry keeps only the SHA-256 of the body, so no secret parameter stays in memory. One user holds at most `limits.command_refs_per_user` live references (default 512, `0` = no cap); a new reference over the cap is refused with `429` `rate_limited` and a `Retry-After` that names when the oldest reference expires, nothing is sent, and a held reference is never dropped. `api.get` reports `app.command_ref`.
 
@@ -7193,7 +7193,7 @@ components:
           code: validation
           errors:
             - pointer: /text
-              detail: Exactly one of text and code is required.
+              detail: Exactly one of text, code and name is required.
 
     ListenerPorts:
       type: object
@@ -7334,6 +7334,7 @@ components:
             command_ref: true
             list_metrics: true
             metric_history: true
+            named_commands: true
             appdata: true
           ws_path: /api/v2/ws
           websocket:
@@ -7380,7 +7381,10 @@ components:
           description: True when `vehicles.list` takes `metrics`, `vehicle.metrics.list` takes `names`, and `Vehicle` carries `vin` and `vehicle_type` (SPEC §33.5).
         metric_history:
           type: boolean
-          description: True when `vehicle.metrics.history` exists (SPEC §33.6). It is true when the operation is built in, also when `history.sample_minutes` is 0 or the history backend is `none`; the series are then empty.
+          description: True while the metric sampler of SPEC §33.6 is on — `history.sample_minutes` above 0, a non-empty `history.sample_metrics`, and a history backend. It follows a reload. The operation `vehicle.metrics.history` exists either way; with the sampler off every requested name has an empty series.
+        named_commands:
+          type: boolean
+          description: True when `vehicle.commands.create` accepts the named form `{name, args}` (SPEC §33.8).
         appdata:
           type: boolean
           description: True when the server has `me.appdata.get`, `me.appdata.set` and `me.appdata.delete` (SPEC §33.9).
@@ -7390,6 +7394,7 @@ components:
           command_ref: true
           list_metrics: true
           metric_history: true
+          named_commands: true
           appdata: true
     ServerInfo:
       type: object
@@ -8979,7 +8984,7 @@ components:
     CommandCreate:
       type: object
       description: |
-        Body of `vehicle.commands.create` (SPEC §7.4). Exactly one of `text` and `code`. `client_ref` is optional (SPEC §33.4). The `monitor` flag is not part of the body: it is the query parameter `monitor` (WebSocket `params.monitor`).
+        Body of `vehicle.commands.create` (SPEC §7.4). Exactly one of `text`, `code` and `name`. `client_ref` is optional (SPEC §33.4). `name` is the named form (SPEC §33.8). The `monitor` flag is not part of the body: it is the query parameter `monitor` (WebSocket `params.monitor`).
       properties:
         text:
           type: string
@@ -8994,6 +8999,50 @@ components:
           type: string
           maxLength: 512
           description: Comma-separated parameters of a `code` command.
+        name:
+          type: string
+          enum:
+            - start_charge
+            - stop_charge
+            - set_charge_mode
+            - set_charge_current
+            - start_cooldown
+            - set_climate
+            - wake_vehicle
+            - lock_vehicle
+            - unlock_vehicle
+            - valet_on
+            - valet_off
+            - homelink
+          description: |
+            A named command (SPEC §33.8). The server turns it into a code and parameters: `start_charge` 11, `stop_charge` 12, `set_charge_mode` 10 (`mode` `standard` 0, `storage` 1, `range` 3, `performance` 4), `set_charge_current` 15 (`amps`), `start_cooldown` 25, `set_climate` 26 (`on` true is 1, false is 0), `wake_vehicle` 18, `lock_vehicle` 20, `valet_on` 21, `unlock_vehicle` 22 and `valet_off` 23 (each takes `pin`, which is the whole parameter), and `homelink` 24 (`button` 1 to 3 is sent as 0 to 2, because the MP wire is 0-based). `unlock_vehicle`, `valet_on`, `valet_off` and `homelink` exist on HTTP v2 only; the MCP tools have no such name.
+        args:
+          type: object
+          description: Arguments of a named command. Each name takes the members listed under `name` and no others; a name with no argument accepts an absent `args` or an empty object. Refused with `text` or `code`.
+          properties:
+            pin:
+              type: string
+              minLength: 1
+              maxLength: 32
+              description: The module's PIN (`lock_vehicle`, `unlock_vehicle`, `valet_on`, `valet_off`). No comma and no control character. Redacted as `***` in logs, the audit and every command view (SPEC §7.4).
+            button:
+              type: integer
+              minimum: 1
+              maximum: 3
+              description: The homelink button (`homelink`).
+            mode:
+              type: string
+              enum: [standard, storage, range, performance]
+              description: The charge mode (`set_charge_mode`).
+            amps:
+              type: integer
+              minimum: 1
+              maximum: 255
+              description: The maximum charge current in amps (`set_charge_current`).
+            "on":
+              type: boolean
+              description: Climate control on or off (`set_climate`).
+          additionalProperties: false
         client_ref:
           type: string
           format: uuid
@@ -9001,18 +9050,23 @@ components:
       oneOf:
         - required: [text]
         - required: [code]
+        - required: [name]
       additionalProperties: false
       examples:
         - text: stat
         - code: 20
           params: ""
-        - code: 24
-          params: "0"
+        - name: set_climate
+          args:
+            "on": true
+        - name: homelink
+          args:
+            button: 1
           client_ref: 6f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40
     Command:
       type: object
       description: |
-        A command and its state. A subscribable document. The secret value in `text` and `params` is replaced with `***` (SPEC §7.4). The result is flat: `result` (the code) and `output`.
+        A command and its state. A subscribable document. A named command (SPEC §33.8) is shown by its code and `params`, as if it had been sent by code. The secret value in `text` and `params` is replaced with `***` (SPEC §7.4). The result is flat: `result` (the code) and `output`.
       required: [id, vehicle, interface, state, created_at]
       properties:
         id:

@@ -863,6 +863,47 @@ async fn command_monitor_ends_when_the_module_answers()
   finish(world).await;
   }
 
+/// SPEC §33.8: the named form over the WebSocket, with its monitor. The
+/// server turns the name into a code command; the answer and the stored
+/// command show the code and the parameters, never the name.
+#[tokio::test]
+async fn named_command_over_websocket_with_monitor()
+  {
+  let world = world().await;
+  let mut module = module(world.mp).await;
+  let mut socket = connect(world.http, Some(&world.token)).await;
+  hello(&mut socket, None).await;
+  let (tx, rx) = tokio::sync::oneshot::channel();
+  let reply = tokio::spawn(async move
+    {
+    let payload = module.until(b'C').await;
+    module.say(b'c', b"15,0,ok").await;
+    let _ = tx.send(payload);
+    });
+  let created = call(&mut socket, 2, "vehicle.commands.create", json!(
+    {
+    "vehicle_id": "DEMO",
+    "monitor": true,
+    "body": {"name": "set_charge_current", "args": {"amps": 20}},
+    })).await;
+  assert!(created.get("result").is_some(), "{created}");
+  let result = &created["result"];
+  assert_eq!(result["code"], 15, "{created}");
+  assert_eq!(result["params"], "20", "{created}");
+  assert!(result.get("name").is_none(), "{created}");
+  let sub = result["monitor"]["subscription"].as_str().expect("monitor").to_string();
+  assert_eq!(result["monitor"]["version"], 1, "{created}");
+  assert_eq!(result["state"], "pending", "{created}");
+  let sent = rx.await.expect("module");
+  assert_eq!(sent, "15,20");
+  reply.await.expect("reply");
+  let update = wait_update(&mut socket, &sub).await;
+  assert_eq!(update["params"]["version"], 2, "{update}");
+  let ended = wait_end(&mut socket, &sub).await;
+  assert_eq!(ended["params"]["reason"], "completed", "{ended}");
+  finish(world).await;
+  }
+
 /// The next `subscription.end` of `sub`, skipping other frames.
 async fn wait_end(socket: &mut Sock, sub: &str) -> Value
   {

@@ -400,6 +400,7 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
       "metric_history": ctx.snap.metric_history,
       "push": true,
       "appdata": true,
+      "named_commands": true,
       },
     })))
   }
@@ -3232,7 +3233,7 @@ async fn vehicle_command_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, 
     {
     return Err(not_found("The vehicle does not exist."));
     }
-  let map = object(body, &["text", "code", "params", "client_ref"])?;
+  let map = object(body, &["text", "code", "params", "name", "args", "client_ref"])?;
   // SPEC §33.4: the optional `client_ref`, a UUID in its text form; the
   // server compares references in lower case. The access checks above ran
   // first, so a caller who may not command the vehicle gets the usual
@@ -3319,20 +3320,38 @@ async fn vehicle_command_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, 
   }
 
 /// The parsed command body of `vehicle.commands.create`: exactly one of
-/// `text` and `code` (SPEC §7.4). The `client_ref` member is handled by the
-/// caller (SPEC §33.4).
+/// `text`, `code` and `name` (SPEC §7.4, §33.8). The `client_ref` member is
+/// handled by the caller (SPEC §33.4).
 fn command_body_of(map: &serde_json::Map<String, Value>) -> Result<CommandBody, Problem>
   {
   let text = opt_string(map, "text")?;
   let code = opt_u64(map, "code")?;
+  let name = opt_string(map, "name")?;
+  // SPEC §33.8: exactly one of `text`, `code` and `name`; anything else is
+  // a `validation` error at `/text`, as before the named form existed.
+  let forms = usize::from(text.is_some()) + usize::from(code.is_some()) + usize::from(name.is_some());
+  if forms != 1
+    {
+    return Err(validation("/text", "Give exactly one of text, code and name."));
+    }
+  // SPEC §33.8: `args` belongs to the named form, `params` to a code
+  // command; each is refused with the other forms, before the values.
+  if name.is_some() && map.contains_key("params")
+    {
+    return Err(validation("/params", "params belongs to a code command."));
+    }
+  if name.is_none() && map.contains_key("args")
+    {
+    return Err(validation("/args", "args belongs to a named command."));
+    }
   let command_params = opt_string(map, "params")?.unwrap_or("");
   if command_params.chars().count() > 512
     {
     return Err(validation("/params", "The parameters are too long."));
     }
-  match (text, code)
+  match (text, code, name)
     {
-    (Some(text), None) =>
+    (Some(text), None, None) =>
       {
       if text.is_empty() || text.chars().count() > 512
         {
@@ -3340,7 +3359,7 @@ fn command_body_of(map: &serde_json::Map<String, Value>) -> Result<CommandBody, 
         }
       Ok(CommandBody::Text(text.to_string()))
       }
-    (None, Some(code)) =>
+    (None, Some(code), None) =>
       {
       let code = u32::try_from(code).map_err(|_| validation("/code", "The code is out of range."))?;
       if matches!(code, 30..=32)
@@ -3357,7 +3376,23 @@ fn command_body_of(map: &serde_json::Map<String, Value>) -> Result<CommandBody, 
         params: command_params.to_string(),
         })
       }
-    _ => Err(validation("/text", "Give exactly one of text and code.")),
+    // SPEC §33.8: the named form. The server turns the name into a code
+    // and parameters, then sends the code command of §7.4; the command is
+    // stored and shown as a code command, never as a name.
+    (None, None, Some(name)) =>
+      {
+      let (code, params) = crate::named::resolve(name, map.get("args"))?;
+      if params.chars().count() > 512
+        {
+        return Err(validation("/args", "The parameters are too long."));
+        }
+      Ok(CommandBody::Code
+        {
+        code,
+        params,
+        })
+      }
+    _ => Err(validation("/text", "Give exactly one of text, code and name.")),
     }
   }
 

@@ -355,7 +355,7 @@ Notification text is limited to 4000 characters (`vehicle.notify.send`).
 
 ### 7.4 Commands
 
-- **Command body.** Either `{"text": "<console command>"}` or `{"code": <n>, "params": "<csv>"}`.
+- **Command body.** Either `{"text": "<console command>"}` or `{"code": <n>, "params": "<csv>"}`. HTTP v2 also takes `{"name": "<name>", "args": {…}}`, which the server turns into a code command (section 33.8).
 - **MP module.**
   - A text command is sent as `C7,<text>`.
   - A code command is sent as `C<code>,<params>`.
@@ -708,7 +708,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 | Site (every build; GET only; no credential; outside `/api/v2`; XML and text, section 26.14) | `site.sitemap` (`GET /sitemap.xml`), `site.sitemap.part` (`GET /sitemap-{n}.xml`), `site.robots` (`GET /robots.txt`). They are not callable over WebSocket and not subscribable |
 | Module summaries (section 8.6) | `vehicle.summaries.list` (`GET /api/v2/vehicles/{vehicle_id}/summaries`), `vehicle.summaries.upload` (`POST` the same path), `vehicle.summary.get` (`GET …/summaries/{summary_id}`) and `vehicle.summary.delete` (`DELETE` the same path) |
 | Live | `vehicle.metrics.list` S (items `{name, value, updated, stale}`, optional `prefix`, or optional `names`: up to 64 exact metric names in one comma-separated string, section 33.5; `source` is shown to admins only), `vehicle.apps.list` S (per app peer: interface, `kind` (`app` or `web`), client name and version when known, `user_agent` for a WebSocket, remote address, `connected_at`, `last_message_at`, and `current` over a WebSocket; newest `connected_at` first; owner and admin; section 7.2), `vehicle.notifications.list` S (with a history backend it reads the `*-Log-Notification` records newest first; `q`, `type`, `limit`, `cursor`; section 26.14) |
-| Commands | `vehicle.commands.create` (query parameter `monitor`, WebSocket only; the body takes an optional `client_ref` for a safe retry, section 33.4; `api.get` reports the member `command_ref` of its `app` object), `vehicle.command.get` S, `vehicle.commands.list` |
+| Commands | `vehicle.commands.create` (query parameter `monitor`, WebSocket only; the body is a text, a code or a named command, section 33.8; it takes an optional `client_ref` for a safe retry, section 33.4; `api.get` reports the members `command_ref` and `named_commands` of its `app` object), `vehicle.command.get` S, `vehicle.commands.list` |
 | MCP (REST only; section 32) | `mcp.post` (`POST /api/v2/mcp`: one JSON-RPC 2.0 message of the Model Context Protocol; API key with `read`; the action tools need `command` too). Not callable over WebSocket and not subscribable |
 | History | `vehicle.history.summary`, `vehicle.history.list` (`type`, `from`, `to`, cursor), `vehicle.metrics.history` (`GET /api/v2/vehicles/{vehicle_id}/metrics/history`: `names`, `from`, `to`, `max_points`; series of `[time, value]` per metric, section 33.6; `api.get` reports the member `metric_history` of its `app` object) |
 | Push | `vehicle.push.list` (rows carry `last_used_at` and `last_error`, section 11), `vehicle.push.create` (email: the vehicle's user and admin, the new target is unverified until confirmed, section 11; Expo: the owner only, with a token session or a `push` key, section 33.1), `vehicle.push.resend` (`POST …/push/{push_id}/resend`: sends the confirmation mail again), `push.email.verify` (REST only, no credential: `POST /api/v2/push/email/verify`, body `{token}`, answers `204`), `vehicle.push.delete` (a target of any type; the vehicle's user and admin), `vehicle.notify.send` |
@@ -733,7 +733,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 - **One per person.** A new grant for the same vehicle and grantee revokes the earlier one. A vehicle has at most `grants_per_vehicle` (default 10) active grants. An owner creates at most `grants_per_hour` (default 20) grants an hour.
 - **Revoking.** The owner, an admin and the grantee (giving it up) can revoke a grant at any time with `vehicle.grant.delete`. Revoking takes effect on the next request, and the grantee's WebSocket subscriptions on that vehicle end at once with subscription.end reason `unavailable`. Expiry has the same effect within `[limits] ws_access_recheck_seconds` (default 30), through the access re-check of section 30 (D22), which uses the registry. A revocation by the system (a ticket that closes or is reassigned, an owner change, expiry) stores `revoked_by` as NULL. A revocation by a person stores that user. A failure to revoke logs one ERROR line in every case.
 - **Sign-in sessions only.** A grant is used by HTTP v2 (REST and WebSocket) and the web UI, and only in a sign-in session (the `ovms_session` cookie or a JWT). An API key never uses a grant. `vehicle.grants.create` with an API key answers `403` `forbidden`. HTTP v1, MP and MQTT ignore grants, because they sign in with the owner's credentials or the vehicle password. MQTT grants are left for the unified app project.
-- **Allow-list.** A grantee may call exactly these vehicle-scoped operations on the granted vehicle: `vehicle.get`, `vehicle.metrics.list`, `vehicle.metrics.history`, `vehicle.history.summary`, `vehicle.history.list`, `vehicle.notifications.list`, `vehicle.commands.list` and `vehicle.command.get`. With the `command` permission the grantee may also call `vehicle.commands.create`, shell commands included, under the normal command rate limits (section 14). `vehicle.commands.list` and `vehicle.command.get` show the grantee only the commands that grantee sent, and, as for the owner, only rows created at or after the current vehicle row's `created_at` (section 7.5). `vehicle.history.summary`, `vehicle.history.list` and `vehicle.notifications.list` show the grantee the whole history from the same floor, rows from before the grant included (section 31, L13, L20). The grantee may also give the grant up with `vehicle.grant.delete`. Every other vehicle-scoped operation answers `404` to a grantee, as for a vehicle the caller cannot reach. A vehicle operation added later is closed to grantees until it is added to the allow-list.
+- **Allow-list.** A grantee may call exactly these vehicle-scoped operations on the granted vehicle: `vehicle.get`, `vehicle.metrics.list`, `vehicle.metrics.history`, `vehicle.history.summary`, `vehicle.history.list`, `vehicle.notifications.list`, `vehicle.commands.list` and `vehicle.command.get`. With the `command` permission the grantee may also call `vehicle.commands.create`, shell commands and named commands (section 33.8) included, under the normal command rate limits (section 14). `vehicle.commands.list` and `vehicle.command.get` show the grantee only the commands that grantee sent, and, as for the owner, only rows created at or after the current vehicle row's `created_at` (section 7.5). `vehicle.history.summary`, `vehicle.history.list` and `vehicle.notifications.list` show the grantee the whole history from the same floor, rows from before the grant included (section 31, L13, L20). The grantee may also give the grant up with `vehicle.grant.delete`. Every other vehicle-scoped operation answers `404` to a grantee, as for a vehicle the caller cannot reach. A vehicle operation added later is closed to grantees until it is added to the allow-list.
 - **Matrix test.** A test generated from the contract runs every vehicle operation against the owner, an admin, a grantee with `read`, a grantee with `command`, a stranger and the API key of a grantee, and compares each answer with the expected one. A new vehicle operation with no entry fails the test.
 - **Registry.** Active grants are held in the registry cache and checked there, never in the database.
 - **Lists.** `vehicles.list` and `vehicle.get` carry `access` (`owner`, `admin` or `grant`) and, for `grant`, a `grant` object. `me.grants.list` lists the caller's active grants as grantee. It is for sign-in sessions: an API key gets `403` `forbidden`, as for `vehicle.grants.create`.
@@ -751,7 +751,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 | "grant.revoked" | A grant is revoked | Who revoked it |
 | "grant.expired" | A grant passes `expires_at` (written by the sweeper) | none |
 | "view" | A non-owner uses a read operation of the allow-list. This includes an admin's read of another user's vehicle, with `actor_kind` `admin`. A grantee's `vehicles.list` with `metrics` counts as a read of `vehicle.metrics.list` (section 33.5) | The operations used (for example `status, metrics, history`) |
-| "command" | A non-owner sends a command | The command as typed, redacted as in section 7.4 |
+| "command" | A non-owner sends a command | The command as typed, redacted as in section 7.4 (a named command, section 33.8: its code and parameters) |
 | "admin" | An admin uses `vehicle.password.reveal`, `vehicle.password.set`, `vehicle.password.regenerate` or `vehicle.update` (an owner change included) on another user's vehicle | The operation |
 
 - `actor_kind` is `grant` or `admin`. `actor_name` is kept as text, so a row survives the deletion of its actor.
@@ -2702,7 +2702,7 @@ The server has one Model Context Protocol (MCP) endpoint, so that an AI client c
   | `wake_vehicle` | none | 18 |
   | `lock_vehicle` | `pin`: 1 to 32 characters, no comma and no control character | 20 |
 
-  Unlock, valet (on and off) and homelink have no named tool. Unlock and homelink give physical access to the car or the garage. They stay reachable with `run_console_command` when the owner turns it on.
+  The tools are rows of the table of named commands of section 33.8, which HTTP v2 shares. Unlock, valet (on and off) and homelink are named commands of HTTP v2 only and have no MCP tool. Unlock and homelink give physical access to the car or the garage. They stay reachable with `run_console_command` when the owner turns it on.
 - **M7. Raw console and waiting.**
   - `run_console_command` (`command`: 1 to 512 characters, no control character) is sent as a text command. It is listed and callable only with `[mcp] raw_console = true` and a key with `command`.
   - The handler timeout is 10 s and a command may take 30 s (sections 7.4 and 14). An action submits the command and then waits. The wait ends at the earlier of two times: the submission plus `[mcp] command_wait_seconds` (default 5), and the request start plus `[limits] handler_timeout_seconds` minus 2. With a handler timeout of 0 only the first bound applies. A handler timeout of 1 or 2 means no wait. The raw console waits the same way as the named actions.
@@ -2903,7 +2903,33 @@ A stored notification keeps its subtype, so the app shows the same icon and filt
 
 ### 33.8 Named commands
 
-To be written.
+The names of the MCP tools (section 32) are the model for a third form of `CommandCreate`. A client then needs no table of command codes, and the tables cannot drift apart (an older OVMS-X had cooldown as code 30; the firmware and the server use 25).
+
+- **Form.** `{"name": "<name>", "args": {…}}`. `args` is an object and may be left out when the name takes no argument. The body has exactly one of `text`, `code` and `name`; anything else is `400` `validation` with pointer `/text`, as today. With `name`, a member `params` is refused (pointer `/params`). With `text` or `code`, a member `args` is refused (pointer `/args`). `client_ref` (section 33.4) is allowed in every form.
+- **One table.** One table of names lives in `ovms-http`. The MCP tools and `vehicle.commands.create` both read it. MCP keeps its own tool list, its schemas and its answers (section 32). Four names are for HTTP v2 only and have no MCP tool.
+- **Names.** The server turns a name into a code and parameters, and then sends a code command as section 7.4 describes.
+
+  | Name | Arguments | Code | Parameters |
+  | :-- | :-- | :-- | :-- |
+  | `start_charge` | none | 11 | none |
+  | `stop_charge` | none | 12 | none |
+  | `set_charge_mode` | `mode`: `standard`, `storage`, `range` or `performance` | 10 | `0`, `1`, `3` or `4` |
+  | `set_charge_current` | `amps`: integer 1 to 255 | 15 | the number |
+  | `start_cooldown` | none | 25 | none |
+  | `set_climate` | `on`: boolean | 26 | `1` or `0` |
+  | `wake_vehicle` | none | 18 | none |
+  | `lock_vehicle` | `pin` | 20 | the PIN |
+  | `unlock_vehicle` | `pin` (HTTP v2 only) | 22 | the PIN |
+  | `valet_on` | `pin` (HTTP v2 only) | 21 | the PIN |
+  | `valet_off` | `pin` (HTTP v2 only) | 23 | the PIN |
+  | `homelink` | `button`: integer 1 to 3 (HTTP v2 only) | 24 | the number minus 1: `0`, `1` or `2` |
+
+- **PIN.** A `pin` is a string of 1 to 32 characters with no comma and no control character, the rule of the MCP tool `lock_vehicle`. It is the module's PIN for the lock, valet and unlock commands.
+- **Homelink button.** The API numbers the buttons 1 to 3, as the console command `homelink <1..3>` does. The MP wire is 0-based: the module takes the number after `C24,` as the index and passes it unchanged to its homelink handler, and the console subtracts 1 before it calls the same handler. The server therefore sends `C24,0`, `C24,1` or `C24,2`. An MQTT module gets `homelink 1` to `homelink 3` through the table of section 7.4. A `button` outside 1 to 3 is `400` `validation` with pointer `/args/button`.
+- **Validation.** An unknown `name` is `400` `validation` with pointer `/name`. A missing required argument, an argument of the wrong type, a value out of range, or an argument the name does not take is `400` `validation` with pointer `/args/<argument>` (for example `/args/pin`). The checks are those of the MCP tools. A name that needs no argument accepts an absent `args` or an empty object.
+- **Same command.** The rest is as for a code command: the same permission (`command`), access and rate limits (section 14), the `409` `vehicle_offline` answer, and the command timeout. A grantee with `command` may send a named command (section 8.4). The command is stored and shown as a code command with its code and parameters, and has no `name` member. The redaction of section 7.4 applies to the code: for codes 20 to 23 the whole parameter, the PIN, is `***` in logs, the audit, the access log and every view of the command. A homelink button is not secret and stays.
+- **Support of a car.** There is no reliable list of what a given car supports. The app learns it from the result codes `2` (unsupported) and `3` (unimplemented). An MQTT module returns no result code, so the app can only show the answer text (section 7.4).
+- **Discovery.** `api.get` reports `named_commands: true` in its `app` object. The member is optional.
 
 ### 33.9 App settings store
 

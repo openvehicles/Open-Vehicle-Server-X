@@ -15,6 +15,7 @@ mod handle;
 mod headers;
 mod mcp;
 mod mqtt_ws;
+mod named;
 mod ops;
 mod problem;
 mod router;

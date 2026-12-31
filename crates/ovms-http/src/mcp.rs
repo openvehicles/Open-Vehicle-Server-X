@@ -487,15 +487,17 @@ static TOOLS: LazyLock<Vec<ToolDef>> = LazyLock::new(|| vec![
     &VEHICLE_ARG,
     &COMMAND_ID_ARG,
     ])),
-  action_tool("start_charge", 11, "Start charging.", &[]),
-  action_tool("stop_charge", 12, "Stop charging.", &[]),
+  action_tool("start_charge", "Start charging.", &[]),
+  action_tool("stop_charge", "Stop charging.", &[]),
   // `action_tool` prepends `vehicle_id`; only the extra arguments go in.
-  action_tool("set_charge_mode", 10, "Set the charge mode.", leaked(vec![&MODE_ARG])),
-  action_tool("set_charge_current", 15, "Set the maximum charge current.", leaked(vec![&AMPS_ARG])),
-  action_tool("start_cooldown", 25, "Start battery cooldown.", &[]),
-  action_tool("set_climate", 26, "Turn the vehicle's climate control on or off.", leaked(vec![&CLIMATE_ARG])),
-  action_tool("wake_vehicle", 18, "Wake the vehicle's module.", &[]),
-  action_tool("lock_vehicle", 20, "Lock the vehicle. The PIN is the vehicle's lock PIN.", leaked(vec![&PIN_ARG])),
+  // The codes come from the one named-command table (SPEC §33.8); the four
+  // HTTP-v2-only names of that table get no tool here (SPEC §33.8).
+  action_tool("set_charge_mode", "Set the charge mode.", leaked(vec![&MODE_ARG])),
+  action_tool("set_charge_current", "Set the maximum charge current.", leaked(vec![&AMPS_ARG])),
+  action_tool("start_cooldown", "Start battery cooldown.", &[]),
+  action_tool("set_climate", "Turn the vehicle's climate control on or off.", leaked(vec![&CLIMATE_ARG])),
+  action_tool("wake_vehicle", "Wake the vehicle's module.", &[]),
+  action_tool("lock_vehicle", "Lock the vehicle. The PIN is the vehicle's lock PIN.", leaked(vec![&PIN_ARG])),
   console_tool(),
 ]);
 
@@ -515,10 +517,12 @@ fn read_tool(name: &'static str, operation: &'static str, description: &'static 
     }
   }
 
-/// A named action through `vehicle.commands.create` (SPEC §32 M6). Every
-/// vehicle tool takes `vehicle_id`, so it is prepended here.
-fn action_tool(name: &'static str, code: u32, description: &'static str, extra: &[&'static Arg]) -> ToolDef
+/// A named action through `vehicle.commands.create` (SPEC §32 M6). The code
+/// comes from the one named-command table (SPEC §33.8); every vehicle tool
+/// takes `vehicle_id`, so it is prepended here.
+fn action_tool(name: &'static str, description: &'static str, extra: &[&'static Arg]) -> ToolDef
   {
+  let code = crate::named::code_of(name).expect("every MCP action is a named command");
   let mut all = vec![&VEHICLE_ARG];
   all.extend_from_slice(extra);
   let args = leaked(all);
@@ -710,33 +714,14 @@ fn request_of(tool: &ToolDef, arguments: &JsonObject) -> (Value, Value)
     }
   }
 
-/// The CSV parameter string of one action (SPEC §32 M6).
+/// The CSV parameter string of one action (SPEC §32 M6). The one
+/// named-command table turns the name into the parameters (SPEC §33.8);
+/// the arguments were checked against the tool's schema above.
 fn action_params(tool: &ToolDef, arguments: &JsonObject) -> String
   {
-  match tool.name
-    {
-    // 0, 1, 3, 4 (SPEC §32 M6).
-    "set_charge_mode" => match arguments["mode"].as_str()
-      {
-      Some("storage") => "1".to_string(),
-      Some("range") => "3".to_string(),
-      Some("performance") => "4".to_string(),
-      _ => "0".to_string(),
-      },
-    "set_charge_current" => arguments["amps"].as_i64().unwrap_or(0).to_string(),
-    "set_climate" => if arguments["on"].as_bool().unwrap_or(false)
-      {
-      "1".to_string()
-      }
-    else
-      {
-      "0".to_string()
-      },
-    // Codes 20-23 hide the whole parameter (SPEC §7.4), so the PIN travels
-    // as the parameter and the log and audit redact it.
-    "lock_vehicle" => arguments["pin"].as_str().unwrap_or("").to_string(),
-    _ => String::new(),
-    }
+  // Codes 20-23 hide the whole parameter (SPEC §7.4), so the PIN travels
+  // as the parameter and the log and audit redact it.
+  crate::named::params_of(tool.name, arguments)
   }
 
 /// A still-open command: its state and id, and the pointer to
@@ -1208,4 +1193,21 @@ pub(crate) async fn serve(settings: &Arc<dyn crate::router::HttpSettings>, tls: 
   let response = tower::ServiceExt::oneshot(service, request).await.unwrap_or_else(|never| match never {});
   let (parts, body) = response.into_parts();
   axum::response::Response::from_parts(parts, axum::body::Body::new(body))
+  }
+
+#[cfg(test)]
+mod table
+  {
+  /// SPEC §33.8: the four HTTP-v2-only names of the one named-command
+  /// table get no MCP tool; the tool list of a `command` key proves it on
+  /// the wire (`tests/mcp.rs`).
+  #[test]
+  fn mcp_tool_list_has_no_unlock_valet_or_homelink()
+    {
+    let tools: Vec<&str> = super::TOOLS.iter().map(|tool| tool.name).collect();
+    for row in crate::named::TABLE.iter().filter(|row| row.http_v2_only)
+      {
+      assert!(!tools.contains(&row.name), "{} has no MCP tool", row.name);
+      }
+    }
   }

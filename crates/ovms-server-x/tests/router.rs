@@ -979,6 +979,190 @@ async fn r3_1_redaction_every_path_lock_config_set_unvalet_multiline()
   finish(world).await;
   }
 
+/// SPEC §33.8: the named form of `vehicle.commands.create`. Exactly one of
+/// `text`, `code` and `name`; the members of one form are refused with the
+/// other forms; the command is stored and sent as a code command.
+#[tokio::test]
+async fn command_create_needs_exactly_one_form()
+  {
+  let world = world().await;
+  let mut module = scheme0(world.mp, "MP-C", "DEMO", VEHICLE_PW).await;
+  // The normal path: a named command goes out as its code and parameters.
+  let body = json!({"name": "set_charge_current", "args": {"amps": 20}}).to_string();
+  let created = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&created), 202, "{created}");
+  let command = json_body(&created);
+  assert_eq!(command["code"], 15, "{command}");
+  assert_eq!(command["params"], "20", "{command}");
+  assert!(command.get("name").is_none(), "{command}");
+  assert_eq!(module.until(b'C').await, "15,20");
+  module.say(b'c', b"15,0,ok").await;
+  // Exactly one form; a member of another form is refused at its pointer.
+  let cases: &[(Value, &str)] = &[
+    (json!({"text": "stat", "code": 11}), "/text"),
+    (json!({"text": "stat", "name": "start_charge"}), "/text"),
+    (json!({"code": 11, "name": "start_charge"}), "/text"),
+    (json!({"text": "stat", "code": 11, "name": "start_charge"}), "/text"),
+    (json!({}), "/text"),
+    (json!({"name": "start_charge", "params": ""}), "/params"),
+    (json!({"text": "stat", "args": {}}), "/args"),
+    (json!({"code": 11, "args": {}}), "/args"),
+    ];
+  for (body, pointer) in cases
+    {
+    let created = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body.to_string()).await;
+    assert_eq!(status_of(&created), 400, "{body}: {created}");
+    let problem = json_body(&created);
+    assert_eq!(problem["code"], "validation", "{created}");
+    assert_eq!(problem["errors"][0]["pointer"], *pointer, "{body}: {created}");
+    }
+  finish(world).await;
+  }
+
+/// SPEC §33.8 with §7.4: `unlock_vehicle` is HTTP v2 only, its PIN is the
+/// whole parameter of code 22, and code 22 hides the parameter in the
+/// answer, every view and the audit. The module still gets the PIN.
+#[tokio::test]
+async fn named_unlock_redacts_the_pin()
+  {
+  let world = world().await;
+  let mut module = scheme0(world.mp, "MP-C", "DEMO", VEHICLE_PW).await;
+  let body = json!({"name": "unlock_vehicle", "args": {"pin": "secretpin42"}}).to_string();
+  let created = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&created), 202, "{created}");
+  let command = json_body(&created);
+  assert_eq!(command["code"], 22, "{command}");
+  assert_eq!(command["params"], "***", "{command}");
+  deny_secret("create", &created, "secretpin42");
+  let id = command["id"].as_str().expect("id").to_string();
+  assert_eq!(module.until(b'C').await, "22,secretpin42", "the module gets the PIN on the wire");
+  module.say(b'c', b"22,0,unlocked").await;
+  tokio::time::sleep(Duration::from_millis(300)).await;
+  let got = rest(&world, "GET", &format!("/api/v2/vehicles/DEMO/commands/{id}"), &world.token, "").await;
+  assert_eq!(json_body(&got)["code"], 22, "{got}");
+  assert_eq!(json_body(&got)["params"], "***", "{got}");
+  deny_secret("get", &got, "secretpin42");
+  let listed = rest(&world, "GET", "/api/v2/vehicles/DEMO/commands", &world.token, "").await;
+  deny_secret("list", &listed, "secretpin42");
+  let audits = audit_rows(&world, "DEMO").await;
+  let row = audits.iter().find(|row| row.command_id.as_deref() == Some(id.as_str())).expect("audit row");
+  assert_eq!(row.code, Some(22), "{row:?}");
+  assert_eq!(row.params.as_deref(), Some("***"), "{row:?}");
+  deny_secret("audit", &format!("{row:?}"), "secretpin42");
+  finish(world).await;
+  }
+
+/// SPEC §33.4 with §33.8: a named command takes a `client_ref` like every
+/// other form; a repeat with an equal body answers with the first command
+/// and sends nothing, and a different `args` is a conflict.
+#[tokio::test]
+async fn named_command_repeats_with_client_ref()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  let body = json!({"name": "set_charge_current", "args": {"amps": 20}, "client_ref": CLIENT_REF}).to_string();
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  let command = json_body(&first);
+  assert_eq!(command["code"], 15, "{command}");
+  assert_eq!(command["params"], "20", "{command}");
+  assert_eq!(command["client_ref"].as_str(), Some(CLIENT_REF), "{command}");
+  let (wire_id, payload, _) = module.command().await;
+  // An MQTT module gets the code through the table of §7.4 as its console form.
+  assert_eq!(payload, "charge current 20", "the normal path ran");
+  answer(&mut module, "DEMO", &wire_id, "ok").await;
+  let first_id = command["id"].as_str().expect("id").to_string();
+  // The blind retry: the same named form, the same reference.
+  let again = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&again), 202, "{again}");
+  assert_eq!(json_body(&again)["id"].as_str(), Some(first_id.as_str()), "{again}");
+  assert_eq!(json_body(&again)["client_ref"].as_str(), Some(CLIENT_REF), "{again}");
+  module.quiet().await;
+  // A different `args` under the same reference is a conflict.
+  let other = json!({"name": "set_charge_current", "args": {"amps": 30}, "client_ref": CLIENT_REF}).to_string();
+  let conflict = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &other).await;
+  assert_eq!(status_of(&conflict), 409, "{conflict}");
+  assert!(conflict.contains("command_ref_conflict"), "{conflict}");
+  module.quiet().await;
+  finish(world).await;
+  }
+
+/// SPEC §33.8 with §8.4: a grantee with the `command` permission may send a
+/// named command, and it goes out as its code. A caller that holds `read`
+/// only is refused: an API key with `403`, a read-only grantee with the
+/// vehicle `404`, as for every operation outside its grant.
+#[tokio::test]
+async fn grantee_with_command_may_send_a_named_command()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  let reader = world.server.handle.kernel().registry().create_user(&NewUser
+    {
+    username: "reader".to_string(),
+    email: None,
+    email_verified: false,
+    password_hash: None,
+    must_change_password: false,
+    disabled: false,
+    is_admin: false,
+    self_registered: false,
+    registration_address: None,
+    created_at: unix_ms(),
+    }).await.expect("reader");
+  world.server.handle.auth().set_password(&reader, VIEWER_PW, None, 0).await.expect("password");
+  let driver = world.server.handle.kernel().registry().user("driver").expect("driver");
+  world.server.handle.kernel().registry().create_grant(&NewGrant
+    {
+    id: format!("g{}", unix_ms()),
+    vehicle_key: "DEMO".to_string(),
+    grantee_id: reader.id,
+    perms: "read,command".to_string(),
+    created_by: Some(driver.id),
+    created_at: unix_ms(),
+    expires_at: unix_ms() + 3_600_000,
+    ticket_id: None,
+    note: None,
+    }).await.expect("grant");
+  let reader_token = world.server.handle.auth().issue_jwt("reader", "read").expect("jwt").expose().to_string();
+  // The normal path: the grantee's named command is sent as its code.
+  let body = json!({"name": "start_charge"}).to_string();
+  let created = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &reader_token, &body).await;
+  assert_eq!(status_of(&created), 202, "{created}");
+  let command = json_body(&created);
+  assert_eq!(command["code"], 11, "{command}");
+  assert!(command.get("name").is_none(), "{command}");
+  let (wire_id, payload, _) = module.command().await;
+  // An MQTT module gets the code through the table of §7.4 as its console form.
+  assert_eq!(payload, "charge start", "the named command went out as its code");
+  answer(&mut module, "DEMO", &wire_id, "ok").await;
+  // An API key with `read` only is `403`.
+  let (_, read_key) = world.server.handle.auth().create_api_key(driver.id, "read-key", &["read".to_string()]).await.expect("read key");
+  let read_key = read_key.expose().to_string();
+  let refused = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &read_key, &body).await;
+  assert_eq!(status_of(&refused), 403, "{refused}");
+  assert!(refused.contains("insufficient_scope"), "{refused}");
+  // A grantee with `read` only cannot tell the vehicle grants command.
+  world.server.handle.kernel().registry().create_grant(&NewGrant
+    {
+    id: format!("g{}", unix_ms()),
+    vehicle_key: "DEMO".to_string(),
+    grantee_id: reader.id,
+    perms: "read".to_string(),
+    created_by: Some(driver.id),
+    created_at: unix_ms(),
+    expires_at: unix_ms() + 3_600_000,
+    ticket_id: None,
+    note: None,
+    }).await.expect("second grant");
+  // The read-only grant replaced the command grant: the grantee cannot tell
+  // the vehicle grants command, and gets the vehicle `404` (SPEC §8.4).
+  let downgraded = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &reader_token, &body).await;
+  assert_eq!(status_of(&downgraded), 404, "{downgraded}");
+  finish(world).await;
+  }
+
 #[tokio::test]
 async fn r3_2_mp_reply_code_mismatch_dropped()
   {
