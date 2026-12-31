@@ -711,7 +711,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 | Commands | `vehicle.commands.create` (query parameter `monitor`, WebSocket only; the body takes an optional `client_ref` for a safe retry, section 33.4; `api.get` reports the member `command_ref` of its `app` object), `vehicle.command.get` S, `vehicle.commands.list` |
 | MCP (REST only; section 32) | `mcp.post` (`POST /api/v2/mcp`: one JSON-RPC 2.0 message of the Model Context Protocol; API key with `read`; the action tools need `command` too). Not callable over WebSocket and not subscribable |
 | History | `vehicle.history.summary`, `vehicle.history.list` (`type`, `from`, `to`, cursor), `vehicle.metrics.history` (`GET /api/v2/vehicles/{vehicle_id}/metrics/history`: `names`, `from`, `to`, `max_points`; series of `[time, value]` per metric, section 33.6; `api.get` reports the member `metric_history` of its `app` object) |
-| Push | `vehicle.push.list` (rows carry `last_used_at` and `last_error`, section 11), `vehicle.push.create` (email; the vehicle's user and admin; the new target is unverified until confirmed, section 11), `vehicle.push.resend` (`POST …/push/{push_id}/resend`: sends the confirmation mail again), `push.email.verify` (REST only, no credential: `POST /api/v2/push/email/verify`, body `{token}`, answers `204`), `vehicle.push.delete` (a target of any type; the vehicle's user and admin), `vehicle.notify.send` |
+| Push | `vehicle.push.list` (rows carry `last_used_at` and `last_error`, section 11), `vehicle.push.create` (email: the vehicle's user and admin, the new target is unverified until confirmed, section 11; Expo: the owner only, with a token session or a `push` key, section 33.1), `vehicle.push.resend` (`POST …/push/{push_id}/resend`: sends the confirmation mail again), `push.email.verify` (REST only, no credential: `POST /api/v2/push/email/verify`, body `{token}`, answers `204`), `vehicle.push.delete` (a target of any type; the vehicle's user and admin), `vehicle.notify.send` |
 | Admin | `users.list` (returns each user's `moderator` and `support` flags), `users.create` (may include `password_hash`, a `$S$` hash, for an import; may set the flags `moderator` and `support`), `user.get` (returns the flags), `user.update` (may set the flags; only an admin changes them, section 9.1), `user.delete` (full cascade, section 9.1), `admin.vehicles.list`, `user.keys.list`, `user.keys.delete`, `user.sessions.list`, `user.sessions.delete` (admin; the revocation of `me.sessions.delete`, section 9.2), `user.totp.reset` (`DELETE /api/v2/users/{username}/totp`: clears a user's TOTP, section 9.2). `users.list` takes `q` (case-insensitive substring over username, email and the ids and names of the user's vehicles) and `admin.vehicles.list` takes `q` (over vehicle id, name, phone, and the owner's username and email); both answer `total`, the number of rows that match `q` and the filters, over all pages and independent of the page. Both are paged on the server (owner, 2026-12-19): `limit` (1–1000, default 100, unchanged), `cursor`, and `offset` (integer, 0 or more) so the UI can jump to page N. `offset` and `cursor` together are `400` `validation`. `users.list` also takes `filter` (`admin`, `disabled`, `no_email`; absent = all), `sort` (`username` default, `email`, `created`, `last_login`) and `order` (`asc` default, `desc`). `admin.vehicles.list` also takes `username` (that user's vehicles), `status` (`online`, `offline`, `disabled`; absent = all), `sort` (`id` default, `name`, `owner`, `last_seen`) and `order`. Sort and filter run on the server, and ties break on username or vehicle id. `me.keys.create` answers `409` `limit_reached` at the API key limit (section 14) |
 
 **Authorization.**
@@ -953,11 +953,13 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - For a token session the `sid` joins the in-memory revocation set until the longest access token of that session has expired (15 min), so its access tokens stop working at once.
   - Its WebSocket connections close with `4401`.
   - Deleting the current session is allowed and is the same as `auth.logout`.
+  - The HTTP v2 push registrations made by that session are deleted with it (section 33.1).
 - `me.sessions.deleteOthers` (`POST /api/v2/me/sessions/sign-out-others`, no body) revokes every session of the caller except the current one. It is the "Sign out all other sessions" button of the web UI. (Section 25 decision 21.)
   - Cookie sessions are deleted. Refresh-token families are deleted and their `sid` joins the revocation set, as in `me.sessions.delete`. Their WebSockets close with `4401`. The current session, and its WebSockets, are not touched.
   - It never sends `Set-Cookie`: the caller's own cookie stays. It answers `204`, also when there was no other session.
   - A caller on an API key has no current session, so it is refused with `403` `forbidden` (interactive credentials only, section 8.4). It needs no recent re-authentication, like `me.sessions.delete`: it only ends sessions, and gives an attacker with a stolen session nothing the attacker does not already have. A user who suspects a stolen session should also change the password, which revokes all sessions (section 9.2).
   - It writes one INFO audit line (user, number of sessions revoked), like `me.sessions.delete`.
+  - It also deletes the HTTP v2 push registrations of the user that were made by any other sign-in session, an expired one included (section 33.1).
   - **Why POST.** A `DELETE` on `/api/v2/me/sessions` would read as "delete all sessions", the current one included. The contract already uses `POST` on an action path for an operation that is not one resource (`vehicle.password.regenerate`, `auth.logout`), so this one is `POST …/sign-out-others`. The session ids are opaque (`ses_…`), so the literal path cannot clash with `/me/sessions/{session_id}`.
 - Admins have no sessions operation for other users. `user.update` with `disabled` and `user.delete` end all sessions (section 9.1).
 
@@ -1020,7 +1022,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
 - **Throttle key.** The failed-login throttle is keyed by (account, source address) only, for every interface (MP module, `MP-A 1`, MQTT, HTTP v1, HTTP v2): 5 failures a minute, then exponential back-off (1, 2, … up to 15 min). The failure streak resets after `[limits] login_streak_reset_minutes` (default 15) with no failure (section 30, D26). A successful v1 password check spends no per-address place; only a failure does. The account in the key is the lower-cased canonical name (at most 64 characters), or the canonical vehicle id, never the typed spelling. The source address is IPv4 /32 or IPv6 /64, and the embedded IPv4 for an IPv4-mapped address. There is no account-wide block, so an attacker cannot lock an owner out from other addresses. The per-source budget stays at 5 failures a minute per (account, source) and 10 failures a minute per source address (`login_per_minute`). Banning a source address is the job of fail2ban (section 13).
 - **Disabled account.** A disabled account answers exactly like a wrong password (`401`, the same body) unless the password is right. Only then the answer is `403` `account_disabled`.
 - **Device logins.** A device login (MP or MQTT) is never refused as "bad credentials" because of a throttle or overload. It gets "server unavailable": MQTT `0x03` (v3) or `0x88` (v5), MP the line `MP-S 1 busy` and then a close (section 8.1; D26, confirmed by the owner 2026-12-20 (N12)), HTTP `503`. This matters because firmware stops reconnecting for good after an authentication error (D §3). A device login counts only its failures against the per-IP login limit (10 /min); its successes do not. Device logins (MP-C and MQTT module logins) also have their own per-address bucket, `[limits] device_login_per_minute` (default 60), separate from the interactive bucket, so people behind one address cannot lock out the modules behind it (section 30, D26). A successful v1 password check is not charged. A refused `MP-C` login answers as section 8.1 says.
-- **JWT revocation.** A logout adds the presented access token to a revocation set. A password change sets the **session floor** of the user to now and persists it (`users.session_floor`, both engines, so a restart keeps it), which revokes the access tokens of every refresh family that were issued before it (by `iat`); a JWT caller of `me.password.set` gets a fresh token pair in the answer (section 30, D16). A password change, a password reset and revoking all sessions of the account (logout everywhere) also revoke the account's v1 tokens and v1 sessions, as they do its v2 sessions. Disabling a user or revoking a session or key takes effect at once. Otherwise an access token is valid until `exp` (15 min).
+- **JWT revocation.** A logout adds the presented access token to a revocation set. A password change sets the **session floor** of the user to now and persists it (`users.session_floor`, both engines, so a restart keeps it), which revokes the access tokens of every refresh family that were issued before it (by `iat`); a JWT caller of `me.password.set` gets a fresh token pair in the answer (section 30, D16). A password change and a password reset also delete the user's HTTP v2 push registrations that have a session (section 33.1). A password change, a password reset and revoking all sessions of the account (logout everywhere) also revoke the account's v1 tokens and v1 sessions, as they do its v2 sessions. Disabling a user or revoking a session or key takes effect at once. Otherwise an access token is valid until `exp` (15 min).
 - **Hashing queue.** Password hashing runs behind a semaphore (default: the number of cores minus 1, minimum 1; `[limits] hash_permits` of 0 or unset means this default; section 30, D27) with up to 1024 waiters (`limits.hash_waiters`), each waiting at most 5 s. A waiter beyond permits × wait ÷ verify time can never be served in time (4 × 5 s ÷ 20 ms = 1000), hence 1024. When the queue is full, the answer is "server unavailable". Argon2 working memory is allocated once per hashing permit and reused, so memory does not grow by 19 MiB per hash. The Drupal `$S$` check uses the same queue (section 9.1).
 - **Credential cache.** A successful device credential check is cached in memory for 10 minutes, keyed by the user and a salted SHA-256 of the password. Mass reconnects after a restart then skip Argon2. Concurrent device logins with the same user and password share one check: only the first takes a hashing permit. **Cheap credentials first** (section 30, D27): the vehicle password, an API key and a cache hit are checked before any wait for a hashing permit, so an app login that waits for Argon2 never holds up a module connect. HTTP v1 uses the same credential cache.
 
@@ -1061,6 +1063,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - Attachment files are not in the database. They live under `<server.data_dir>/files`, which must be backed up with the database (section 26.8).
 - **Stage 6 migrations (core, both engines).** Migration 0016: `discuss_post_revisions` (`id`, `post_id`, `body`, `edited_by`, `editor_name`, `edited_at`; index on `post_id`, `id`) and `deleted_at`, `deleted_by` on `discuss_posts` and `discuss_threads` (section 26.14). Migration 0017: `discuss_follows.seen_at`; `category_mail`, `digest_sent_at`, `category_mail_day` and `category_mail_count` on `discuss_user_settings`; and `discuss_category_queue` (section 26.14).
 - **Stage 7 migration (both engines; may be renumbered).** `users` gains `session_floor` (UTC ms, default 0; section 9.2, D16). Recovery codes keep their column and hold the HMAC form for new codes (D17).
+- **Core migration 0021 (both engines).** `push_registrations` gains the nullable columns `sid`, `api_key_id`, `types`, `name` and `via` (section 33.1).
 - **Stage 8 migrations (core, both engines).** Migration 0019: `grant_mail_days` (`grantee_id` references `users` with delete cascade, `day` the UTC day number (UTC ms / 86,400,000), `sent`; primary key (`grantee_id`, `day`)), the persisted grant-mail count of section 8.4. Migration 0020: `discuss_posts.purged_at` (UTC ms, nullable), set when the content purge of section 26.14 has emptied the post.
 - SQLite runs in WAL mode. MySQL must be 8.0+ or MariaDB 10.6+, with `utf8mb4` and InnoDB.
 
@@ -1084,7 +1087,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
 ## 11. Push notifications
 
 - **Channels:** APNS (HTTP/2, ES256), FCM (HTTP v1), Expo and mail. The payload builders and failure classification are reused from the prototype.
-- **Registrations** come from MP `p`, MQTT `client/<cid>/push` and HTTP v2 (email). The push type is compared without regard to case. A registration of type `mail` made over MP or MQTT is stored **unverified**, sends the same one-use confirmation mail as `vehicle.push.create` (same token, same budgets) and delivers nothing until the link is used; the registration itself is accepted, as in Perl (security review sec0, SEC0-2).
+- **Registrations** come from MP `p`, MQTT `client/<cid>/push` and HTTP v2 (email, and Expo from an app, section 33.1). The push type is compared without regard to case. A registration of type `mail` made over MP or MQTT is stored **unverified**, sends the same one-use confirmation mail as `vehicle.push.create` (same token, same budgets) and delivers nothing until the link is used; the registration itself is accepted, as in Perl (security review sec0, SEC0-2).
 - **Permanent failures** delete the registration. An unknown push type is not a failure: a registration whose type is not `apns`, `fcm`, `gcm`, `expo` or `mail` is skipped with one INFO line and kept, as Perl did (`Push.pm:99-104`), so a newer app's registration survives. (Reversed 2026-12-17: Perl parity; section 25 decision 18.)
 - **FCM `time`.** The FCM data message carries `type`, `time`, `title` (the vehicle id) and `message`. `time` is the moment the notification was made, as `yyyy-MM-dd HH:mm:ss` in UTC. Android parses exactly that format and uses it to drop duplicates (`MyFirebaseMessagingService.kt:43-72`; Perl `PushGCM.pm:174-185`, `Core.pm:124-130`). The collapse key is the hex SHA-256 of the type, `time`, vehicle id and message, as in Perl. (Reversed 2026-12-17: Perl parity; section 25 decision 18.)
 - **Last use.** Each registration has `last_used_at` (time of the last delivery attempt, success or failure) and `last_error` (a short reason class of the last failure, at most 200 characters, never a token or a response body; `null` after a success or before any attempt). A delivery attempt marks the registration dirty. The writer of section 7.6 writes the dirty rows every `metrics.persist_interval_seconds` and at shutdown, so a crash loses at most that interval. Both are shown in `vehicle.push.list`. The user adds an email target (`vehicle.push.create`) and deletes any target of their vehicle (`vehicle.push.delete`), whatever its type; an admin may do both for any vehicle. (Section 25 decision 19.)
@@ -1159,6 +1162,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - `bulk_mail_queue` 20000 (read once at startup, not reloadable) and `bulk_mails_per_minute` 60 (hot-reloads): the bulk mail class of section 11 (section 31, N4);
   - `uploads_per_hour` 30, `attachment_max_bytes` 10 MiB (10485760), `attachment_quota_bytes` 200 MiB (209715200) (section 26.8);
   - `push_confirm_per_hour` 10 (`0` = no limit): confirmation mails for email push targets, per user (sections 11 and 14);
+  - `push_registrations_per_minute_per_user` 60 (`0` = no limit; hot-reloads): Expo registrations over HTTP v2, per user (sections 14 and 33.1);
   - `api_keys_per_user` 50 (`0` = no limit): API keys and legacy v1 tokens of one user together; it hot-reloads (section 14);
   - the stage 7 keys, each with its default, whether it hot-reloads and its decision, are in the table "Stage 7 limits" of section 14 (`messages_per_second`, `bytes_per_second`, `device_login_per_minute`, `login_streak_reset_minutes`, `totp_failures_per_day`, `reset_mail_minutes`, `grant_mails_per_grantee_day`, `ws_access_recheck_seconds`, `mp_first_line_seconds_busy`, `previews_per_minute`, `uploads_concurrent`, `handler_timeout_seconds`, `db_acquire_seconds`, `ws_outbound_total_bytes`, `sessions_per_user`, `connections_per_account`, `push_registrations_per_minute`). `hash_permits` now defaults to the number of cores minus 1 (minimum 1); 0 or unset means that default.
 - `[support]`: `auto_close_days` (default 14) and `module_summary_timeout_s` (default 20): how long a new ticket waits for the module summary of its vehicle (section 26.13). Both are used only with the `support` feature (section 26.5).
@@ -1378,6 +1382,7 @@ A discussion request over a limit answers `429` `rate_limited` with `Retry-After
 | Sign-in sessions per user | 50 | `sessions_per_user` | yes | E1 |
 | Connections per account | 32 per protocol | `connections_per_account` | yes (checked at each new connection; existing connections stay) | E2 |
 | Push registrations per MP session | 10 /min | `push_registrations_per_minute` | yes | E3 |
+| Expo registrations over HTTP v2, per user (`0` = no limit) | 60 /min | `push_registrations_per_minute_per_user` |
 | Hashing permits | cores − 1, minimum 1 (0 or unset) | `hash_permits` | no (startup) | D27 |
 | `[forum]` nesting depth, then plain text | 20 | `forum.max_nesting` | yes | D29 |
 | `[forum]` spammer age | 30 days | `forum.spammer_max_age_days` | yes | D12 |
@@ -1474,7 +1479,7 @@ They apply to MP `H`/`h`, MQTT aged records, notification records and imported h
   | Shell | Chat-style module console, disabled while the module is offline |
   | History | Records by type |
   | Apps | Connected app peers: interface, client name and version when known, address (owner and admin), connect time (`vehicle.apps.list`). A peer of kind `web` is shown as "Web browser" with the browser and operating system read from `user_agent`, and the caller's own browser is marked "This browser" (`current`). The counts separate the two, for example "Apps 1 · Browsers 2". A grantee's browser appears here like any other peer, with its address (section 8.4) |
-  | Notify | Push registrations with last-used time and last error, add an email address, delete any registration, test message. An unverified email row shows "Waiting for confirmation" and a Resend button (`vehicle.push.resend`); it gets no test message. The public page `/verify-target?token=…` calls `push.email.verify` and shows the result |
+  | Notify | Push registrations with last-used time and last error (the `name` of a phone, when it has one, section 33.1), add an email address, delete any registration, test message. An unverified email row shows "Waiting for confirmation" and a Resend button (`vehicle.push.resend`); it gets no test message. The public page `/verify-target?token=…` calls `push.email.verify` and shows the result |
   | Access (owner and admin) | The vehicle's active grants, each with Revoke; a Grant form (username; read, or read and command; 1 hour, 24 hours, 7 days or a custom time up to the `grant_max_days` limit); and the access log (`vehicle.access.list`), live |
   | Vehicle | Name and phone (edit, Save); Show password, Set password and Regenerate (for the owner and admins); Delete. Delete asks the user to type the vehicle id and says: "This also deletes the history of this vehicle and disconnects the module and apps. It cannot be undone." |
 
@@ -2720,7 +2725,61 @@ This section is normative; each subsection names the sections of this document i
 
 ### 33.1 Phone push registration over HTTP v2
 
-To be written.
+An app that speaks only HTTP v2 registers its Expo push token with `vehicle.push.create`. No new operation is added.
+
+**Request.** `PushCreate` has two forms, told apart by `type`:
+
+- `{type: "mail", value}` is unchanged (section 11).
+- `{type: "expo", value, app_id, name?, types?}`.
+  - `value` is an Expo push token, in the form `ExponentPushToken[...]` or `ExpoPushToken[...]`. Anything else is `400` `validation`.
+  - `app_id` is required, 1 to 128 characters, a stable id of the app install. It must not start with `mail:`, which is the prefix of email targets.
+  - `name` is optional, at most 64 characters. It is a label such as "My phone".
+  - `types` is optional: a list of one to three of `alert`, `error` and `info`, without duplicates. When it is absent, every type is delivered.
+  - A member that is not listed is `400` `validation`.
+
+**Who may register.**
+
+- Only the **owner** of the vehicle, signed in with a token session (a JWT that carries a `sid`) or with an API key that has the `push` permission.
+- A cookie session, and an admin who is not the owner, get `403` `forbidden`.
+- A grantee or any other user gets `404` `not_found`, as for every vehicle operation outside the allow-list (section 8.4). A shared car sends no notifications to its grantee.
+- Rules for `type: mail` do not change.
+
+**Rules**
+
+- **Repeat calls.** The key of a registration is (user, vehicle, `app_id`), as in section 11. The first call answers `201`. A repeat call replaces the token, the name and the types, sets `active` and renews `updated_at`, and answers `200` with the same `id`. A repeat call without `name` or `types` clears them. The app calls this at every start and when Expo changes the token.
+- **Mail check.** The `feature_disabled` check for a missing `[mail]` or `http.public_url` applies to `type: mail` only. A registration of `type: expo` works without them.
+- **Verification.** An Expo registration is active at once. It has no `verified` member and needs no mail.
+- **Types.** The fan-out of a notification skips a registration whose `types` does not hold the type of the notification, before a delivery is queued. A registration with no `types` receives every type.
+- **Where it is stored.** The row is stored under the owner, like every registration (section 25). It gets the new columns below, and `via` is `http-v2`.
+- **One platform per server.** The app registers a car through one platform only on each server. Two registrations with different `app_id` values give every alert twice. When MP `p` or MQTT registers the same `app_id`, it overwrites the row and sets `sid`, `api_key_id`, `types`, `name` and `via` back to null.
+- **Rate.** `[limits] push_registrations_per_minute_per_user` (default 60; `0` = no limit; hot-reloads) limits the Expo registrations that one user makes over HTTP v2 in a minute, all vehicles together, repeat calls included. Over the limit the answer is `429` `rate_limited` with `Retry-After`. MP `p` keeps its own per-session limit `push_registrations_per_minute`.
+
+**Columns.** Core migration 0021 (both engines) adds these nullable columns to `push_registrations`:
+
+| Column | Meaning |
+|:--|:--|
+| `sid` | The refresh family of the token session that made the row |
+| `api_key_id` | The API key that made the row |
+| `types` | Comma list of `alert`, `error`, `info`; null = all |
+| `name` | Label, at most 64 characters |
+| `via` | `http-v2` for a row made by this path, else null |
+
+**Sign-out.** A registration is deleted with the session that made it.
+
+- Deleted at once: `auth.logout` (the row of its `sid`), `me.sessions.delete`, `user.sessions.delete`, and the revocation of a refresh family by token-reuse detection.
+- `me.sessions.deleteOthers` deletes every row of the user whose `sid` is not null and is not the current `sid`, whether the session still exists or not. This covers a session that has expired and no longer shows in `me.sessions.list`.
+- A password change (`me.password.set`) or a password reset deletes every row of the user whose `sid` is not null. The app registers again with its new session.
+- Deleting an API key (`me.keys.delete`) deletes the rows that carry its `api_key_id`. The daily sweep of expired API keys deletes their rows the same way, in the same transaction as the keys.
+- **Not deleted:** a refresh token that expires after 30 days, the session sweep, and the eviction of the oldest session by the cap of section 9.2. A user who has not opened the app still expects alerts.
+- Rows made by MP, MQTT or `import-perl` have no `sid` and no `api_key_id`. These rules never delete them.
+
+**Listing.** `vehicle.push.list` shows `name` and `types` when they are set.
+
+**Discovery.** `api.get` returns an object `app`. Its member `push` is `true` on a server that has this feature, so an app can tell an older server. The member is not required. Other items of this section add their own members to `app`.
+
+**Web UI.** The Notifications tab shows the `name` of a registration when it has one (section 15).
+
+**Unused registrations.** Section 33.13 reminds the user and then removes them. Every call that registers renews the row.
 
 ### 33.2 Expo delivery
 

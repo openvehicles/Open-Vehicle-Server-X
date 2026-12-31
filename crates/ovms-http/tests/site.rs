@@ -180,6 +180,7 @@ async fn lab_at(public_url: &str, ui_path: &str, features: &[&str]) -> Lab
     notify_gate: ovms_http::MinuteGate::new(),
     ceremony_gate: ovms_http::MinuteGate::new(),
     push_resend_gate: ovms_http::HourGate::new(),
+    push_register_gate: ovms_http::MinuteGate::new(),
     reload,
     version: "5.0.20261220-test".to_string(),
     boot: "boot-test".to_string(),

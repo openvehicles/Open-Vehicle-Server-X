@@ -157,6 +157,7 @@ fn snapshot(ui_path: &str) -> HttpSnapshot
     list_metrics_max: 16,
     metric_names_max: 64,
     metric_history: false,
+    push_registrations_per_minute_per_user: 60,
     }
   }
 
@@ -226,6 +227,7 @@ async fn lab(ui_path: &str) -> Lab
     notify_gate: MinuteGate::new(),
     ceremony_gate: MinuteGate::new(),
     push_resend_gate: HourGate::new(),
+    push_register_gate: MinuteGate::new(),
     reload,
     version: "5.0.20261218-test".to_string(),
     boot: "boot-test".to_string(),

@@ -2793,6 +2793,13 @@ async fn store_push(shared: &Shared, live: &Live, push: PushRegistration) -> Res
     // Stage 5 SEC0-2: a mail registration waits for its confirmation link,
     // exactly as `vehicle.push.create` does. Every other type carries none.
     verified: !push.push_type().eq_ignore_ascii_case("mail"),
+    // SPEC §33.1: MP `p` registration of the same app_id clears the HTTP
+    // fields (`sid`, `api_key_id`, `types`, `name`, `via`).
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     }).await.map_err(|err|
       {
       match err

@@ -393,7 +393,7 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
       // the sampler off the series of every name are empty, so the member
       // reports the sampler, not the operation.
       "metric_history": ctx.snap.metric_history,
-      "metric_history": true,
+      "push": true,
       },
     })))
   }
@@ -753,6 +753,8 @@ async fn auth_logout(ctx: &Ctx<'_>, caller: Option<&Caller>, body: &Value) -> Re
     && let Some(family) = &caller.sid
     && let Some(username) = caller.principal.username()
     {
+    // SPEC §9.2, §33.1: the family's rows go away and its phone
+    // registrations are deleted with it, inside `revoke_family`.
     ctx.services.auth.revoke_family(username, family).await.map_err(auth_problem)?;
     }
   let map = if body.as_object().is_some_and(|map| map.is_empty()) || body.is_null()
@@ -2451,6 +2453,9 @@ async fn revoke_session(ctx: &Ctx<'_>, user_id: i64, row: &UserSession) -> Resul
     // `sid` leaves the revocation set when the longest access token of the
     // family can have expired (15 min), then the sweep prunes it.
     ctx.services.auth.revoke_family_access(family);
+    // SPEC §33.1: `me.sessions.delete` and `user.sessions.delete` delete
+    // the phone registrations of that `sid`.
+    ctx.services.store.delete_push_by_sid(family).await.map_err(store_problem)?;
     }
   else
     {
@@ -2542,6 +2547,9 @@ async fn me_sessions_delete_others(ctx: &Ctx<'_>, caller: &Caller) -> Result<Ans
     revoke_session(ctx, user.id, &row).await?;
     revoked += 1;
     }
+  // SPEC §33.1: every row of the user whose `sid` is not null and is not
+  // the current `sid`, whether that session still exists or not.
+  ctx.services.store.delete_push_sids_except(user.id, caller.sid.as_deref()).await.map_err(store_problem)?;
   tracing::info!(target: "audit", user = %user.username, "sessions revoked: {revoked} other session(s) signed out");
   Ok(no_content())
   }
@@ -3694,20 +3702,34 @@ async fn vehicle_push_list(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Re
       {
       body["verified"] = json!(registration.verified);
       }
+    // SPEC §33.1: `name` and `types` are shown when they are set; absent
+    // means none was set, and every type is delivered.
+    if let Some(name) = &registration.name
+      {
+      body["name"] = json!(name);
+      }
+    if let Some(types) = push_types_json(registration.types.as_deref())
+      {
+      body["types"] = types;
+      }
     rows.push((format!("{:020}", registration.id), body));
     }
   page(ctx, rows, params)
   }
 
-/// `vehicle.push.create`. HTTP v2 registers the mail channel only. SPEC §25
-/// decision 21: the target starts unverified and receives one confirmation
-/// mail; the vehicle user's own verified address is verified at once, with
-/// no mail. Without `[mail]` or `http.public_url` the answer is `404`
-/// `feature_disabled` as before.
+/// `vehicle.push.create`. `type: mail` is unchanged (SPEC §11, §25
+/// decision 21). `type: expo` registers a phone (SPEC §33.1). The
+/// `feature_disabled` check for a missing `[mail]` or `http.public_url`
+/// applies to `type: mail` only.
 async fn vehicle_push_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, body: &Value) -> Result<Answer, Problem>
   {
   let vehicle = param(params, "vehicle_id")?;
   let cached = writable_cached(ctx, caller, vehicle)?;
+  let kind = body.get("type").and_then(Value::as_str).unwrap_or("");
+  if kind == "expo"
+    {
+    return vehicle_push_create_expo(ctx, caller, &cached, body).await;
+    }
   if !ctx.services.mail.configured()
     {
     return Err(feature_disabled());
@@ -3716,7 +3738,7 @@ async fn vehicle_push_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, bod
   let kind = req_string(map, "type")?;
   if kind != "mail"
     {
-    return Err(validation("/type", "Only an email registration can be added here."));
+    return Err(validation("/type", "Only an email or Expo registration can be added here."));
     }
   let value = req_string(map, "value")?;
   check_email_at(value, "/value")?;
@@ -3734,6 +3756,11 @@ async fn vehicle_push_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, bod
     token: address.clone(),
     at: unix_ms(),
     verified,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     })
     .await
     .map_err(core_problem)?;
@@ -3763,6 +3790,203 @@ async fn vehicle_push_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, bod
     answer_body["verified"] = json!(true);
     }
   Ok(created(format!("/api/v2/vehicles/{}/push/{id}", cached.vehicle_id), answer_body))
+  }
+
+/// SPEC §33.1: Expo registration over HTTP v2. Only the owner, with a
+/// token session (JWT with a `sid`) or an API key. A cookie session and
+/// an admin who is not the owner get `403`. The first call answers `201`;
+/// a repeat for the same `app_id` answers `200` with the same `id`.
+async fn vehicle_push_create_expo(ctx: &Ctx<'_>, caller: &Caller, cached: &ovms_core::CachedVehicle, body: &Value) -> Result<Answer, Problem>
+  {
+  if !is_owner(caller, cached)
+    {
+    return Err(forbidden("forbidden", "Only the vehicle owner can register a phone."));
+    }
+  let api_key_id = match &caller.principal
+    {
+    Principal::ApiKey { id, .. } => Some(id.clone()),
+    _ => None,
+    };
+  if api_key_id.is_none() && caller.sid.is_none()
+    {
+    return Err(forbidden("forbidden", "A phone is registered with a token session or an API key."));
+    }
+  let map = object(body, &["type", "value", "app_id", "name", "types"])?;
+  let value = req_string(map, "value")?;
+  if !expo_token_ok(value)
+    {
+    return Err(validation("/value", "The Expo push token is invalid."));
+    }
+  // SPEC §33.1: the store refuses a token over 512 characters; the handler
+  // answers `400` `validation` before the store sees it.
+  if value.chars().count() > 512
+    {
+    return Err(validation("/value", "The Expo push token is too long."));
+    }
+  let app_id = req_string(map, "app_id")?;
+  // SPEC §33.1: 1 to 128 characters, no control character, never the
+  // `mail:` prefix of an email target.
+  if app_id.chars().count() > 128 || app_id.starts_with("mail:") || app_id.chars().any(|ch| ch.is_control())
+    {
+    return Err(validation("/app_id", "The app id is invalid."));
+    }
+  // SPEC §33.1: at most 64 characters, no control character; an empty name
+  // counts as absent.
+  let name = match opt_string(map, "name")?
+    {
+    Some(text) if text.chars().count() > 64 => return Err(validation("/name", "The name is too long.")),
+    Some(text) if text.chars().any(|ch| ch.is_control()) => return Err(validation("/name", "The name has a control character.")),
+    Some("") => None,
+    Some(text) => Some(text.to_string()),
+    None => None,
+    };
+  let types = parse_push_types(map)?;
+  let user = self_user(ctx, caller).await?;
+  // SPEC §33.1: `[limits] push_registrations_per_minute_per_user`, read
+  // live. `0` is no limit. Repeat calls count.
+  let limit = ctx.snap.push_registrations_per_minute_per_user;
+  if limit > 0
+    && let Err(retry) = ctx.services.push_register_gate.check(&format!("push-reg:{}", user.id), limit)
+    {
+    return Err(too_many("rate_limited", "Too many phone registrations.", retry));
+    }
+  let existing = ctx.services.kernel.registry().list_push(&cached.vehicle_id).await.map_err(core_problem)?;
+  let repeat = existing.iter().any(|row| row.app_id == app_id);
+  let saved = ctx.services.kernel.registry().save_push(&NewPush
+    {
+    vehicle_id: cached.vehicle_id.clone(),
+    app_id: app_id.to_string(),
+    push_type: "expo".to_string(),
+    key_type: "expo".to_string(),
+    token: value.to_string(),
+    at: unix_ms(),
+    verified: true,
+    sid: caller.sid.clone(),
+    api_key_id: api_key_id.clone(),
+    types: types.clone(),
+    name: name.clone(),
+    via: Some("http-v2".to_string()),
+    })
+    .await
+    .map_err(core_problem)?;
+  // SPEC §33.1: the authentication passed before the session was revoked or
+  // the key deleted, so the row can be saved after the delete. The check
+  // runs again after the save; a registration of a revoked session or a
+  // deleted key is removed, and the caller is answered `401`.
+  let revoked = match (&caller.sid, &api_key_id)
+    {
+    (Some(sid), _) => ctx.services.kernel.registry().is_revoked("sid", sid),
+    (None, Some(key_id)) =>
+      ctx.services.kernel.registry().is_revoked("apikey", key_id)
+        || matches!(ctx.services.store.get_api_key(key_id).await, Err(ovms_store::StoreError::NotFound)),
+    (None, None) => false,
+    };
+  if revoked
+    {
+    let _ = ctx.services.store.delete_push(saved.id).await;
+    return Err(unauthorized("invalid_token", "The credential that made the registration is gone.", true));
+    }
+  let id = push_public_id(saved.id);
+  let mut answer_body = json!(
+    {
+    "id": id,
+    "type": "expo",
+    "app_id": saved.app_id,
+    "key_type": saved.key_type,
+    "value": ovms_push::masked_value("expo", &saved.token),
+    "created_at": rfc3339(saved.created_at),
+    "last_used_at": saved.last_used_at.map(rfc3339).map(Value::String).unwrap_or(Value::Null),
+    "last_error": saved.last_error.map(Value::String).unwrap_or(Value::Null),
+    });
+  if let Some(name) = &saved.name
+    {
+    answer_body["name"] = json!(name);
+    }
+  if let Some(types) = push_types_json(saved.types.as_deref())
+    {
+    answer_body["types"] = types;
+    }
+  if repeat
+    {
+    Ok(ok(answer_body))
+    }
+  else
+    {
+    Ok(created(format!("/api/v2/vehicles/{}/push/{id}", cached.vehicle_id), answer_body))
+    }
+  }
+
+/// SPEC §33.1: `ExponentPushToken[...]` or `ExpoPushToken[...]`.
+fn expo_token_ok(value: &str) -> bool
+  {
+  let inner = if let Some(rest) = value.strip_prefix("ExponentPushToken[")
+    {
+    rest
+    }
+  else if let Some(rest) = value.strip_prefix("ExpoPushToken[")
+    {
+    rest
+    }
+  else
+    {
+    return false;
+    };
+  inner.strip_suffix(']').is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'[' | b']' | b',')))
+  }
+
+/// SPEC §33.1: optional `types`, one to three of `alert`, `error`, `info`,
+/// without duplicates. Stored as a comma list; absent means all.
+fn parse_push_types(map: &Map<String, Value>) -> Result<Option<String>, Problem>
+  {
+  let Some(value) = map.get("types")
+  else
+    {
+    return Ok(None);
+    };
+  let Some(items) = value.as_array()
+  else
+    {
+    return Err(validation("/types", "Expected a list."));
+    };
+  if items.is_empty() || items.len() > 3
+    {
+    return Err(validation("/types", "The types list is invalid."));
+    }
+  let mut seen = Vec::new();
+  for item in items
+    {
+    let Some(text) = item.as_str()
+    else
+      {
+      return Err(validation("/types", "Expected a list of strings."));
+      };
+    if !matches!(text, "alert" | "error" | "info")
+      {
+      return Err(validation("/types", "A type is alert, error or info."));
+      }
+    if seen.contains(&text)
+      {
+      return Err(validation("/types", "The types list has a duplicate."));
+      }
+    seen.push(text);
+    }
+  Ok(Some(seen.join(",")))
+  }
+
+/// The stored comma list as the contract's `types` array, or `None` when
+/// the row has no filter.
+fn push_types_json(types: Option<&str>) -> Option<Value>
+  {
+  let types = types.filter(|text| !text.is_empty())?;
+  let items: Vec<Value> = types.split(',').filter(|part| !part.is_empty()).map(|part| json!(part)).collect();
+  if items.is_empty()
+    {
+    None
+    }
+  else
+    {
+    Some(Value::Array(items))
+    }
   }
 
 /// The confirmation mail of a new email target (SPEC §25 decision 21). The

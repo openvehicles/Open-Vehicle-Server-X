@@ -433,6 +433,8 @@ impl HttpSettings for LiveHttp
       metric_history: config.history.sample_minutes > 0
         && !config.history.sample_metrics.is_empty()
         && config.history.backend != crate::config::HistoryBackend::None,
+      // SPEC §33.1: Expo registrations over HTTP v2, hot-reloadable.
+      push_registrations_per_minute_per_user: config.limits.push_registrations_per_minute_per_user,
       v1_rate_burst: config.limits.v1_rate_burst,
       v1_rate_per_minute: config.limits.v1_rate_per_minute,
       v1_rate_max: config.limits.v1_rate_max,
@@ -1180,6 +1182,7 @@ async fn build(config: Config, path: Option<PathBuf>, shutdown_tx: watch::Sender
     notify_gate: MinuteGate::new(),
     ceremony_gate: MinuteGate::new(),
     push_resend_gate: HourGate::with_confirm(push_confirm.clone()),
+    push_register_gate: MinuteGate::new(),
     reload: reload.clone(),
     version: VERSION.to_string(),
     boot,

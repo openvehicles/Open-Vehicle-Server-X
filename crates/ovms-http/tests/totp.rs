@@ -133,6 +133,7 @@ fn snapshot(totp_per_minute: u64) -> HttpSnapshot
     list_metrics_max: 16,
     metric_names_max: 64,
     metric_history: false,
+    push_registrations_per_minute_per_user: 60,
     }
   }
 
@@ -202,6 +203,7 @@ async fn lab_with_limits(totp_per_minute: u64, totp_failures_per_day: u64) -> (T
     notify_gate: MinuteGate::new(),
     ceremony_gate: MinuteGate::new(),
     push_resend_gate: HourGate::new(),
+    push_register_gate: MinuteGate::new(),
     reload,
     version: "5.0.20261214-test".to_string(),
     boot: "boot-test".to_string(),

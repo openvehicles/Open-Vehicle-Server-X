@@ -501,6 +501,18 @@ pub struct PushRegistration
   /// SPEC §25 decision 21: an email target is delivered to only once it is
   /// verified. Other channels have no confirmation, so they read `true`.
   pub verified: bool,
+  /// SPEC §33.1: the refresh family of the token session that made the
+  /// row. Null for MP, MQTT, mail and `import-perl`.
+  pub sid: Option<String>,
+  /// SPEC §33.1: the API key that made the row. Null when a session did.
+  pub api_key_id: Option<String>,
+  /// SPEC §33.1: comma list of `alert`, `error`, `info`. Null means all.
+  pub types: Option<String>,
+  /// SPEC §33.1: optional label, at most 64 characters.
+  pub name: Option<String>,
+  /// SPEC §33.1: `http-v2` for a row made by `vehicle.push.create` with
+  /// `type: expo`, else null.
+  pub via: Option<String>,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -515,6 +527,18 @@ pub struct NewPush
   /// SPEC §25 decision 21: an email target added through `vehicle.push.create`
   /// starts unverified; the Perl import and the other channels start true.
   pub verified: bool,
+  /// SPEC §33.1: the refresh family of the token session, or null.
+  pub sid: Option<String>,
+  /// SPEC §33.1: the API key that made the row, or null.
+  pub api_key_id: Option<String>,
+  /// SPEC §33.1: comma list of types, or null for all.
+  pub types: Option<String>,
+  /// SPEC §33.1: optional label, or null.
+  pub name: Option<String>,
+  /// SPEC §33.1: `http-v2` for an Expo HTTP registration, else null.
+  /// MP `p` and MQTT with the same `app_id` write null and clear the
+  /// other HTTP fields.
+  pub via: Option<String>,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

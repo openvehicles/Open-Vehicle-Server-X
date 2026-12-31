@@ -653,3 +653,40 @@ async fn lookup_identifier_username_with_at_sign()
   assert!(confirmation_link(&world, "jo@elsewhere.test").await.is_some(), "the mail went to the username's own address");
   finish(world).await;
   }
+
+/// SPEC §33.1: MP `p` registration of the same `app_id` overwrites the
+/// HTTP row and sets `sid`, `api_key_id`, `types`, `name` and `via` back
+/// to null. The HTTP registration is the normal path first.
+#[tokio::test]
+async fn mp_registration_clears_the_http_fields()
+  {
+  let world = world().await;
+  let owner = add_user(&world, "driver", Some("driver@ovms.test")).await;
+  add_vehicle(&world, owner, "DEMO").await;
+  let (status, _, login) = api(world.http, "POST", "/api/v2/auth/login", None, Some("{\"username\":\"driver\",\"password\":\"driver-pass-1\"}")).await;
+  assert_eq!(status, 200, "the owner signs in");
+  let bearer = login.split("\"access_token\":\"").nth(1).and_then(|rest| rest.split('"').next()).expect("access").to_string();
+  let body = "{\"type\":\"expo\",\"value\":\"ExponentPushToken[aaaabbbbccccdddd]\",\"app_id\":\"app1\",\"name\":\"Phone\",\"types\":[\"alert\"]}";
+  let (status, _, created) = api(world.http, "POST", "/api/v2/vehicles/DEMO/push", Some(&bearer), Some(body)).await;
+  assert_eq!(status, 201, "the HTTP registration lands: {created}");
+  let rows = world.server.handle.kernel().registry().list_push("DEMO").await.expect("rows");
+  assert_eq!(rows.len(), 1);
+  let id = rows[0].id;
+  assert_eq!(rows[0].via.as_deref(), Some("http-v2"));
+  assert_eq!(rows[0].name.as_deref(), Some("Phone"));
+  assert_eq!(rows[0].types.as_deref(), Some("alert"));
+  assert!(rows[0].sid.is_some(), "the HTTP row carries the session");
+  let mut app = scheme0(world.mp, "MP-A", "DEMO").await;
+  app.burst().await;
+  app.say(b'p', b"app1,expo,simple,ExponentPushToken[eeeeffff00001111]").await;
+  tokio::time::sleep(Duration::from_millis(200)).await;
+  let rows = world.server.handle.kernel().registry().list_push("DEMO").await.expect("rows");
+  assert_eq!(rows.len(), 1, "one row for the app id");
+  assert_eq!(rows[0].id, id, "the same app_id keeps the row");
+  assert_eq!(rows[0].sid, None);
+  assert_eq!(rows[0].api_key_id, None);
+  assert_eq!(rows[0].types, None);
+  assert_eq!(rows[0].name, None);
+  assert_eq!(rows[0].via, None);
+  finish(world).await;
+  }

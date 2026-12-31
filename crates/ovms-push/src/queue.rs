@@ -529,6 +529,12 @@ async fn fan_out(store: &CoreStore, push: &Push, job: PushJob)
       {
       continue;
       }
+    // SPEC §33.1: skip a registration whose `types` does not hold the
+    // notification type, before a delivery is queued. Null means all.
+    if !push_types_allow(row.types.as_deref(), job.notification.kind)
+      {
+      continue;
+      }
     let delivery = Delivery
       {
       registration_id: Some(row.id),
@@ -547,4 +553,22 @@ async fn fan_out(store: &CoreStore, push: &Push, job: PushJob)
       }
     let _ = push.submit_for_vehicle(delivery);
     }
+  }
+
+/// SPEC §33.1: a registration with no `types` receives every type; one
+/// with a comma list receives only those names.
+fn push_types_allow(types: Option<&str>, kind: NotifyKind) -> bool
+  {
+  let Some(types) = types.filter(|text| !text.is_empty())
+  else
+    {
+    return true;
+    };
+  let want = match kind
+    {
+    NotifyKind::Alert => "alert",
+    NotifyKind::Error => "error",
+    NotifyKind::Info => "info",
+    };
+  types.split(',').any(|part| part == want)
   }

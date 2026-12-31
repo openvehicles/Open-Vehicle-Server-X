@@ -118,6 +118,8 @@ pub struct HttpServices
   /// `vehicle.push.create`, the resend and the MP/MQTT path spend one hour
   /// without a field of its own (stage 5 SEC0-3).
   pub push_resend_gate: HourGate,
+  /// SPEC §33.1: `limits.push_registrations_per_minute_per_user`, per user.
+  pub push_register_gate: MinuteGate,
   pub reload: ReloadHook,
   pub version: String,
   pub boot: String,

@@ -116,7 +116,7 @@ const VEHICLE_SELECT: &str = "SELECT id, vehicle_id, owner_id, name, password_no
 /// The `admin.vehicles.list` filter. `online` is the in-memory connection
 /// state, passed in as the vehicle ids a module is connected to.
 const VEHICLE_WHERE: &str = r"(? IS NULL OR v.owner_id = ?) AND (? IS NULL OR LOWER(v.vehicle_id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(v.name, '')) LIKE ? ESCAPE '!' OR LOWER(v.phone) LIKE ? ESCAPE '!' OR LOWER(u.username) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.email, '')) LIKE ? ESCAPE '!') AND (? = 0 OR v.disabled <> 0) AND (? = 0 OR v.disabled = 0)";
-const PUSH_SELECT: &str = "SELECT p.id, p.user_id, v.vehicle_id, p.app_id, p.push_type, p.key_type, p.token, p.active, p.created_at, p.updated_at, p.last_used_at, p.last_error, p.verified FROM push_registrations p JOIN vehicles v ON v.id = p.vehicle_id";
+const PUSH_SELECT: &str = "SELECT p.id, p.user_id, v.vehicle_id, p.app_id, p.push_type, p.key_type, p.token, p.active, p.created_at, p.updated_at, p.last_used_at, p.last_error, p.verified, p.sid, p.api_key_id, p.types, p.name, p.via FROM push_registrations p JOIN vehicles v ON v.id = p.vehicle_id";
 const GRANT_SELECT: &str = "SELECT id, vehicle_key, grantee_id, perms, created_by, created_at, expires_at, revoked_at, revoked_by, ticket_id, note FROM vehicle_grants";
 const SUMMARY_SELECT: &str = "SELECT id, vehicle_key, created_at, source, username, interface, output FROM vehicle_summaries";
 const ACCESS_SELECT: &str = "SELECT id, vehicle_key, actor_id, actor_name, actor_kind, grant_id, kind, started_at, last_at, detail, command_id FROM vehicle_access_log";
@@ -1910,10 +1910,14 @@ impl CoreStore
     }
 
   /// Removes one API key; `NotFound` when it is already gone.
+  /// SPEC §33.1: the phone registrations that carry this `api_key_id` go
+  /// with it. The daily sweep deletes expired keys and their registrations
+  /// in the same transaction.
   pub async fn delete_api_key(&self, id: &str) -> Result<(), StoreError>
     {
     on_pool!(&self.db, pool,
       {
+      sqlx::query("DELETE FROM push_registrations WHERE api_key_id = ?").bind(id).execute(pool).await.map_err(map_db)?;
       let result = sqlx::query("DELETE FROM api_keys WHERE id = ?").bind(id).execute(pool).await.map_err(map_db)?;
       if result.rows_affected() == 0
         {
@@ -1935,6 +1939,26 @@ impl CoreStore
     bounded("push type", &push.push_type, 16, false)?;
     bounded("key type", &push.key_type, 16, false)?;
     bounded("push token", &push.token, 512, false)?;
+    if let Some(sid) = &push.sid
+      {
+      bounded("push sid", sid, 64, false)?;
+      }
+    if let Some(api_key_id) = &push.api_key_id
+      {
+      bounded("push api key", api_key_id, 64, false)?;
+      }
+    if let Some(types) = &push.types
+      {
+      bounded("push types", types, 32, false)?;
+      }
+    if let Some(name) = &push.name
+      {
+      bounded("push name", name, 64, true)?;
+      }
+    if let Some(via) = &push.via
+      {
+      bounded("push via", via, 16, false)?;
+      }
     on_pool!(&self.db, pool,
       {
       let vehicle = sqlx::query("SELECT id, owner_id FROM vehicles WHERE vehicle_key = ?").bind(&vehicle_key).fetch_optional(pool).await.map_err(map_db)?;
@@ -1945,10 +1969,12 @@ impl CoreStore
         };
       let vehicle_row = vehicle.i64("id").map_err(map_db)?;
       let user_id = vehicle.i64("owner_id").map_err(map_db)?;
-      let updated = sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ? WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
+      // SPEC §33.1: a repeat call replaces the token, the name and the
+      // types. MP `p` and MQTT write the HTTP fields as null.
+      let updated = sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ? WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
       if updated.rows_affected() == 0
         {
-        let inserted = sqlx::query("INSERT INTO push_registrations (user_id, vehicle_id, app_id, push_type, key_type, token, active, created_at, updated_at, verified) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)").bind(user_id).bind(vehicle_row).bind(&push.app_id).bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(push.at).bind(bit(push.verified)).execute(pool).await;
+        let inserted = sqlx::query("INSERT INTO push_registrations (user_id, vehicle_id, app_id, push_type, key_type, token, active, created_at, updated_at, verified, sid, api_key_id, types, name, via) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)").bind(user_id).bind(vehicle_row).bind(&push.app_id).bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).execute(pool).await;
         if let Err(err) = inserted
           {
           let err = map_db(err);
@@ -1956,7 +1982,7 @@ impl CoreStore
             {
             return Err(err);
             }
-          sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ? WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
+          sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ? WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
           }
         }
       let row = sqlx::query(&format!("{PUSH_SELECT} WHERE p.user_id = ? AND p.vehicle_id = ? AND p.app_id = ?")).bind(user_id).bind(vehicle_row).bind(&push.app_id).fetch_one(pool).await.map_err(map_db)?;
@@ -2035,6 +2061,44 @@ impl CoreStore
         sqlx::query("DELETE FROM email_tokens WHERE target_id = ?").bind(id).execute(pool).await.map_err(map_db)?;
         Ok(())
         }
+      })
+    }
+
+  /// SPEC §33.1: delete the phone registrations of one refresh family.
+  /// Rows with a null `sid` (MP, MQTT, mail, import) stay.
+  pub async fn delete_push_by_sid(&self, sid: &str) -> Result<u64, StoreError>
+    {
+    on_pool!(&self.db, pool,
+      {
+      let result = sqlx::query("DELETE FROM push_registrations WHERE sid = ?").bind(sid).execute(pool).await.map_err(map_db)?;
+      Ok(result.rows_affected())
+      })
+    }
+
+  /// SPEC §33.1: delete every phone registration of `user_id` whose `sid`
+  /// is not null. A password change or reset uses this.
+  pub async fn delete_push_with_sid(&self, user_id: i64) -> Result<u64, StoreError>
+    {
+    on_pool!(&self.db, pool,
+      {
+      let result = sqlx::query("DELETE FROM push_registrations WHERE user_id = ? AND sid IS NOT NULL").bind(user_id).execute(pool).await.map_err(map_db)?;
+      Ok(result.rows_affected())
+      })
+    }
+
+  /// SPEC §33.1: `me.sessions.deleteOthers` deletes every row of the user
+  /// whose `sid` is not null and is not `keep`. `keep` is the current
+  /// token family's `sid`, or `None` for a cookie caller.
+  pub async fn delete_push_sids_except(&self, user_id: i64, keep: Option<&str>) -> Result<u64, StoreError>
+    {
+    on_pool!(&self.db, pool,
+      {
+      let result = match keep
+        {
+        Some(sid) => sqlx::query("DELETE FROM push_registrations WHERE user_id = ? AND sid IS NOT NULL AND sid <> ?").bind(user_id).bind(sid).execute(pool).await.map_err(map_db)?,
+        None => sqlx::query("DELETE FROM push_registrations WHERE user_id = ? AND sid IS NOT NULL").bind(user_id).execute(pool).await.map_err(map_db)?,
+        };
+      Ok(result.rows_affected())
       })
     }
 
@@ -2676,7 +2740,20 @@ impl CoreStore
       let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at <= ?").bind(now).execute(pool).await.map_err(map_db)?.rows_affected();
       let refresh_tokens = sqlx::query("DELETE FROM refresh_tokens WHERE expires_at <= ?").bind(now).execute(pool).await.map_err(map_db)?.rows_affected();
       let email_tokens = sqlx::query("DELETE FROM email_tokens WHERE expires_at <= ?").bind(now).execute(pool).await.map_err(map_db)?.rows_affected();
-      let api_keys = sqlx::query("DELETE FROM api_keys WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(now).execute(pool).await.map_err(map_db)?.rows_affected();
+      // SPEC §33.1: the registrations that carry an expired key's
+      // `api_key_id` go in the same transaction as the keys, as
+      // `me.keys.delete` deletes them with the key.
+      let api_keys = write_tx!(self, tx,
+        {
+        let expired: Vec<String> = sqlx::query("SELECT id FROM api_keys WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(now).fetch_all(&mut *tx).await.map_err(map_db)?.iter().filter_map(|row| row.string("id").ok()).collect();
+        let mut removed = 0_u64;
+        for id in &expired
+          {
+          sqlx::query("DELETE FROM push_registrations WHERE api_key_id = ?").bind(id).execute(&mut *tx).await.map_err(map_db)?;
+          removed += sqlx::query("DELETE FROM api_keys WHERE id = ?").bind(id).execute(&mut *tx).await.map_err(map_db)?.rows_affected();
+          }
+        Ok(removed)
+        })?;
       // SPEC §25 decision 21: an unverified email target older than 7 days
       // goes, with its confirmation token.
       let target_before = now.saturating_sub(UNVERIFIED_ACCOUNT_TTL_MS);
@@ -3123,6 +3200,11 @@ fn push_from(row: &impl ReadRow) -> Result<PushRegistration, sqlx::Error>
     last_used_at: row.opt_i64("last_used_at")?,
     last_error: row.opt_string("last_error")?,
     verified: row.flag("verified")?,
+    sid: row.opt_string("sid")?,
+    api_key_id: row.opt_string("api_key_id")?,
+    types: row.opt_string("types")?,
+    name: row.opt_string("name")?,
+    via: row.opt_string("via")?,
     })
   }
 

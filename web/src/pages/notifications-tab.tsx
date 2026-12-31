@@ -126,11 +126,13 @@ function targetCell(row: Row)
   const value = textOf(row, "value");
   const appId = textOf(row, "app_id");
   const keyType = textOf(row, "key_type");
+  const name = textOf(row, "name");
   const main = type === "mail" ? value : value === "" ? "—" : value;
   const meta = (type === "mail" ? [] : [appId === "" ? "" : `App ${appId}`, keyType]).filter((part) => part !== "").join(" · ");
   const lastError = row.last_error;
   return (
     <span className="flex min-w-0 flex-col">
+      {name === "" ? null : <span className="truncate text-sm" data-push-name>{name}</span>}
       <span className="truncate font-mono text-xs" data-push-value>{main}</span>
       {meta === "" ? null : <span className="truncate text-xs text-muted-foreground" data-push-meta>{meta}</span>}
       {typeof lastError === "string" && lastError !== "" ? <span className="truncate text-xs text-status-error">Last error: {lastError}</span> : null}

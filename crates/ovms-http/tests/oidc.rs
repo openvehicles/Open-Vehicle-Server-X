@@ -156,6 +156,7 @@ fn snapshot(registration: bool, public_url: &str) -> HttpSnapshot
     list_metrics_max: 16,
     metric_names_max: 64,
     metric_history: false,
+    push_registrations_per_minute_per_user: 60,
     }
   }
 
@@ -288,6 +289,7 @@ async fn make_lab_with(registration: bool, public_url: &str, apple: bool) -> Lab
     notify_gate: MinuteGate::new(),
     ceremony_gate: MinuteGate::new(),
     push_resend_gate: HourGate::new(),
+    push_register_gate: MinuteGate::new(),
     reload,
     version: "5.0.20261213-test".to_string(),
     boot: "boot-test".to_string(),

@@ -48,6 +48,17 @@ const APNS = {
   value: "****3f2a",
   created_at: "2026-12-02T09:00:00Z",
   };
+const EXPO = {
+  id: "push_01JD5Z9A7M",
+  type: "expo",
+  app_id: "4c8e1f5a-2b7d-4a0e-9d34-6f1b2c3d4e5f",
+  value: "****cdef",
+  name: "Mark's iPhone",
+  types: ["alert", "error"],
+  created_at: "2026-12-31T09:00:00Z",
+  last_used_at: null,
+  last_error: null,
+  };
 
 let items: Record<string, unknown>[] = [MAIL, APNS];
 
@@ -189,6 +200,16 @@ it("splits the registrations into one card per channel", async () =>
   expect(within(apns).getByText("Registered by the OVMS app on your phone; remove here to stop.")).toBeTruthy();
   // The mail app_id is "mail:<address>"; the address shows once.
   expect(within(email).queryByText(/App mail:/)).toBeNull();
+  });
+
+it("shows the name of a phone when the registration has one", async () =>
+  {
+  mockServer();
+  items = [EXPO];
+  render(<NotificationsTab id="DEMO" allowed notes={notes([])} />);
+  const expo = (await screen.findByText("Push: Expo")).closest('[data-slot="card"]') as HTMLElement;
+  expect(within(expo).getByText("Mark's iPhone")).toBeTruthy();
+  expect(within(expo).getByText("****cdef")).toBeTruthy();
   });
 
 it("adds an email and refreshes from the server", async () =>

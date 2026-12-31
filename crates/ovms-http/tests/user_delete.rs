@@ -155,6 +155,7 @@ fn snapshot() -> HttpSnapshot
     list_metrics_max: 16,
     metric_names_max: 64,
     metric_history: false,
+    push_registrations_per_minute_per_user: 60,
     }
   }
 
@@ -218,6 +219,7 @@ async fn lab() -> (Temp, App, CoreStore, Core, Auth, HistoryStore)
     notify_gate: MinuteGate::new(),
     ceremony_gate: MinuteGate::new(),
     push_resend_gate: HourGate::new(),
+    push_register_gate: MinuteGate::new(),
     reload,
     version: "5.0.20261216-test".to_string(),
     boot: "boot-test".to_string(),
@@ -400,6 +402,11 @@ async fn seed_credential_rows(store: &CoreStore, auth: &Auth, user_id: i64, vehi
     token: "push-token".to_string(),
     at: now,
     verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     }).await.expect("push");
   token_hash.to_vec()
   }

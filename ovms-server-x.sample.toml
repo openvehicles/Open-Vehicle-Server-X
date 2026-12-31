@@ -653,6 +653,10 @@ sessions_per_user = 50
 # and an MP or MQTT mail registration. 0 means no limit. Stage 5 SEC0-3.
 push_confirm_per_hour = 10
 
+# Expo registrations over HTTP v2, per user per minute, all vehicles together,
+# repeat calls included. 0 means no limit. Hot-reloads. SPEC §33.1.
+push_registrations_per_minute_per_user = 60
+
 # Immediate category mails per user per UTC day (SPEC §26.14). A user who
 # already got this many gets the thread queued for the next digest instead.
 # 0 means no limit. Hot-reloads.

@@ -1873,6 +1873,11 @@ impl RunState
         // SPEC §25 decision 21: the import brings Perl's email targets in
         // as verified — they were in use at cut-over.
         verified: true,
+        sid: None,
+        api_key_id: None,
+        types: None,
+        name: None,
+        via: None,
         };
       match self.core.upsert_push(&created).await
         {

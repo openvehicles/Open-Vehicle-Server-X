@@ -296,6 +296,11 @@ async fn exercise(core: &CoreStore, history: &HistoryStore)
     token: "token-a".to_string(),
     at: T0,
     verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     }).await.expect("push");
   let again = core.upsert_push(&NewPush
     {
@@ -306,6 +311,11 @@ async fn exercise(core: &CoreStore, history: &HistoryStore)
     token: "token-b".to_string(),
     at: T0 + 4,
     verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     }).await.expect("push again");
   assert_eq!(again.id, push.id);
   assert_eq!(again.token, "token-b");
@@ -1726,7 +1736,7 @@ async fn shared_sqlite(path: &std::path::Path)
   let url = sqlite_url(path);
   shared_stores(Engine::Sqlite, &url, "").await;
   let versions = sqlite_versions(path).await;
-  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1001, 1002]);
+  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 1001, 1002]);
   let tables = sqlite_tables(path).await;
   assert!(tables.iter().any(|name| name == "users"));
   assert!(tables.iter().any(|name| name == "history_records"));
@@ -1779,7 +1789,7 @@ async fn assert_mysql_layout(pool: &sqlx::MySqlPool, core: &str, history: &str, 
   assert!(!history_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "history_records"));
-  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 1001, 1002]);
+  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 1001, 1002]);
   }
 
 /// The table names of one MariaDB schema, sorted.
@@ -2601,6 +2611,11 @@ async fn ui_data_and_push_targets(core: &CoreStore)
       token: "watch@example.test".to_string(),
       at: T0,
       verified: false,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
       })
       .await
       .expect("target");
@@ -2735,6 +2750,11 @@ async fn owner_change_drops_old_owner_push_registrations()
       token: "alice-token".to_string(),
       at: T0,
       verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
       }).await.expect("old push");
     // `upsert_push` stores under the vehicle's current owner, and there is no
     // public way to write a row for anyone else. Bob's registration is created
@@ -2761,6 +2781,11 @@ async fn owner_change_drops_old_owner_push_registrations()
       token: "bob@example.test".to_string(),
       at: T0,
       verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
       }).await.expect("kept push");
     core.repoint_push(kept.id, &car.vehicle_id).await.expect("repoint");
     let _ = old;
@@ -2803,6 +2828,82 @@ async fn owner_change_drops_old_owner_push_registrations()
   drop(core);
   let _ = std::fs::remove_dir_all(&dir);
   both_mysql("ownerpush", run).await;
+  }
+
+/// SPEC §33.1: the daily sweep deletes the registrations that carry an
+/// expired key's `api_key_id`, in the same transaction as the keys, while
+/// the registrations of live keys and of keys without an expiry stay.
+/// Both engines.
+#[tokio::test]
+async fn expired_api_key_sweep_deletes_its_registrations()
+  {
+  async fn run(core: &CoreStore)
+    {
+    core.migrate().await.expect("migrations");
+    let owner = core.create_user(&user("Phone", false)).await.expect("owner");
+    let car = core.create_vehicle(&NewVehicle
+      {
+      vehicle_id: "PHONES".to_string(),
+      owner_id: owner.id,
+      name: None,
+      password_nonce: nonce(),
+      password_ciphertext: cipher(),
+      is_public: false,
+      disabled: false,
+      created_at: T0,
+      phone: String::new(),
+      }).await.expect("vehicle");
+    let key = |id: &str, fill: u8, expires_at: Option<i64>| NewApiKey
+      {
+      id: id.to_string(),
+      user_id: owner.id,
+      name: id.to_string(),
+      format: KeyFormat::Legacy,
+      secret_hash: hash(fill),
+      permissions: vec!["push".to_string()],
+      expires_at,
+      created_at: T0,
+      legacy_permit: None,
+      legacy_purpose: None,
+      legacy_tail: None,
+      };
+    // The normal path: a key with a future expiry is kept, with its row.
+    core.create_api_key(&key("stay", 70, Some(T0 + 86_400_000))).await.expect("kept key");
+    core.create_api_key(&key("gone", 71, Some(T0))).await.expect("expired key");
+    core.create_api_key(&key("open", 72, None)).await.expect("key without expiry");
+    let register = |app_id: &str, api_key_id: &str| NewPush
+      {
+      vehicle_id: car.vehicle_id.clone(),
+      app_id: app_id.to_string(),
+      push_type: "expo".to_string(),
+      key_type: "expo".to_string(),
+      token: format!("ExponentPushToken[{app_id}]"),
+      at: T0,
+      verified: true,
+      sid: None,
+      api_key_id: Some(api_key_id.to_string()),
+      types: None,
+      name: None,
+      via: Some("http-v2".to_string()),
+      };
+    core.upsert_push(&register("stay-phone", "stay")).await.expect("kept row");
+    core.upsert_push(&register("gone-phone", "gone")).await.expect("expired row");
+    core.upsert_push(&register("open-phone", "open")).await.expect("open row");
+    let counts = core.sweep(T0 + 1).await.expect("sweep");
+    assert_eq!(counts.api_keys, 1, "only the expired key goes");
+    let apps: Vec<String> = core.list_push(&car.vehicle_id).await.expect("rows").into_iter().map(|row| row.app_id).collect();
+    assert!(!apps.iter().any(|app| app == "gone-phone"), "the expired key's registration is gone: {apps:?}");
+    assert!(apps.iter().any(|app| app == "stay-phone"), "the live key's registration stays: {apps:?}");
+    assert!(apps.iter().any(|app| app == "open-phone"), "a key without expiry keeps its row: {apps:?}");
+    }
+  let dir = std::env::temp_dir().join(format!("ovms-keysweep-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  run(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("keysweep", run).await;
   }
 
 // ---------------------------------------------------------------- stage 5 --

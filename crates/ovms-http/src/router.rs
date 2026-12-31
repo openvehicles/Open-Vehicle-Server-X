@@ -217,6 +217,9 @@ pub struct HttpSnapshot
   /// the `app.metric_history` flag of `api.get`. Read per request, so a
   /// reload applies at once.
   pub metric_history: bool,
+  /// SPEC §33.1: Expo registrations over HTTP v2, per user per minute.
+  /// `0` means no limit. Read per request, so a reload applies at once.
+  pub push_registrations_per_minute_per_user: u64,
   }
 
 pub trait HttpSettings: Send + Sync

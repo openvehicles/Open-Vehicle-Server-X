@@ -573,6 +573,11 @@ async fn scenario(world: &World)
     token: "device-token".to_string(),
     at: now,
     verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     }).await.expect("push row");
   // Stage 5 SEC0-6: an owner change drops every push registration that does
   // not belong to the new owner. This row is bob's, so it survives.

@@ -716,6 +716,10 @@ pub struct Limits
   /// one user, together. `0` means no limit. Hot-reloads.
   #[serde(default = "default_api_keys_per_user")]
   pub api_keys_per_user: u64,
+  /// SPEC §33.1: Expo registrations over HTTP v2, per user per minute.
+  /// `0` means no limit. Hot-reloads (read on each registration).
+  #[serde(default = "default_push_registrations_per_minute_per_user")]
+  pub push_registrations_per_minute_per_user: u64,
   /// SPEC §26.14: immediate category mails per user per UTC day. `0` means
   /// no limit. Hot-reloads.
   #[serde(default = "default_category_mails_per_day")]
@@ -1001,6 +1005,12 @@ fn default_metric_names_max() -> u64
 fn default_push_registrations_per_minute() -> u64
   {
   10
+  }
+
+/// SPEC §33.1: 60 Expo registrations over HTTP v2 per user per minute.
+fn default_push_registrations_per_minute_per_user() -> u64
+  {
+  60
   }
 
 /// SPEC §33.4: 512 live `client_ref` references per user.
@@ -1618,6 +1628,7 @@ impl Default for Limits
       search_per_minute: 20,
       push_confirm_per_hour: 10,
       api_keys_per_user: default_api_keys_per_user(),
+      push_registrations_per_minute_per_user: default_push_registrations_per_minute_per_user(),
       category_mails_per_day: default_category_mails_per_day(),
       edit_window_hours: default_edit_window_hours(),
       deleted_content_days: default_deleted_content_days(),
@@ -2533,6 +2544,9 @@ mod tests
     // SPEC §8.1, §30 E3: the `p` registration cap per MP session.
     assert_eq!(config.limits.push_registrations_per_minute, 10);
     assert_eq!(Config::default().limits.push_registrations_per_minute, 10);
+    // SPEC §33.1: Expo registrations over HTTP v2, per user.
+    assert_eq!(config.limits.push_registrations_per_minute_per_user, 60);
+    assert_eq!(Config::default().limits.push_registrations_per_minute_per_user, 60);
     // SPEC §30, stage 7 round x3: the authentication keys.
     assert!(config.mqtt.allow_password_on_plaintext);
     assert_eq!(config.auth.captcha_cost, 1000);

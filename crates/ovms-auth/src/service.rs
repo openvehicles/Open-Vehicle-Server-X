@@ -1567,6 +1567,10 @@ impl Auth
         self.inner.kernel.registry().revoke_refresh_family(&family).await?;
         // The family's live access tokens stop at once (SPEC §9.2).
         self.revoke_family_access(&family);
+        // SPEC §33.1: logout with a refresh token deletes that family's
+        // phone registrations. A failed delete is a warning, with no token
+        // in the line.
+        self.delete_push_family(&family).await;
         Ok(())
         }
       Err(ovms_store::StoreError::NotFound) => Ok(()),
@@ -1592,7 +1596,22 @@ impl Auth
       Err(err) => return Err(err.into()),
       }
     self.revoke_family_access(family_id);
+    // SPEC §33.1: `auth.logout` deletes the phone registrations of its
+    // `sid`. A failed delete is a warning, with no token in the line.
+    self.delete_push_family(family_id).await;
     Ok(())
+    }
+
+  /// SPEC §33.1: the phone registrations of one refresh family go with it.
+  /// A failure is only logged, because the revocation must stand; the phone
+  /// then keeps its alerts until the owner deletes the registration, so the
+  /// line is a warning. It names the failure, never a token.
+  async fn delete_push_family(&self, family_id: &str)
+    {
+    if let Err(err) = self.inner.store.delete_push_by_sid(family_id).await
+      {
+      tracing::warn!(target: "auth", "phone registration delete failed for the revoked family: {err}");
+      }
     }
 
   /// Rotate a refresh token. Reuse of an already-rotated token revokes the
@@ -1613,6 +1632,10 @@ impl Auth
           // SPEC §9.2: the family's live access tokens stop at once, so a
           // detected reuse cannot keep riding the current access token.
           self.revoke_family_access(&family);
+          // SPEC §33.1: reuse detection revokes the family and deletes its
+          // phone registrations. A failed delete is a warning, with no
+          // token in the line.
+          self.delete_push_family(&family).await;
           }
         Err(AuthError::InvalidCredentials)
         }
@@ -2839,6 +2862,12 @@ impl Auth
       // longest access token has expired.
       self.revoke_family_access(&family);
       let _ = self.inner.kernel.registry().revoke_refresh_family(&family).await;
+      }
+    // SPEC §33.1: a password change or reset deletes every phone
+    // registration of the user whose `sid` is not null. API-key rows stay.
+    if let Err(err) = self.inner.store.delete_push_with_sid(id).await
+      {
+      tracing::warn!(target: "auth", "phone registration delete failed for the revoked sessions of user {id}: {err}");
       }
     Ok(())
     }

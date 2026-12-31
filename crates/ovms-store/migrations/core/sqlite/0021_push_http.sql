@@ -1,0 +1,12 @@
+-- 0021: phone push registration over HTTP v2 (SPEC section 33.1).
+-- `push_registrations` gains the session or API key that made the row,
+-- the optional type filter and label, and `via` (`http-v2` for a row
+-- made by that path). All five columns are nullable.
+ALTER TABLE push_registrations ADD COLUMN sid TEXT;
+ALTER TABLE push_registrations ADD COLUMN api_key_id TEXT;
+ALTER TABLE push_registrations ADD COLUMN types TEXT;
+ALTER TABLE push_registrations ADD COLUMN name TEXT;
+ALTER TABLE push_registrations ADD COLUMN via TEXT;
+-- A sign-out deletes by session and a key delete by key, without a scan.
+CREATE INDEX push_registrations_sid ON push_registrations (sid);
+CREATE INDEX push_registrations_api_key ON push_registrations (api_key_id);

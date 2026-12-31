@@ -356,6 +356,11 @@ async fn register(store: &CoreStore, kind: &str, token: &str) -> i64
     token: token.to_string(),
     at: unix_ms(),
     verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
     })
     .await
     .expect("push")
@@ -753,6 +758,11 @@ async fn unverified_mail_target_gets_no_delivery()
       token: "stranger@example.test".to_string(),
       at: unix_ms(),
       verified: false,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
       })
       .await
       .expect("target")
@@ -799,4 +809,65 @@ async fn unverified_mail_target_gets_no_delivery()
   assert!(row.last_used_at.is_some(), "the attempt is recorded");
   assert_eq!(row.last_error, None, "a success clears the error");
   let _ = std::fs::remove_dir_all(dir);
+  }
+
+/// SPEC §33.1: the fan-out skips a registration whose `types` does not
+/// hold the notification type, before a delivery is queued. An info is
+/// not sent to an alert-only phone; an alert is. The normal path first:
+/// an info reaches a phone with no type filter.
+#[tokio::test]
+async fn expo_registration_types_filter_delivery()
+  {
+  let mock = Mock::start("HTTP/1.1 200 OK", "{\"data\":[{\"status\":\"ok\",\"id\":\"r1\"}]}").await;
+  let (core, store, _) = lab().await;
+  let inbox = core.take_push_inbox().expect("inbox");
+  let push = Push::start(store.clone(), mail(&scratch("types")), settings(None, None, &mock.url), inbox).expect("push");
+  store
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "CAR1".to_string(),
+      app_id: "phone-all".to_string(),
+      push_type: "expo".to_string(),
+      key_type: "expo".to_string(),
+      token: "ExponentPushToken[alltypes0001]".to_string(),
+      at: unix_ms(),
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: Some("http-v2".to_string()),
+      })
+    .await
+    .expect("all types");
+  core.notify("CAR1", NotifyKind::Info, "note", "hello from info", unix_ms(), Source::Server).expect("notify");
+  push.flush().await;
+  wait_hits(&mock, 1).await;
+  assert!(mock.seen().contains("ExponentPushToken[alltypes0001]"), "the unfiltered phone receives the info");
+  store
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "CAR1".to_string(),
+      app_id: "phone-alert".to_string(),
+      push_type: "expo".to_string(),
+      key_type: "expo".to_string(),
+      token: "ExponentPushToken[alertonly0002]".to_string(),
+      at: unix_ms(),
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: Some("alert".to_string()),
+      name: Some("Alert phone".to_string()),
+      via: Some("http-v2".to_string()),
+      })
+    .await
+    .expect("alert only");
+  core.notify("CAR1", NotifyKind::Info, "note", "second info", unix_ms(), Source::Server).expect("notify");
+  push.flush().await;
+  wait_hits(&mock, 2).await;
+  tokio::time::sleep(Duration::from_millis(80)).await;
+  assert_eq!(mock.hits.load(Ordering::Relaxed), 2, "the alert-only phone is skipped for info");
+  core.notify("CAR1", NotifyKind::Alert, "door", "door open", unix_ms(), Source::Server).expect("notify");
+  push.flush().await;
+  wait_hits(&mock, 4).await;
   }

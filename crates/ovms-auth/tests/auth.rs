@@ -46,6 +46,9 @@ use ovms_store::
   CoreStore,
   Engine,
   HistoryStore,
+  EmailPurpose,
+  NewPush,
+  NewRefresh,
   NewUser,
   NewVehicle,
   UserUpdate,
@@ -1169,5 +1172,141 @@ async fn sfs_report_posts_the_deleted_account()
   assert!(body.contains("username=spammer"), "the report names the account: {body}");
   assert!(body.contains("ip_addr=203.0.113.9"), "the report carries the address: {body}");
   assert!(body.contains("api_key=report-key"), "the report carries the key: {body}");
+  }
+
+/// A driver with one vehicle, for the phone-registration sign-out tests.
+async fn driver_with_car(lab: &Lab) -> ovms_store::User
+  {
+  let user = lab.core.registry().create_user(&NewUser
+    {
+    username: "driver".to_string(),
+    email: Some("driver@example.test".to_string()),
+    email_verified: true,
+    password_hash: None,
+    must_change_password: false,
+    disabled: false,
+    is_admin: false,
+    self_registered: false,
+    registration_address: None,
+    created_at: unix_ms(),
+    }).await.expect("driver");
+  lab.auth.set_password(&lab.store.get_user(user.id).await.expect("row"), "driver-pass-1", None, 0).await.expect("password");
+  lab.store.create_vehicle(&NewVehicle
+    {
+    vehicle_id: "CAR1".to_string(),
+    owner_id: user.id,
+    name: None,
+    password_nonce: vec![0u8; 24],
+    password_ciphertext: vec![1, 2, 3, 4],
+    is_public: false,
+    disabled: false,
+    created_at: unix_ms(),
+    phone: String::new(),
+    }).await.expect("vehicle");
+  lab.store.get_user(user.id).await.expect("row")
+  }
+
+async fn plant_phone(lab: &Lab, app_id: &str, sid: Option<String>, api_key_id: Option<String>)
+  {
+  lab.store.upsert_push(&NewPush
+    {
+    vehicle_id: "CAR1".to_string(),
+    app_id: app_id.to_string(),
+    push_type: "expo".to_string(),
+    key_type: "expo".to_string(),
+    token: format!("ExponentPushToken[{app_id}]"),
+    at: unix_ms(),
+    verified: true,
+    sid,
+    api_key_id,
+    types: None,
+    name: Some("Phone".to_string()),
+    via: Some("http-v2".to_string()),
+    }).await.expect("push");
+  }
+
+/// SPEC §33.1: a password change or a password reset deletes every phone
+/// registration of the user whose `sid` is not null. An API-key row and
+/// an MP row stay.
+#[tokio::test]
+async fn password_change_deletes_phone_registrations()
+  {
+  let lab = lab(limits()).await;
+  let user = driver_with_car(&lab).await;
+  let (_refresh, family) = lab.auth.issue_refresh(user.id, "127.0.0.1", "phone").await.expect("family");
+  let (key_id, _secret) = lab.auth.create_api_key(user.id, "phone", &["push".to_string()]).await.expect("key");
+  plant_phone(&lab, "phone-session", Some(family), None).await;
+  plant_phone(&lab, "phone-key", None, Some(key_id)).await;
+  plant_phone(&lab, "phone-mp", None, None).await;
+  assert_eq!(lab.store.list_push("CAR1").await.expect("rows").len(), 3);
+  lab.auth.set_password(&user, "driver-pass-2", None, unix_ms() / 1000).await.expect("password");
+  let rows = lab.store.list_push("CAR1").await.expect("rows");
+  assert_eq!(rows.len(), 2);
+  assert!(rows.iter().all(|row| row.sid.is_none()), "session rows are gone");
+  let user = lab.store.get_user(user.id).await.expect("row");
+  let (_refresh, family) = lab.auth.issue_refresh(user.id, "127.0.0.1", "phone").await.expect("family");
+  plant_phone(&lab, "phone-session", Some(family), None).await;
+  assert_eq!(lab.store.list_push("CAR1").await.expect("rows").len(), 3);
+  let token = lab.auth.issue_email_token(user.id, EmailPurpose::PasswordReset).await.expect("token");
+  lab.auth.confirm_password_reset(&user, "driver-pass-3", token.expose(), unix_ms() / 1000).await.expect("reset");
+  let rows = lab.store.list_push("CAR1").await.expect("rows");
+  assert_eq!(rows.len(), 2);
+  assert!(rows.iter().all(|row| row.sid.is_none()), "reset deletes session rows");
+  }
+
+/// SPEC §33.1: a refresh token that expires, and the sweep that removes
+/// it, leave the phone registration.
+#[tokio::test]
+async fn refresh_expiry_keeps_the_registration()
+  {
+  let lab = lab(limits()).await;
+  let user = driver_with_car(&lab).await;
+  let now = unix_ms();
+  let family = "expired-family-1".to_string();
+  lab.store.create_refresh(&NewRefresh
+    {
+    user_id: user.id,
+    family_id: family.clone(),
+    token_hash: vec![7u8; 32],
+    created_at: now - 1_000,
+    expires_at: now - 1,
+    auth_time: Some(now / 1000),
+    client_address: "127.0.0.1".to_string(),
+    user_agent: "phone".to_string(),
+    }).await.expect("refresh");
+  plant_phone(&lab, "phone-session", Some(family.clone()), None).await;
+  assert_eq!(lab.store.list_push("CAR1").await.expect("rows").len(), 1);
+  assert!(lab.store.list_user_families(user.id).await.expect("families").iter().any(|id| id == &family), "the family is stored");
+  lab.store.sweep(unix_ms()).await.expect("sweep");
+  assert!(!lab.store.list_user_families(user.id).await.expect("families").iter().any(|id| id == &family), "the sweep removed the expired family");
+  let rows = lab.store.list_push("CAR1").await.expect("rows");
+  assert_eq!(rows.len(), 1);
+  assert_eq!(rows[0].sid.as_deref(), Some(family.as_str()));
+  }
+
+/// SPEC §33.1: eviction of the oldest session by the cap of section 9.2
+/// leaves the phone registration. The normal path first: the family
+/// exists and the registration is stored.
+#[tokio::test]
+async fn session_cap_eviction_keeps_the_registration()
+  {
+  let mut cap = limits();
+  cap.sessions_per_user = 2;
+  let lab = lab(cap).await;
+  let user = driver_with_car(&lab).await;
+  let (_first, family) = lab.auth.issue_refresh(user.id, "127.0.0.1", "phone").await.expect("first");
+  tokio::time::sleep(Duration::from_millis(20)).await;
+  let (_second, _) = lab.auth.issue_refresh(user.id, "127.0.0.1", "pad").await.expect("second");
+  plant_phone(&lab, "phone-session", Some(family.clone()), None).await;
+  assert_eq!(lab.store.list_push("CAR1").await.expect("rows").len(), 1);
+  let listed = lab.store.list_sessions_for_user(user.id).await.expect("sessions");
+  assert!(listed.iter().any(|row| row.id == format!("t_{family}")), "the first family is listed");
+  tokio::time::sleep(Duration::from_millis(20)).await;
+  let (_third, _) = lab.auth.issue_refresh(user.id, "127.0.0.1", "desk").await.expect("third");
+  let listed = lab.store.list_sessions_for_user(user.id).await.expect("sessions");
+  assert!(!listed.iter().any(|row| row.id == format!("t_{family}")), "the oldest family was evicted");
+  let rows = lab.store.list_push("CAR1").await.expect("rows");
+  assert_eq!(rows.len(), 1);
+  assert_eq!(rows[0].sid.as_deref(), Some(family.as_str()));
   }
 

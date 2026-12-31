@@ -2792,11 +2792,17 @@ paths:
     post:
       operationId: vehicle.push.create
       tags: [push]
-      summary: "Add an email push registration"
+      summary: "Add a push registration (email or Expo)"
       description: |
-        The vehicle's user (and an admin) can add an email target here; the web Notifications tab uses it. Over HTTP v2 only the `mail` type can be registered (SPEC §8.4 table, §11); the other types come from the apps. When `[mail]` is not configured the answer is `404` `feature_disabled`. A mail registration receives only within the per-vehicle notification rate limit (`vehicle.notify.send`, SPEC §14). The target is created with `verified: false` and one confirmation mail goes to the address (SPEC §11, §25 decision 21); nothing is delivered to it until `push.email.verify` succeeds. If the address equals the verified email of the vehicle's user, the target is created with `verified: true` and no mail is sent. The mail counts in `mail.max_per_minute`. A user may cause at most `limits.push_confirm_per_hour` confirmation mails an hour (default 10, `0` = no limit), counted over this operation, `vehicle.push.resend` and the MP and MQTT registration. Over the limit the target is still stored, unverified, and the answer is `429` `rate_limited` with `Retry-After` (SPEC §11, §14). An unverified target is deleted after 7 days.
+        Adds a push target. `type: mail` adds an email target; `type: expo` registers an Expo push token for the OVMS-X app (SPEC §33.1). The other types (`apns`, `fcm`) come from MP and MQTT.
 
-        **Who:** the vehicle's user or an admin. **API key permission:** `push`. Over WebSocket the method name is `vehicle.push.create` (SPEC §8.4).
+        **Expo.** Only the vehicle's owner may register, with a token session (a JWT with a `sid`) or an API key with `push`. A cookie session, and an admin who is not the owner, get `403` `forbidden`. A grantee or any other user gets `404` `not_found`. `value` is `ExponentPushToken[...]` or `ExpoPushToken[...]`; `app_id` (1 to 128 characters, not starting with `mail:`) is required. The row is active at once and needs no `[mail]`. The first call answers `201`. A repeat call for the same `app_id` on the same vehicle replaces the token, `name` and `types`, and answers `200` with the same `id`. `types` limits the notification types that are delivered; without it every type is. The registration is deleted with the session that made it, or with the API key (SPEC §33.1). At most `limits.push_registrations_per_minute_per_user` Expo registrations a minute per user (default 60, `0` = no limit): `429` `rate_limited` with `Retry-After`.
+
+        Problem codes: `400` `validation`, `403` `forbidden` (Expo, cookie session or non-owner admin), `404` `not_found`, `404` `feature_disabled` (`type: mail` only), `429` `rate_limited`.
+
+        **Email.** The vehicle's user (and an admin) can add an email target here; the web Notifications tab uses it (SPEC §8.4 table, §11). When `[mail]` is not configured the answer for `type: mail` is `404` `feature_disabled`. A mail registration receives only within the per-vehicle notification rate limit (`vehicle.notify.send`, SPEC §14). The target is created with `verified: false` and one confirmation mail goes to the address (SPEC §11, §25 decision 21); nothing is delivered to it until `push.email.verify` succeeds. If the address equals the verified email of the vehicle's user, the target is created with `verified: true` and no mail is sent. The mail counts in `mail.max_per_minute`. A user may cause at most `limits.push_confirm_per_hour` confirmation mails an hour (default 10, `0` = no limit), counted over this operation, `vehicle.push.resend` and the MP and MQTT registration. Over the limit the target is still stored, unverified, and the answer is `429` `rate_limited` with `Retry-After` (SPEC §11, §14). An unverified target is deleted after 7 days.
+
+        **Who:** for `type: mail`, the vehicle's user or an admin; for `type: expo`, only the vehicle's user, with a token session or an API key with `push`. **API key permission:** `push`. Over WebSocket the method name is `vehicle.push.create` (SPEC §8.4).
       x-websocket: true
       x-access: write
       parameters:
@@ -2818,6 +2824,15 @@ paths:
               $ref: "#/components/headers/CacheControl"
             Location:
               $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushTarget"
+        "200":
+          description: "Expo registration renewed: the same `app_id` was registered before. The `id` is the same."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
           content:
             application/json:
               schema:
@@ -7186,6 +7201,7 @@ components:
             attribution: © OpenStreetMap contributors
           features: [site, forum, support]
           app:
+            push: true
             sign_in_url: https://ovms.example.org/app-sign-in
             command_ref: true
             list_metrics: true
@@ -7219,6 +7235,9 @@ components:
       type: object
       description: What this server offers to the OVMS-X app (SPEC §33). The `app` member of `ApiRoot`. Every member is optional. A server that predates a member omits it, and the app then treats the feature as absent.
       properties:
+        push:
+          type: boolean
+          description: "True when `vehicle.push.create` accepts `type: expo` (SPEC §33.1)."
         sign_in_url:
           type:
             - string
@@ -7234,7 +7253,8 @@ components:
           type: boolean
           description: True when `vehicle.metrics.history` exists (SPEC §33.6). It is true when the operation is built in, also when `history.sample_minutes` is 0 or the history backend is `none`; the series are then empty.
       examples:
-        - sign_in_url: https://ovms.example.org/app-sign-in
+        - push: true
+          sign_in_url: https://ovms.example.org/app-sign-in
           command_ref: true
           list_metrics: true
           metric_history: true
@@ -9023,6 +9043,16 @@ components:
             - "null"
           maxLength: 200
           description: Short text of the last delivery failure, or `null` when the last attempt succeeded or none was made. It holds the channel's reason class (for example `unregistered`, `timeout`, `smtp refused`), never a token or a full response body.
+        name:
+          type: string
+          maxLength: 64
+          description: Label of the phone, from `vehicle.push.create`. Absent when none was set (SPEC §33.1).
+        types:
+          type: array
+          description: The notification types that are delivered to this registration. Absent means all types (SPEC §33.1).
+          items:
+            type: string
+            enum: [alert, error, info]
       examples:
         - id: push_01JD5Z8V2K
           type: mail
@@ -9031,15 +9061,37 @@ components:
           created_at: "2026-12-01T10:00:00Z"
           last_used_at: "2026-12-12T08:31:00Z"
           last_error: null
+        - id: push_01JD5Z9A7M
+          type: expo
+          app_id: 4c8e1f5a-2b7d-4a0e-9d34-6f1b2c3d4e5f
+          value: "****cdef"
+          name: "My phone"
+          types: [alert, error]
+          created_at: "2026-12-31T09:00:00Z"
+          last_used_at: null
+          last_error: null
     PushCreate:
+      description: Body of `vehicle.push.create`. `type` tells the two forms apart (SPEC §33.1).
+      oneOf:
+        - $ref: "#/components/schemas/PushCreateMail"
+        - $ref: "#/components/schemas/PushCreateExpo"
+      examples:
+        - type: mail
+          value: demo@example.org
+        - type: expo
+          value: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+          app_id: 4c8e1f5a-2b7d-4a0e-9d34-6f1b2c3d4e5f
+          name: "My phone"
+          types: [alert, error]
+    PushCreateMail:
       type: object
-      description: Body of `vehicle.push.create`.
+      description: An email target.
       required: [type, value]
       properties:
         type:
           type: string
           const: mail
-          description: Only `mail` can be registered over HTTP v2.
+          description: Email target.
         value:
           type: string
           format: email
@@ -9048,6 +9100,45 @@ components:
       examples:
         - type: mail
           value: demo@example.org
+    PushCreateExpo:
+      type: object
+      description: An Expo push token of the OVMS-X app (SPEC §33.1).
+      required: [type, value, app_id]
+      properties:
+        type:
+          type: string
+          const: expo
+          description: Expo push registration.
+        value:
+          type: string
+          pattern: '^Expo(nent)?PushToken\[[^\[\],\u0000-\u001f\u007f]+\]$'
+          maxLength: 512
+          description: The Expo push token, `ExponentPushToken[...]` or `ExpoPushToken[...]`, at most 512 characters. Anything else is `400` `validation` with pointer `/value`.
+        app_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: A stable id of this app install. It must not start with `mail:` and carries no control character; anything else is `400` `validation` with pointer `/app_id`. The same `app_id` on the same vehicle replaces the earlier registration.
+        name:
+          type: string
+          maxLength: 64
+          description: Optional label, shown in `vehicle.push.list`. A repeat without `name`, or with an empty one, clears it.
+        types:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          description: Optional. The notification types to deliver. Absent means all. A repeat without `types` clears the list, so every type is delivered again.
+          items:
+            type: string
+            enum: [alert, error, info]
+      additionalProperties: false
+      examples:
+        - type: expo
+          value: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+          app_id: 4c8e1f5a-2b7d-4a0e-9d34-6f1b2c3d4e5f
+          name: "My phone"
+          types: [alert, error]
     PushDeliverTarget:
       type: object
       description: One target of a push-hub delivery (prototype `push.rs:1461-1497`).

@@ -138,6 +138,7 @@ fn snapshot() -> HttpSnapshot
     list_metrics_max: 16,
     metric_names_max: 64,
     metric_history: false,
+    push_registrations_per_minute_per_user: 60,
     }
   }
 
@@ -196,6 +197,7 @@ async fn app(seconds: u64) -> (Temp, App)
     notify_gate: ovms_http::MinuteGate::new(),
     ceremony_gate: ovms_http::MinuteGate::new(),
     push_resend_gate: ovms_http::HourGate::new(),
+    push_register_gate: ovms_http::MinuteGate::new(),
     reload: ReloadHook::new(),
     version: "5.0.20261220-test".to_string(),
     boot: "boot-test".to_string(),
