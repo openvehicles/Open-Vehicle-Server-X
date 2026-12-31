@@ -816,7 +816,7 @@ components:
         | :-- | :-- | :-- | :-- | :-- |
         | 0 | `m.version` | `mp_encode` | `v2.cpp:1690` | `metrics.rs:167` |
         | 1 | `v.vin` | `mp_encode` | `v2.cpp:1692` | `metrics.rs:168` |
-        | 2 | `m.net.sq` | dBm, integer (`AsString("0")`) | `v2.cpp:1694` | `metrics.rs:169` |
+        | 2 | `m.net.sq` | signal quality 0-31 (`AsString("0", sq)`); store dBm = 2 × value - 113, and convert back when the server writes `F`. `0` (not known, or stronger than -51 dBm) and values over 31 store an empty value | `v2.cpp:1694` | `metrics.rs:169` |
         | 3 | `v2.F.3` | config `vehicle canwrite`, not a metric | `v2.cpp:1696` | `metrics.rs:170` Skip |
         | 4 | `v.type` | vehicle type | `v2.cpp:1698` | `metrics.rs:171` |
         | 5 | `m.net.provider` | `mp_encode` | `v2.cpp:1700` | `metrics.rs:172` |

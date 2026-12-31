@@ -86,6 +86,7 @@ enum Shape
   Psi,
   MilesInt,
   MilesFloat,
+  Signal,
   Raw,
   }
 
@@ -266,7 +267,7 @@ fn firmware() -> Vec<Slot>
   vec![
     slot("m.version", Shape::Encoded),
     slot("v.vin", Shape::Encoded),
-    slot("m.net.sq", Shape::Text),
+    slot("m.net.sq", Shape::Signal),
     slot("", Shape::Keep),
     slot("v.type", Shape::Text),
     slot("m.net.provider", Shape::Encoded),
@@ -539,6 +540,7 @@ fn read_field(code: u8, index: usize, field: &Slot, wire: &str, units: Unit) -> 
     Shape::Psi => vec![(field.name.to_string(), format_f(wire.parse::<f64>().unwrap_or(0.0) * PSI_TO_KPA))],
     Shape::MilesInt => vec![(field.name.to_string(), miles_int(wire, miles))],
     Shape::MilesFloat => vec![(field.name.to_string(), miles_float(wire, miles))],
+    Shape::Signal => vec![(field.name.to_string(), signal_dbm(wire))],
     Shape::Raw => vec![(field.name.to_string(), wire.to_string())],
     }
   }
@@ -605,6 +607,7 @@ fn write_field(code: u8, index: usize, field: &Slot, units: Unit, get: &impl Fn(
   match field.shape
     {
     Shape::Keep => get(&v2_name(code, index)).unwrap_or_else(|| "0".to_string()),
+    Shape::Signal => signal_wire(&get(field.name).unwrap_or_default()),
     Shape::Text | Shape::Raw => get(field.name).unwrap_or_else(|| "0".to_string()),
     Shape::Bool =>
       {
@@ -1059,6 +1062,30 @@ fn to_hex(value: &str) -> String
     }
   }
 
+/// The 0-31 signal quality of `F` to dBm (`ovms_metrics.cpp`, `sq` to `dbm`).
+/// `0` gives an empty value: the module sends it for a signal it does not
+/// know and for one stronger than -51 dBm, so it is not -113 dBm. So does a
+/// value over 31, which the GSM standard keeps for "not known".
+fn signal_dbm(wire: &str) -> String
+  {
+  match wire.trim().parse::<i32>()
+    {
+    Ok(sq) if sq != 0 && (-31..=31).contains(&sq) => (2 * sq - 113).to_string(),
+    _ => String::new(),
+    }
+  }
+
+/// The inverse of [`signal_dbm`], as the module does it (`dbm` to `sq`): the
+/// phone apps turn the 0-31 value into dBm themselves.
+fn signal_wire(dbm: &str) -> String
+  {
+  match dbm.trim().parse::<f64>()
+    {
+    Ok(value) if (-175.0..=-51.0).contains(&value) => ((value as i32 + 113) / 2).to_string(),
+    _ => "0".to_string(),
+    }
+  }
+
 /// Whole miles to km with the exact integer factor when the module sent `M`.
 fn miles_int(wire: &str, miles: bool) -> String
   {
@@ -1263,6 +1290,23 @@ mod tests
     assert_eq!(metric(&stale, "v.p.gpsstale"), "yes");
     let environment = unpack(b'D', "0,0,0,0,0,0,0,0,30", Unit::Miles);
     assert_eq!(metric(&environment, "v.p.speed"), "30");
+    }
+
+  /// `F` carries the signal as 0-31 and the metric is in dBm, both ways.
+  #[test]
+  fn signal_quality_is_dbm_in_the_metric_and_sq_on_the_wire()
+    {
+    for (wire, dbm) in [("18", "-77"), ("1", "-111"), ("31", "-51"), ("0", ""), ("99", ""), ("", ""), ("x", "")]
+      {
+      let record = unpack(b'F', &format!("3.3.005,VIN,{wire},1,DEMO,carrier"), Unit::Km);
+      assert_eq!(metric(&record, "m.net.sq"), dbm, "{wire}");
+      let back = render(&record);
+      let expected = if dbm.is_empty() { "0" } else { wire };
+      assert_eq!(back.split(',').nth(2), Some(expected), "{wire}");
+      }
+    // An MQTT module stores dBm itself, and the apps still get 0-31.
+    let line = render_metrics(b'F', |name| (name == "m.net.sq").then(|| "-76".to_string()));
+    assert_eq!(line.split(',').nth(2), Some("18"));
     }
 
   #[test]

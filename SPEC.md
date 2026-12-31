@@ -442,7 +442,7 @@ The contract is `docs/api/mp-v2.asyncapi.yaml`. Stage 0 builds it from D §1.2�
 
 | Code | Handling |
 | :-- | :-- |
-| `S D L F W Y X` | Unpacked into metrics. The field tables are the prototype's `metrics.rs`, plus `m.net.type` in `F` and the sensor-mapping lists in `Y` |
+| `S D L F W Y X` | Unpacked into metrics. The field tables are the prototype's `metrics.rs`, plus `m.net.type` in `F` and the sensor-mapping lists in `Y`. `F` carries the signal strength as 0-31; the metric `m.net.sq` is in dBm (`2 × value - 113`), and an `F` that the server writes has 0-31 again, because the apps convert it themselves. A `0` is stored as empty: the module sends it for "not known" and for a signal stronger than -51 dBm (owner, 2026-12-31) |
 | `P` | Notification |
 | `H` / `h` | History |
 | `g` | Group message (`groupid,groupmsg`). Group messages are kept per vehicle and per group (the newest replaces the older). A `G` from any app or batch client replays every vehicle's outstanding message for that id, and an app (not a batch client) is added to the live subscriber set. Each message is sent as `g<vehicleid>,<group>,<msg>`. A vehicle's messages are deleted when its module disconnects. A group id is 1–32 characters of `[A-Za-z0-9_-]`, uppercased; an app may subscribe to at most 16 groups. A message is at most 1 KiB, not empty, and holds no control character (below 0x20, and 0x7F); a message that does is refused and not relayed (section 30, D3). Groups are **global**, as in Perl: a group id is shared across owners, so a group message is public to anyone who knows the group name (section 30, D4) |
