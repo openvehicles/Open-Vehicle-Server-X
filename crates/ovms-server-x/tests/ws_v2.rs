@@ -1740,3 +1740,41 @@ async fn admin_demotion_ends_foreign_subscriptions()
   assert_eq!(ended["method"], "subscription.end", "losing the admin flag ends the foreign subscription: {ended}");
   assert_eq!(ended["params"]["reason"], "unavailable", "the reason is unavailable: {ended}");
   }
+
+/// SPEC §33.9: over the WebSocket the `me.appdata.set` dispatch takes the
+/// PUT route's cap — `appdata_bytes` plus 1 KiB — in place of the generic
+/// 64 KiB body cap of section 14, so a full-size document goes through.
+/// The delete ends the version line: a new document of the same key starts
+/// at version 1 again.
+#[tokio::test]
+async fn appdata_websocket_takes_a_full_size_document()
+  {
+  let world = world().await;
+  // A token session, as the store is sign-in sessions only (SPEC §33.9).
+  let head = "POST /api/v2/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json";
+  let response = http(world.http, head, &json!({"username": "driver", "password": ACCOUNT_PW}).to_string()).await;
+  assert_eq!(status_of(&response), 200, "{response}");
+  let pair: Value = serde_json::from_str(response.split("\r\n\r\n").nth(1).expect("login body")).expect("token pair");
+  let token = pair["access_token"].as_str().expect("access token").to_string();
+  let mut socket = connect(world.http, Some(&token)).await;
+  hello(&mut socket, None).await;
+  // The serialised `data` is exactly `appdata_bytes` (65,536): the body is
+  // over the generic 64 KiB cap, and under `appdata_bytes` plus 1 KiB.
+  let data = "x".repeat(65_534);
+  let created = call(&mut socket, 2, "me.appdata.set", json!({"key": "panels", "body": {"version": 0, "data": data}})).await;
+  assert!(created.get("error").is_none(), "a full-size document is taken: {created}");
+  assert_eq!(created["result"]["version"], 1, "{created}");
+  // The document is stored in full.
+  let got = call(&mut socket, 3, "me.appdata.get", json!({"key": "panels"})).await;
+  assert_eq!(got["result"]["data"].as_str().map(str::len), Some(65_534), "{got}");
+  // The delete ends the version line: the remembered version is dead, and
+  // a new document of the same key starts at version 1 again.
+  let deleted = call(&mut socket, 4, "me.appdata.delete", json!({"key": "panels"})).await;
+  assert!(deleted.get("error").is_none(), "{deleted}");
+  let remembered = call(&mut socket, 5, "me.appdata.set", json!({"key": "panels", "body": {"version": 1, "data": "small"}})).await;
+  assert_eq!(remembered["error"]["data"]["problem"]["code"], "appdata_conflict", "a remembered version is refused: {remembered}");
+  let fresh = call(&mut socket, 6, "me.appdata.set", json!({"key": "panels", "body": {"version": 0, "data": "small"}})).await;
+  assert!(fresh.get("error").is_none(), "version 0 creates again: {fresh}");
+  assert_eq!(fresh["result"]["version"], 1, "{fresh}");
+  finish(world).await;
+  }

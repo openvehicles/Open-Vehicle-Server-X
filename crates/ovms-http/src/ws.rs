@@ -2708,7 +2708,19 @@ async fn dispatch(services: &HttpServices, settings: &Arc<dyn HttpSettings>, cal
   let snap = settings.load();
   let body = params.as_object_mut().and_then(|map| map.remove("body")).unwrap_or_else(|| Value::Object(Map::new()));
   let encoded = serde_json::to_vec(&body).unwrap_or_default();
-  if encoded.len() as u64 > snap.body_bytes
+  // SPEC §33.9: `me.appdata.set` takes the PUT route's cap over the
+  // WebSocket too — `appdata_bytes` plus 1 KiB for the other members — in
+  // place of the generic 64 KiB body cap of section 14. The handler bounds
+  // the serialised data itself.
+  let cap = if method == "me.appdata.set"
+    {
+    snap.appdata_bytes.saturating_add(1024)
+    }
+  else
+    {
+    snap.body_bytes
+    };
+  if encoded.len() as u64 > cap
     {
     return Dispatch::App(payload_too_large());
     }

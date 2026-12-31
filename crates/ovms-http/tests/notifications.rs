@@ -168,6 +168,8 @@ fn snapshot(public_demo: bool) -> HttpSnapshot
     metric_names_max: 64,
     metric_history: false,
     push_registrations_per_minute_per_user: 60,
+    appdata_bytes: 65_536,
+    appdata_keys: 32,
     }
   }
 

@@ -129,8 +129,9 @@ pub const VEHICLE_RECORD_BATCH: usize = 500;
 pub const VEHICLE_FLUSH_BATCH: usize = 100;
 
 /// A reuse of an already-rotated token must commit the family revoke.
-/// Every other error rolls the transaction back.
-fn commits(err: &StoreError) -> bool
+/// Every other error rolls the transaction back. `appdata.rs` shares the
+/// write transaction this decides for.
+pub(crate) fn commits(err: &StoreError) -> bool
   {
   matches!(err, StoreError::Reused)
   }
@@ -193,6 +194,9 @@ macro_rules! write_tx
     };
   }
 
+// The app settings store of `appdata.rs` shares the write transaction.
+pub(crate) use write_tx;
+
 /// The row-lock suffix of a write transaction's first read of a
 /// `vehicles` row. MariaDB starts a plain transaction, so the suffix
 /// locks the vehicle's row: a record flush committing during the patch
@@ -215,7 +219,7 @@ fn vehicle_row_lock(db: &Db) -> &'static str
 #[derive(Clone)]
 pub struct CoreStore
   {
-  db: Db,
+  pub(crate) db: Db,
   }
 
 impl CoreStore

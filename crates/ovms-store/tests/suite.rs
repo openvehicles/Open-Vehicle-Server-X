@@ -32,6 +32,7 @@ use ovms_store::
   NewGrant,
   NewHistory,
   NewIdentity,
+  NewAppData,
   NewPasskey,
   NewPush,
   NewRefresh,
@@ -1736,7 +1737,7 @@ async fn shared_sqlite(path: &std::path::Path)
   let url = sqlite_url(path);
   shared_stores(Engine::Sqlite, &url, "").await;
   let versions = sqlite_versions(path).await;
-  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 1001, 1002]);
+  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 1001, 1002]);
   let tables = sqlite_tables(path).await;
   assert!(tables.iter().any(|name| name == "users"));
   assert!(tables.iter().any(|name| name == "history_records"));
@@ -1789,7 +1790,7 @@ async fn assert_mysql_layout(pool: &sqlx::MySqlPool, core: &str, history: &str, 
   assert!(!history_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "history_records"));
-  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 1001, 1002]);
+  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 1001, 1002]);
   }
 
 /// The table names of one MariaDB schema, sorted.
@@ -2081,6 +2082,240 @@ async fn refresh_race(core: &CoreStore)
   let again_right = core.rotate_refresh(&hash(72), T0 + 2, &hash(74), T0 + 100_000).await;
   assert!(again_left.is_err() && again_right.is_err(), "{again_left:?} {again_right:?}");
   assert!(matches!(again_left, Err(StoreError::Reused)) || matches!(again_right, Err(StoreError::Reused)), "{again_left:?} {again_right:?}");
+  }
+
+/// SPEC §33.9 (migration 0023): the app settings store on both engines —
+/// create, replace, delete, and the unknown key after the delete.
+#[tokio::test]
+async fn appdata_create_replace_delete()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-appdata-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  appdata_crud(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("appdata_crud", appdata_crud).await;
+  }
+
+/// The body of `appdata_create_replace_delete`.
+async fn appdata_crud(core: &CoreStore)
+  {
+  let owner = core.create_user(&user("AppUser", false)).await.expect("user");
+  // The normal path first: the create answers version 1, the replace
+  // grows it by 1, and the get returns the stored text and time.
+  let doc = core.set_appdata(&appdata(owner.id, "panels", 0, r#"{"order":["soc"]}"#, T0 + 1)).await.expect("create");
+  assert_eq!(doc.version, 1);
+  assert_eq!(doc.key, "panels");
+  let doc = core.set_appdata(&appdata(owner.id, "panels", 1, r#"{"order":["range","soc"]}"#, T0 + 2)).await.expect("replace");
+  assert_eq!(doc.version, 2);
+  let doc = core.get_appdata(owner.id, "panels").await.expect("get");
+  assert_eq!(doc.version, 2);
+  assert_eq!(doc.data, r#"{"order":["range","soc"]}"#);
+  assert_eq!(doc.updated_at, T0 + 2);
+  // Delete, and the document is gone on get and on delete alike.
+  core.delete_appdata(owner.id, "panels").await.expect("delete");
+  assert!(matches!(core.get_appdata(owner.id, "panels").await, Err(StoreError::NotFound)));
+  assert!(matches!(core.delete_appdata(owner.id, "panels").await, Err(StoreError::NotFound)));
+  }
+
+/// SPEC §33.9: the compare and the write are one transaction. `0` for a
+/// document that exists, and a version above `0` for one that does not,
+/// are refused like any other mismatch, and nothing changes.
+#[tokio::test]
+async fn appdata_wrong_version_is_a_conflict()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-appdata-stale-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  appdata_stale(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("appdata_stale", appdata_stale).await;
+  }
+
+/// The body of `appdata_wrong_version_is_a_conflict`.
+async fn appdata_stale(core: &CoreStore)
+  {
+  let owner = core.create_user(&user("AppStale", false)).await.expect("user");
+  // The normal path first: the create lands.
+  core.set_appdata(&appdata(owner.id, "doc", 0, "\"one\"", T0 + 1)).await.expect("create");
+  assert!(matches!(core.set_appdata(&appdata(owner.id, "doc", 0, "\"two\"", T0 + 2)).await, Err(StoreError::StaleVersion)), "0 over an existing document");
+  assert!(matches!(core.set_appdata(&appdata(owner.id, "other", 3, "\"x\"", T0 + 2)).await, Err(StoreError::StaleVersion)), "a version above 0 for a document that does not exist");
+  assert!(matches!(core.set_appdata(&appdata(owner.id, "doc", 5, "\"two\"", T0 + 2)).await, Err(StoreError::StaleVersion)), "a version above the stored one");
+  assert_eq!(core.get_appdata(owner.id, "doc").await.expect("doc").data, "\"one\"", "a refused write changes nothing");
+  assert!(matches!(core.get_appdata(owner.id, "other").await, Err(StoreError::NotFound)));
+  // The right version replaces.
+  core.set_appdata(&appdata(owner.id, "doc", 1, "\"two\"", T0 + 3)).await.expect("replace");
+  assert_eq!(core.get_appdata(owner.id, "doc").await.expect("doc").version, 2);
+  }
+
+/// SPEC §33.9: the concurrent writes of one document serialise on the
+/// compare-and-set; exactly one write wins and the loser answers
+/// `StaleVersion`.
+#[tokio::test]
+async fn appdata_concurrent_sets_have_one_winner()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-appdata-race-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  appdata_race(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("appdata_race", appdata_race).await;
+  }
+
+/// The body of `appdata_concurrent_sets_have_one_winner`.
+async fn appdata_race(core: &CoreStore)
+  {
+  let owner = core.create_user(&user("AppRace", false)).await.expect("user");
+  // The normal path first: the document exists at version 1.
+  core.set_appdata(&appdata(owner.id, "doc", 0, "\"base\"", T0)).await.expect("create");
+  let left = core.clone();
+  let right = core.clone();
+  let left_write = appdata(owner.id, "doc", 1, "\"left\"", T0 + 1);
+  let right_write = appdata(owner.id, "doc", 1, "\"right\"", T0 + 1);
+  let (one, two) = tokio::join!(
+    left.set_appdata(&left_write),
+    right.set_appdata(&right_write),
+  );
+  let wins = u8::from(one.is_ok()) + u8::from(two.is_ok());
+  assert_eq!(wins, 1, "one {one:?} two {two:?}");
+  let failed = if one.is_err() { one } else { two };
+  assert!(matches!(failed, Err(StoreError::StaleVersion)), "{failed:?}");
+  let doc = core.get_appdata(owner.id, "doc").await.expect("doc");
+  assert_eq!(doc.version, 2);
+  assert!(doc.data == "\"left\"" || doc.data == "\"right\"", "{doc:?}");
+  }
+
+/// SPEC §33.9: `[limits] appdata_bytes` bounds the serialised data; a
+/// value exactly at the limit passes, one byte over is refused, and a
+/// refused write stores nothing.
+#[tokio::test]
+async fn limit_appdata_bytes()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-appdata-bytes-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  appdata_bytes_limit(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("appdata_bytes", appdata_bytes_limit).await;
+  }
+
+/// The body of `limit_appdata_bytes`.
+async fn appdata_bytes_limit(core: &CoreStore)
+  {
+  let owner = core.create_user(&user("AppBytes", false)).await.expect("user");
+  // The normal path first: exactly at the limit passes. The store bounds
+  // the serialised text, which is what arrives here.
+  let at = "x".repeat(100);
+  let mut write = appdata(owner.id, "doc", 0, &at, T0 + 1);
+  write.max_bytes = 100;
+  core.set_appdata(&write).await.expect("exactly at the limit");
+  assert_eq!(core.get_appdata(owner.id, "doc").await.expect("get").data, at);
+  // One more byte is refused, and nothing is stored.
+  write.replaced_version = 1;
+  write.data = format!("{at}!");
+  write.now = T0 + 2;
+  assert!(matches!(core.set_appdata(&write).await, Err(StoreError::TooLarge)));
+  let doc = core.get_appdata(owner.id, "doc").await.expect("get");
+  assert_eq!(doc.version, 1);
+  assert_eq!(doc.data, at);
+  }
+
+/// SPEC §33.9: `[limits] appdata_keys` bounds the documents of one user.
+/// A create at the limit is refused in the same transaction that counts;
+/// a write of an existing document is never refused for the count, and a
+/// delete frees a place.
+#[tokio::test]
+async fn limit_appdata_keys()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-appdata-keys-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  appdata_keys_limit(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("appdata_keys", appdata_keys_limit).await;
+  }
+
+/// The body of `limit_appdata_keys`.
+async fn appdata_keys_limit(core: &CoreStore)
+  {
+  let owner = core.create_user(&user("AppKeys", false)).await.expect("user");
+  // The normal path first: two documents fill a limit of 2.
+  let mut write = appdata(owner.id, "one", 0, "\"1\"", T0 + 1);
+  write.max_keys = 2;
+  core.set_appdata(&write).await.expect("first");
+  write.key = "two".to_string();
+  write.now = T0 + 2;
+  core.set_appdata(&write).await.expect("second");
+  write.key = "three".to_string();
+  write.now = T0 + 3;
+  assert!(matches!(core.set_appdata(&write).await, Err(StoreError::LimitReached)));
+  // The replace of an existing document still works at the limit.
+  write.key = "one".to_string();
+  write.replaced_version = 1;
+  write.now = T0 + 4;
+  let doc = core.set_appdata(&write).await.expect("replace at the limit");
+  assert_eq!(doc.version, 2);
+  // A delete frees a place for the next create.
+  core.delete_appdata(owner.id, "two").await.expect("delete");
+  write.key = "three".to_string();
+  write.replaced_version = 0;
+  write.now = T0 + 5;
+  core.set_appdata(&write).await.expect("create after a delete");
+  }
+
+/// SPEC §33.9, §9.1: the app settings rows of a user go with the user.
+/// The fresh account of the same name starts at zero documents.
+#[tokio::test]
+async fn appdata_goes_with_the_user()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-appdata-user-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  appdata_with_user(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("appdata_user", appdata_with_user).await;
+  }
+
+/// The body of `appdata_goes_with_the_user`.
+async fn appdata_with_user(core: &CoreStore)
+  {
+  let owner = core.create_user(&user("AppGone", false)).await.expect("user");
+  core.set_appdata(&appdata(owner.id, "doc", 0, "\"keep\"", T0 + 1)).await.expect("create");
+  core.delete_user(owner.id).await.expect("delete user");
+  // The row went with the user: a fresh account of the same name starts
+  // empty, and its create passes at a limit of one document.
+  let again = core.create_user(&user("AppGone", false)).await.expect("reborn");
+  let mut write = appdata(again.id, "doc", 0, "\"new\"", T0 + 2);
+  write.max_keys = 1;
+  core.set_appdata(&write).await.expect("the old row did not count");
+  assert_eq!(core.get_appdata(again.id, "doc").await.expect("get").data, "\"new\"");
+  }
+
+/// An app settings write of section 33.9 with the SPEC limits.
+fn appdata(user_id: i64, key: &str, replaced_version: i64, data: &str, now: i64) -> NewAppData
+  {
+  NewAppData
+    {
+    user_id,
+    key: key.to_string(),
+    replaced_version,
+    data: data.to_string(),
+    now,
+    max_bytes: 65_536,
+    max_keys: 32,
+    }
   }
 
 /// SPEC §26.3, E8: the grouped category stats run on both engines (a

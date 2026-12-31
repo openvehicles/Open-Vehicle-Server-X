@@ -93,6 +93,12 @@ pub static OPERATIONS: &[Op] = &[
   // SPEC §25 decision 21: POST on an action path, like `auth.logout`; a
   // DELETE on /me/sessions would read as "delete all, current one too".
   op("me.sessions.deleteOthers", Method::POST, "/api/v2/me/sessions/sign-out-others", true, false, "write", Authn::Required),
+  // SPEC §33.9: the app settings store. Sign-in sessions only (SPEC §8.4
+  // lists the three as interactive-only); callable over WebSocket, not
+  // subscribable.
+  op("me.appdata.get", Method::GET, "/api/v2/me/appdata/{key}", true, false, "read", Authn::Required),
+  op("me.appdata.set", Method::PUT, "/api/v2/me/appdata/{key}", true, false, "write", Authn::Required),
+  op("me.appdata.delete", Method::DELETE, "/api/v2/me/appdata/{key}", true, false, "write", Authn::Required),
   op("me.grants.list", Method::GET, "/api/v2/me/grants", true, true, "read", Authn::Required),
   op("vehicles.list", Method::GET, "/api/v2/vehicles", true, true, "read", Authn::Required),
   op("vehicles.create", Method::POST, "/api/v2/vehicles", true, false, "write", Authn::Required),

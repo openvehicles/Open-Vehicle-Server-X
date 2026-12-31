@@ -94,7 +94,7 @@ info:
 
     ## Interactive-only operations
 
-    Operations that change credentials or the account itself (`auth.reauth`, `me.update`, `me.delete`, `me.password.set`, `vehicle.password.set`, `me.totp.*` except `get`, `me.passkeys.create|delete`, `me.identities.delete`, `me.keys.create|delete`, `me.sessions.delete`, `me.sessions.deleteOthers`, `vehicle.grants.create`, `auth.app.authorize`) refuse API keys with `403` `forbidden`. This keeps a leaked key from minting new keys. This rule is normative and is also stated in SPEC §8.4.
+    Operations that change credentials or the account itself (`auth.reauth`, `me.update`, `me.delete`, `me.password.set`, `vehicle.password.set`, `me.totp.*` except `get`, `me.passkeys.create|delete`, `me.identities.delete`, `me.keys.create|delete`, `me.sessions.delete`, `me.sessions.deleteOthers`, `vehicle.grants.create`, `auth.app.authorize`) refuse API keys with `403` `forbidden`. The three `me.appdata.*` operations refuse them as well. This keeps a leaked key from minting new keys. This rule is normative and is also stated in SPEC §8.4.
 
     ## Recent re-authentication
 
@@ -1901,6 +1901,122 @@ paths:
               $ref: "#/components/headers/CacheControl"
             Set-Cookie:
               $ref: "#/components/headers/SetCookie"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v2/me/appdata/{key}:
+    get:
+      operationId: me.appdata.get
+      tags: [me]
+      summary: "Read an app settings document"
+      description: |
+        Returns one of the caller's app settings documents (SPEC §33.9). The server stores the content and never reads it. An unknown key is `404` `not_found`. A key that does not match `^[a-z0-9][a-z0-9._-]{0,63}$` is `400` `validation` with the pointer `/params/key`.
+
+        **Who:** any signed-in user, acting on their own account. **API key permission:** none; the operation is for sign-in sessions. An API key gets `403` `forbidden`. Over WebSocket the method name is `me.appdata.get` (SPEC §8.4).
+      x-websocket: true
+      x-access: read
+      parameters:
+        - $ref: "#/components/parameters/AppDataKey"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "The document."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppData"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    put:
+      operationId: me.appdata.set
+      tags: [me]
+      summary: "Write an app settings document"
+      description: |
+        Creates or replaces one app settings document (SPEC §33.9). `version` is the version that the caller replaces: `0` creates the document. The check and the write are one transaction. When the stored version is not `version`, the answer is `409` `appdata_conflict` and nothing changes; this includes `0` for a document that exists, and a version above `0` for one that does not. The new version is 1 on creation and grows by 1 at each write. `data` is any JSON value; its serialised size is at most `[limits] appdata_bytes` (default 65536), otherwise `413` `payload_too_large`. The body cap of this route is `appdata_bytes` plus 1 KiB, not the generic 64 KiB. Creating a document above `[limits] appdata_keys` (default 32 per user) is `409` `limit_reached`. The server never logs `data`.
+
+        **Who:** any signed-in user, acting on their own account. **API key permission:** none; the operation is for sign-in sessions. An API key gets `403` `forbidden`. Over WebSocket the method name is `me.appdata.set` (SPEC §8.4).
+      x-websocket: true
+      x-access: write
+      parameters:
+        - $ref: "#/components/parameters/AppDataKey"
+      requestBody:
+        required: true
+        description: "Request body, schema `AppDataSet`."
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppDataSet"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "Stored. The answer has no `data`."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppData"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    delete:
+      operationId: me.appdata.delete
+      tags: [me]
+      summary: "Delete an app settings document"
+      description: |
+        Deletes one of the caller's app settings documents (SPEC §33.9). An unknown key is `404` `not_found`. All documents of a user are deleted with the user.
+
+        **Who:** any signed-in user, acting on their own account. **API key permission:** none; the operation is for sign-in sessions. An API key gets `403` `forbidden`. Over WebSocket the method name is `me.appdata.delete` (SPEC §8.4).
+      x-websocket: true
+      x-access: write
+      parameters:
+        - $ref: "#/components/parameters/AppDataKey"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "204":
+          description: "Deleted."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -6404,6 +6520,16 @@ components:
       schema:
         type: string
         maxLength: 64
+    AppDataKey:
+      name: key
+      in: path
+      required: true
+      description: Key of an app settings document. 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit (SPEC §33.9).
+      schema:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+        examples:
+          - panels
     KeyId:
       name: key_id
       in: path
@@ -6794,7 +6920,7 @@ components:
             $ref: "#/components/schemas/Problem"
     Conflict:
       description: |
-        The request conflicts with current state. Codes: `username_taken`, `email_taken`, `vehicle_id_taken`, `vehicle_limit_reached`, `owner_reserved`, `last_admin`, `last_credential`, `vehicle_offline`, `reload_refused`, `grant_limit`, `thread_locked`, `category_read_only`, `ticket_locked`, `already_reported`, `ask_admin`, `thread_has_replies` (no longer returned), `limit_reached`, `command_ref_conflict` (`vehicle.commands.create`: the `client_ref` was used with a different body), and `conflict` (an event post cannot be edited or deleted).
+        The request conflicts with current state. Codes: `username_taken`, `email_taken`, `vehicle_id_taken`, `vehicle_limit_reached`, `owner_reserved`, `last_admin`, `last_credential`, `vehicle_offline`, `reload_refused`, `grant_limit`, `thread_locked`, `category_read_only`, `ticket_locked`, `already_reported`, `ask_admin`, `thread_has_replies` (no longer returned), `limit_reached`, `command_ref_conflict` (`vehicle.commands.create`: the `client_ref` was used with a different body), `appdata_conflict`, and `conflict` (an event post cannot be edited or deleted).
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheControl"
@@ -6803,7 +6929,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     PayloadTooLarge:
-      description: The body is over the limit (64 KiB; 1 MiB for `push.deliver`). Code `payload_too_large`.
+      description: The body is over the limit (64 KiB; 1 MiB for `push.deliver`; `[limits] appdata_bytes` plus 1 KiB for `me.appdata.set`), or the data of `me.appdata.set` is over `appdata_bytes`. Code `payload_too_large`.
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheControl"
@@ -6919,7 +7045,8 @@ components:
         | `last_admin` | 409 | The last enabled admin cannot be removed, demoted or disabled |
         | `last_credential` | 409 | The credential is the account's only one |
         | `conflict` | 409 | An unexpected store conflict (a uniqueness or concurrency clash that no more specific code names) |
-        | `limit_reached` | 409 | `limits.api_keys_per_user` is above 0 and the user already has that many API keys and v1 tokens together (default 50; `0`: no limit) |
+        | `limit_reached` | 409 | `limits.api_keys_per_user` is above 0 and the user already has that many API keys and v1 tokens together (default 50; `0`: no limit), or `me.appdata.set` would create a document above `limits.appdata_keys` (default 32) |
+        | `appdata_conflict` | 409 | `me.appdata.set`: the stored version of the document is not the `version` of the request (SPEC §33.9) |
         | `grant_limit` | 409 | The vehicle already has 10 active grants (`limits.grants_per_vehicle`) |
         | `thread_locked` | 409 | The forum thread is locked; only moderators and admins write in it (SPEC §26.7) |
         | `category_read_only` | 409 | The category is read-only; only moderators and admins start threads or write in it |
@@ -6980,6 +7107,7 @@ components:
         - last_admin
         - last_credential
         - conflict
+        - appdata_conflict
         - grant_limit
         - limit_reached
         - thread_locked
@@ -7206,6 +7334,7 @@ components:
             command_ref: true
             list_metrics: true
             metric_history: true
+            appdata: true
           ws_path: /api/v2/ws
           websocket:
             path: /api/v2/ws
@@ -7252,12 +7381,16 @@ components:
         metric_history:
           type: boolean
           description: True when `vehicle.metrics.history` exists (SPEC §33.6). It is true when the operation is built in, also when `history.sample_minutes` is 0 or the history backend is `none`; the series are then empty.
+        appdata:
+          type: boolean
+          description: True when the server has `me.appdata.get`, `me.appdata.set` and `me.appdata.delete` (SPEC §33.9).
       examples:
         - push: true
           sign_in_url: https://ovms.example.org/app-sign-in
           command_ref: true
           list_metrics: true
           metric_history: true
+          appdata: true
     ServerInfo:
       type: object
       description: Server information, `server.get` (admin). A subscribable document.
@@ -7841,6 +7974,47 @@ components:
       examples:
         - code: Xq3n0vT8cLw1kZb5Yd2R7sPfA4hGmUeJ9oVtNiB6CxE
           code_verifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+    AppData:
+      type: object
+      description: An app settings document (SPEC §33.9). `me.appdata.get` carries `data`. `me.appdata.set` answers without it.
+      required: [key, version, updated_at]
+      properties:
+        key:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+          description: The key of the document.
+        version:
+          type: integer
+          minimum: 1
+          description: The current version. 1 on creation, plus 1 at each write.
+        updated_at:
+          type: string
+          format: date-time
+          description: Time of the last write.
+        data:
+          description: The stored JSON value, any type. Left out of the answer of `me.appdata.set`.
+      examples:
+        - key: panels
+          version: 3
+          updated_at: "2026-12-31T09:15:00Z"
+          data:
+            order: [soc, range, climate]
+    AppDataSet:
+      type: object
+      description: Body of `me.appdata.set`.
+      required: [version, data]
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: The version that this write replaces. `0` creates the document.
+        data:
+          description: Any JSON value. Its serialised size is at most `[limits] appdata_bytes`.
+      additionalProperties: false
+      examples:
+        - version: 3
+          data:
+            order: [range, soc, climate]
     SessionInfo:
       type: object
       description: Returned when a cookie session was started. The cookie itself is in `Set-Cookie`.

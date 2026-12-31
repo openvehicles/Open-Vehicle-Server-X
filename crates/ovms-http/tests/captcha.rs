@@ -123,6 +123,8 @@ fn snapshot(captcha: bool) -> HttpSnapshot
     metric_names_max: 64,
     metric_history: false,
     push_registrations_per_minute_per_user: 60,
+    appdata_bytes: 65_536,
+    appdata_keys: 32,
     registration_per_hour: 100,
     password_reset_per_hour: 5,
     totp_per_minute: 5,

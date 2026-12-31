@@ -358,6 +358,15 @@ list_metrics_max = 16
 # one comma-separated string. More names answers 400 validation. Hot-reloads.
 # SPEC §33.5.
 metric_names_max = 64
+# The app settings store (SPEC §33.9). appdata_bytes is the size of the
+# serialised data of one document; a larger write answers 413
+# payload_too_large, and nothing is stored. It is 1 to 1000000, and a value
+# outside the range is refused at load. appdata_keys is the number of
+# documents of one user; a create above it answers 409 limit_reached, while a
+# write of an existing document is never refused for the count. It is at
+# least 1, and a value below is refused at load. Both hot-reload.
+appdata_bytes = 65536
+appdata_keys = 32
 
 # New live entries refused above this. SPEC §7.1, §21.
 live_entries_total = 5000000

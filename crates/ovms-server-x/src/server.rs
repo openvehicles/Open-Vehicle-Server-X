@@ -428,13 +428,17 @@ impl HttpSettings for LiveHttp
       // hot-reloadable.
       list_metrics_max: config.limits.list_metrics_max,
       metric_names_max: config.limits.metric_names_max,
+      // SPEC §33.1: Expo registrations over HTTP v2, hot-reloadable.
+      push_registrations_per_minute_per_user: config.limits.push_registrations_per_minute_per_user,
+      // SPEC §33.9: the app settings limits, both hot-reloadable (read on
+      // each request).
+      appdata_bytes: config.limits.appdata_bytes,
+      appdata_keys: config.limits.appdata_keys,
       // SPEC §33.6: the `app.metric_history` flag — the sampler runs when
       // the interval is on, the list holds names and a backend stores.
       metric_history: config.history.sample_minutes > 0
         && !config.history.sample_metrics.is_empty()
         && config.history.backend != crate::config::HistoryBackend::None,
-      // SPEC §33.1: Expo registrations over HTTP v2, hot-reloadable.
-      push_registrations_per_minute_per_user: config.limits.push_registrations_per_minute_per_user,
       v1_rate_burst: config.limits.v1_rate_burst,
       v1_rate_per_minute: config.limits.v1_rate_per_minute,
       v1_rate_max: config.limits.v1_rate_max,

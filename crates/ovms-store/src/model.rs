@@ -322,6 +322,47 @@ pub fn vehicle_id_ok(value: &str) -> bool
     && value.chars().all(|ch| !ch.is_whitespace() && !ch.is_control() && !matches!(ch, ',' | '/' | '+' | '#'))
   }
 
+/// SPEC §33.9: a key of the app settings store matches
+/// `^[a-z0-9][a-z0-9._-]{0,63}$`. The rule lives with the row validation
+/// in the store, which both crates share, like the username rule.
+pub fn appdata_key_ok(value: &str) -> bool
+  {
+  let bytes = value.as_bytes();
+  (1..=64).contains(&bytes.len())
+    && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+    && bytes[1..].iter().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-'))
+  }
+
+/// One stored app settings document (SPEC §33.9). `data` is the JSON
+/// value as compact text; `version` is 1 on creation and grows by 1 at
+/// each write; `updated_at` is the time of the last write, in UTC
+/// milliseconds like the other tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppData
+  {
+  pub key: String,
+  pub version: i64,
+  pub data: String,
+  pub updated_at: i64,
+  }
+
+/// The write of one app settings document (SPEC §33.9). `replaced_version`
+/// is the version the caller replaces: 0 creates the document, and any
+/// other value must equal the stored one. `max_bytes` and `max_keys` are
+/// `[limits] appdata_bytes` and `[limits] appdata_keys`, at least 1, read
+/// live by the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAppData
+  {
+  pub user_id: i64,
+  pub key: String,
+  pub replaced_version: i64,
+  pub data: String,
+  pub now: i64,
+  pub max_bytes: i64,
+  pub max_keys: i64,
+  }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session
   {

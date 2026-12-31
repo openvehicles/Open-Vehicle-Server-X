@@ -6,6 +6,7 @@
 //! HTTP service. HTTP v2 REST is dispatched from the operation table.
 //! `invoke` is the WebSocket entry point: it does not read HTTP types.
 
+mod appdata;
 mod board;
 mod call;
 mod feed;

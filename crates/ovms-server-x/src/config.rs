@@ -720,6 +720,17 @@ pub struct Limits
   /// `0` means no limit. Hot-reloads (read on each registration).
   #[serde(default = "default_push_registrations_per_minute_per_user")]
   pub push_registrations_per_minute_per_user: u64,
+  /// SPEC §33.9: the size of the serialised `data` of one app settings
+  /// document. A larger write is `413` `payload_too_large`. 1 to 1,000,000,
+  /// refused outside the range at load. Hot-reloads (read on each request).
+  #[serde(default = "default_appdata_bytes")]
+  pub appdata_bytes: u64,
+  /// SPEC §33.9: the app settings documents of one user. A create above
+  /// it is `409` `limit_reached`; a write of an existing document is never
+  /// refused for the count. At least 1, refused below at load.
+  /// Hot-reloads (read on each request).
+  #[serde(default = "default_appdata_keys")]
+  pub appdata_keys: u64,
   /// SPEC §26.14: immediate category mails per user per UTC day. `0` means
   /// no limit. Hot-reloads.
   #[serde(default = "default_category_mails_per_day")]
@@ -905,6 +916,24 @@ fn default_api_keys_per_user() -> u64
   50
   }
 
+/// SPEC §33.4: 512 live `client_ref` references per user.
+fn default_command_refs_per_user() -> u64
+  {
+  512
+  }
+
+/// SPEC §33.9: 64 KiB of serialised data per app settings document.
+fn default_appdata_bytes() -> u64
+  {
+  65_536
+  }
+
+/// SPEC §33.9: 32 app settings documents per user.
+fn default_appdata_keys() -> u64
+  {
+  32
+  }
+
 /// SPEC §26.14: 20 immediate category mails per user per UTC day.
 fn default_category_mails_per_day() -> u64
   {
@@ -1011,12 +1040,6 @@ fn default_push_registrations_per_minute() -> u64
 fn default_push_registrations_per_minute_per_user() -> u64
   {
   60
-  }
-
-/// SPEC §33.4: 512 live `client_ref` references per user.
-fn default_command_refs_per_user() -> u64
-  {
-  512
   }
 
 /// SPEC §8.1, decision D25: 50 inbound messages a second per session.
@@ -1629,6 +1652,8 @@ impl Default for Limits
       push_confirm_per_hour: 10,
       api_keys_per_user: default_api_keys_per_user(),
       push_registrations_per_minute_per_user: default_push_registrations_per_minute_per_user(),
+      appdata_bytes: default_appdata_bytes(),
+      appdata_keys: default_appdata_keys(),
       category_mails_per_day: default_category_mails_per_day(),
       edit_window_hours: default_edit_window_hours(),
       deleted_content_days: default_deleted_content_days(),
@@ -1772,6 +1797,18 @@ impl Config
     if !(1..=100).contains(&self.limits.module_summaries_per_vehicle)
       {
       return Err("limits.module_summaries_per_vehicle must be from 1 to 100".to_string());
+      }
+    // SPEC §33.9: `appdata_bytes` is 1 to 1,000,000 — the 1 MiB WebSocket
+    // message cap bounds what an unauthenticated PUT can make the server
+    // buffer — and `appdata_keys` is at least 1. Refused at load, and a
+    // reload with such a value keeps the running config (SPEC §12).
+    if self.limits.appdata_bytes < 1 || self.limits.appdata_bytes > 1_000_000
+      {
+      return Err("limits.appdata_bytes must be from 1 to 1000000".to_string());
+      }
+    if self.limits.appdata_keys < 1
+      {
+      return Err("limits.appdata_keys must be at least 1".to_string());
       }
     // SPEC §32 M11: the action wait is bounded so it never runs past the
     // handler timeout (the clamp is `timeout - 2` at use time).
@@ -2775,6 +2812,30 @@ fn mcp_command_wait_seconds_range_is_refused()
   assert!(err.contains("mcp.command_wait_seconds"), "{err}");
   config.mcp.command_wait_seconds = 5;
   assert!(config.validate().is_ok());
+  }
+
+/// SPEC §33.9: `appdata_bytes` is 1 to 1,000,000 — the 1 MiB WebSocket
+/// message cap, and the bound on what an unauthenticated `PUT` can make the
+/// server buffer — and `appdata_keys` is at least 1. The load refuses
+/// anything else; there is no silent clamp.
+#[test]
+fn appdata_limits_are_checked_at_config_load()
+  {
+  let mut config = Config::default();
+  assert!(config.validate().is_ok(), "the defaults are in range");
+  config.limits.appdata_bytes = 0;
+  let err = config.validate().expect_err("0");
+  assert!(err.contains("limits.appdata_bytes"), "{err}");
+  config.limits.appdata_bytes = 1_000_001;
+  let err = config.validate().expect_err("1000001");
+  assert!(err.contains("limits.appdata_bytes"), "{err}");
+  config.limits.appdata_bytes = 1_000_000;
+  assert!(config.validate().is_ok(), "1,000,000 is the top of the range");
+  config.limits.appdata_keys = 0;
+  let err = config.validate().expect_err("keys 0");
+  assert!(err.contains("limits.appdata_keys"), "{err}");
+  config.limits.appdata_keys = 1;
+  assert!(config.validate().is_ok(), "1 key is the floor");
   }
 
   #[test]

@@ -212,14 +212,21 @@ pub struct HttpSnapshot
   /// SPEC §33.5: the most names one `vehicle.metrics.list` `names` parameter
   /// takes. Read per request, so a reload applies at once.
   pub metric_names_max: u64,
+  /// SPEC §33.1: Expo registrations over HTTP v2, per user per minute.
+  /// `0` means no limit. Read per request, so a reload applies at once.
+  pub push_registrations_per_minute_per_user: u64,
+  /// SPEC §33.9: `[limits] appdata_bytes`, the size of the serialised
+  /// `data` of one app settings document. At least 1. Read per request, so
+  /// a reload applies at once.
+  pub appdata_bytes: u64,
+  /// SPEC §33.9: `[limits] appdata_keys`, the app settings documents of
+  /// one user. At least 1. Read per request, so a reload applies at once.
+  pub appdata_keys: u64,
   /// SPEC §33.6: whether the metric sampler is running — `sample_minutes`
   /// above 0, a non-empty `sample_metrics` and a history backend. It decides
   /// the `app.metric_history` flag of `api.get`. Read per request, so a
   /// reload applies at once.
   pub metric_history: bool,
-  /// SPEC §33.1: Expo registrations over HTTP v2, per user per minute.
-  /// `0` means no limit. Read per request, so a reload applies at once.
-  pub push_registrations_per_minute_per_user: u64,
   }
 
 pub trait HttpSettings: Send + Sync
@@ -520,11 +527,18 @@ impl App
 /// session cookie is validated here, before the body is read (a warm
 /// session is answered from the E1 cache), so a forged or expired cookie
 /// keeps the 64 KiB cap. Every other route keeps the plain 64 KiB buffer.
-async fn body_limit(path: &str, snap: &HttpSnapshot, headers: &http::HeaderMap, services: &HttpServices) -> u64
+async fn body_limit(path: &str, method: &Method, snap: &HttpSnapshot, headers: &http::HeaderMap, services: &HttpServices) -> u64
   {
   if path == "/api/v2/push/deliver"
     {
     snap.push_hub_body_bytes
+    }
+  else if path.starts_with("/api/v2/me/appdata/") && method == Method::PUT
+    {
+    // SPEC §33.9: the PUT route's cap is `appdata_bytes` plus 1 KiB for
+    // the other members, in place of the generic 64 KiB cap of section 14.
+    // The handler bounds the serialised data itself.
+    snap.appdata_bytes.max(1).saturating_add(1024)
     }
   else if (path == "/support/new" || support_reply(path)) && valid_session(headers, services).await
     {
@@ -596,7 +610,7 @@ async fn body_buffer(State(state): State<AppState>, request: Request, next: Next
     {
     return next.run(request).await;
     }
-  let limit = body_limit(&path, &snap, request.headers(), &state.services).await;
+  let limit = body_limit(&path, request.method(), &snap, request.headers(), &state.services).await;
   if let Some(length) = content_length(request.headers())
     && length > limit
     {

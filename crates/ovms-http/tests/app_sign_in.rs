@@ -140,6 +140,8 @@ fn snapshot() -> HttpSnapshot
     map_attribution: String::new(),
     ui_path: "/".to_string(),
     api_keys_per_user: 50,
+    appdata_bytes: 65_536,
+    appdata_keys: 32,
     push_registrations_per_minute_per_user: 60,
     list_metrics_max: 16,
     metric_names_max: 64,

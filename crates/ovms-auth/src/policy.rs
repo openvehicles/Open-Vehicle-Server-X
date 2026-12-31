@@ -39,6 +39,11 @@ pub const INTERACTIVE_ONLY: &[&str] = &[
   // SPEC §33.3: `auth.app.authorize` takes the cookie session only. An
   // API key answers 403.
   "auth.app.authorize",
+  // SPEC §33.9, §8.4: the app settings store is for sign-in sessions too,
+  // whatever an API key's permissions are.
+  "me.appdata.get",
+  "me.appdata.set",
+  "me.appdata.delete",
 ];
 
 /// Allowed while `must_change_password` is set. SPEC §8.4.

@@ -268,6 +268,11 @@ pub async fn invoke(ctx: &Ctx<'_>, principal: Option<&Caller>, operation_id: &st
     "me.sessions.delete" => me_sessions_delete(ctx, need(principal)?, params).await,
     "me.sessions.deleteOthers" => me_sessions_delete_others(ctx, need(principal)?).await,
     "me.delete" => me_delete(ctx, need(principal)?).await,
+    // SPEC §33.9: the app settings store. Sign-in sessions only; the
+    // handlers live in `appdata.rs`.
+    "me.appdata.get" => crate::appdata::appdata_get(ctx, need(principal)?, params).await,
+    "me.appdata.set" => crate::appdata::appdata_set(ctx, need(principal)?, params, body).await,
+    "me.appdata.delete" => crate::appdata::appdata_delete(ctx, need(principal)?, params).await,
     "vehicles.list" => vehicles_list(ctx, need(principal)?, params).await,
     "vehicles.create" => vehicles_create(ctx, need(principal)?, body).await,
     "vehicle.get" => vehicle_get(ctx, need(principal)?, params).await,
@@ -394,6 +399,7 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
       // reports the sampler, not the operation.
       "metric_history": ctx.snap.metric_history,
       "push": true,
+      "appdata": true,
       },
     })))
   }
@@ -5527,7 +5533,7 @@ fn require_admin(ctx: &Ctx<'_>, caller: &Caller) -> Result<(), Problem>
   }
 
 /// The caller's username, or `forbidden` for a credential without one.
-fn username_of(caller: &Caller) -> Result<&str, Problem>
+pub(crate) fn username_of(caller: &Caller) -> Result<&str, Problem>
   {
   caller.principal.username().ok_or_else(|| forbidden("forbidden", "This credential has no user."))
   }
@@ -5760,7 +5766,7 @@ fn param<'a>(params: &'a Value, name: &str) -> Result<&'a str, Problem>
   }
 
 /// The body as a JSON object, refusing unknown fields (SPEC §9.1).
-fn object<'a>(body: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Value>, Problem>
+pub(crate) fn object<'a>(body: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Value>, Problem>
   {
   let Some(map) = body.as_object()
   else
@@ -5980,7 +5986,7 @@ fn core_problem(err: CoreError) -> Problem
   }
 
 /// Maps a store error to its problem answer.
-fn store_problem(err: StoreError) -> Problem
+pub(crate) fn store_problem(err: StoreError) -> Problem
   {
   match err
     {

@@ -9,6 +9,7 @@
 //! lowercased `*_key` column is unique, so the same spelling differs only by
 //! case on SQLite and on MariaDB/MySQL. Protocol crates do not write SQL.
 
+mod appdata;
 mod core;
 mod discuss;
 mod error;
@@ -133,6 +134,9 @@ pub use model::
   NONCE_LEN,
   UNVERIFIED_ACCOUNT_TTL_MS,
   REGISTRATION_ADDRESS_TTL_MS,
+  AppData,
+  NewAppData,
+  appdata_key_ok,
   phone_ok,
   username_ok,
   vehicle_id_ok,
