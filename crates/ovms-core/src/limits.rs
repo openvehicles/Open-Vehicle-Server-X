@@ -23,6 +23,15 @@ pub struct CoreLimits
   pub command_timeout: Duration,
   pub commands_per_minute_per_vehicle: u32,
   pub commands_per_minute_per_principal: u32,
+  /// SPEC §33.4: how long a `client_ref` of `vehicle.commands.create` is
+  /// held for a safe retry, in minutes. `0` accepts the member and ignores
+  /// it. Read live on each use, so a reload applies at once.
+  pub command_ref_minutes: u32,
+  /// SPEC §33.4: the live references one user holds at most; a new
+  /// reference over the cap is refused with `429` and `Retry-After`, and a
+  /// held reference is never dropped. `0` means no cap. Read live on each
+  /// use, so a reload applies at once.
+  pub command_refs_per_user: u64,
   pub vehicles_per_user: u64,
   pub push_queue: usize,
   /// SPEC §14: `vehicle.notify.send` per minute per vehicle.
@@ -83,6 +92,9 @@ impl Default for CoreLimits
       command_timeout: Duration::from_secs(30),
       commands_per_minute_per_vehicle: 30,
       commands_per_minute_per_principal: 30,
+      command_ref_minutes: 10,
+      // SPEC §33.4: the default of `[limits] command_refs_per_user`.
+      command_refs_per_user: 512,
       // SPEC §7.1 (reversed 2026-12-17, section 25 decision 18): Perl had
       // no limit, so the default is no limit; `0` means unlimited.
       vehicles_per_user: 0,

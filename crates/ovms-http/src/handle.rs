@@ -46,6 +46,7 @@ use ovms_core::
   PeerRole,
   Principal,
   NotifyKind,
+  Reserve,
   Source,
   SubmitResult,
   UplinkKind,
@@ -373,6 +374,12 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
     "map": map_json(ctx),
     // SPEC §17, §26.1: the built feature names, empty in a default build.
     "features": ctx.snap.features,
+    // SPEC §33.4: what the OVMS-X app is offered. Each item adds its own
+    // member; a client that does not find one treats the feature as absent.
+    "app":
+      {
+      "command_ref": true,
+      },
     })))
   }
 
@@ -2982,7 +2989,97 @@ async fn vehicle_command_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, 
     {
     return Err(not_found("The vehicle does not exist."));
     }
-  let map = object(body, &["text", "code", "params"])?;
+  let map = object(body, &["text", "code", "params", "client_ref"])?;
+  // SPEC §33.4: the optional `client_ref`, a UUID in its text form; the
+  // server compares references in lower case. The access checks above ran
+  // first, so a caller who may not command the vehicle gets the usual
+  // answer, never the stored command.
+  let client_ref = match map.get("client_ref")
+    {
+    None | Some(Value::Null) => None,
+    Some(Value::String(text)) =>
+      {
+      let parsed = uuid::Uuid::parse_str(text).map_err(|_| validation("/client_ref", "The client_ref must be a UUID."))?;
+      Some((parsed, text.clone()))
+      }
+    Some(_) => return Err(validation("/client_ref", "The client_ref must be a UUID.")),
+    };
+  let user = username_of(caller)?.to_string();
+  let refs = ctx.services.kernel.commands().client_refs();
+  // The limits are read live, so a reload applies at once (SPEC §33.4).
+  let limits = ctx.services.kernel.limits();
+  let minutes = limits.command_ref_minutes;
+  let per_user = limits.command_refs_per_user;
+  let command_body = command_body_of(map)?;
+  // SPEC §33.4: the reference is reserved before the command is sent, so two
+  // requests with the same key at the same moment send one command. With
+  // `command_ref_minutes = 0` the member is accepted and ignored; a user at
+  // `[limits] command_refs_per_user` is refused a new reference with `429`
+  // and nothing is sent (SPEC §33.4).
+  let reservation = match &client_ref
+    {
+    Some((reference, text)) if minutes > 0 =>
+      match refs.reserve(&user, &cached.vehicle_id, *reference, &command_body, u64::from(minutes), per_user).await
+        {
+        Reserve::First(reservation) => Some(reservation),
+        Reserve::Repeat(existing) => return repeat_command(ctx, existing, text).await,
+        Reserve::Conflict => return Err(conflict("command_ref_conflict", "The client_ref is already held with a different body.")),
+        Reserve::Limited(retry) => return Err(too_many("rate_limited", "Too many command references are held.", retry)),
+        },
+    _ => None,
+    };
+  let request = CommandRequest
+    {
+    username: user,
+    vehicle_id: cached.vehicle_id.clone(),
+    principal: caller.principal.clone(),
+    interface: Interface::HttpV2,
+    body: command_body,
+    };
+  // A task of its own: a client that goes away while the command is being
+  // sent must not free the reference of a command that still goes out
+  // (SPEC §33.4).
+  let kernel = ctx.services.kernel.clone();
+  let sent = tokio::spawn(async move
+    {
+    let outcome = kernel.submit_command(request).await;
+    if let Some(reservation) = reservation
+      {
+      match &outcome
+        {
+        Ok((SubmitResult::Queued(id) | SubmitResult::Answered(ovms_core::CommandDone { id, .. }), _)) => kernel.commands().client_refs().confirm(reservation, *id),
+        _ => kernel.commands().client_refs().release(reservation),
+        }
+      }
+    outcome
+    });
+  let (result, _) = sent.await.map_err(|_| internal())?.map_err(core_problem)?;
+  match result
+    {
+    SubmitResult::Queued(id) | SubmitResult::Answered(ovms_core::CommandDone { id, .. }) =>
+      {
+      let view = ctx.services.kernel.commands().command(id).ok_or_else(internal)?;
+      let mut answer = command_json(&view);
+      // SPEC §33.4: the create answer carries the reference, on the first
+      // request and on a repeat alike.
+      if let Some((_, text)) = &client_ref
+        {
+        answer["client_ref"] = json!(text);
+        }
+      Ok(accepted(format!("/api/v2/vehicles/{}/commands/{id}", cached.vehicle_id), answer))
+      }
+    SubmitResult::Offline => Err(conflict("vehicle_offline", "The vehicle is not connected.")),
+    SubmitResult::QueueFull => Err(too_many("command_queue_full", "The command queue is full.", 1)),
+    SubmitResult::RateLimited => Err(too_many("rate_limited", "The command rate limit was reached.", 60)),
+    SubmitResult::Rejected => Err(forbidden("forbidden", "The credential cannot command this vehicle.")),
+    }
+  }
+
+/// The parsed command body of `vehicle.commands.create`: exactly one of
+/// `text` and `code` (SPEC §7.4). The `client_ref` member is handled by the
+/// caller (SPEC §33.4).
+fn command_body_of(map: &serde_json::Map<String, Value>) -> Result<CommandBody, Problem>
+  {
   let text = opt_string(map, "text")?;
   let code = opt_u64(map, "code")?;
   let command_params = opt_string(map, "params")?.unwrap_or("");
@@ -2990,7 +3087,7 @@ async fn vehicle_command_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, 
     {
     return Err(validation("/params", "The parameters are too long."));
     }
-  let body = match (text, code)
+  match (text, code)
     {
     (Some(text), None) =>
       {
@@ -2998,7 +3095,7 @@ async fn vehicle_command_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, 
         {
         return Err(validation("/text", "The command text must be 1 to 512 characters."));
         }
-      CommandBody::Text(text.to_string())
+      Ok(CommandBody::Text(text.to_string()))
       }
     (None, Some(code)) =>
       {
@@ -3011,36 +3108,26 @@ async fn vehicle_command_create(ctx: &Ctx<'_>, caller: &Caller, params: &Value, 
         {
         return Err(validation("/params", "This code needs a parameter."));
         }
-      CommandBody::Code
+      Ok(CommandBody::Code
         {
         code,
         params: command_params.to_string(),
-        }
+        })
       }
-    _ => return Err(validation("/text", "Give exactly one of text and code.")),
-    };
-  let (result, _) = ctx.services.kernel.submit_command(CommandRequest
-    {
-    username: username_of(caller)?.to_string(),
-    vehicle_id: cached.vehicle_id.clone(),
-    principal: caller.principal.clone(),
-    interface: Interface::HttpV2,
-    body,
-    })
-    .await
-    .map_err(core_problem)?;
-  match result
-    {
-    SubmitResult::Queued(id) | SubmitResult::Answered(ovms_core::CommandDone { id, .. }) =>
-      {
-      let view = ctx.services.kernel.commands().command(id).ok_or_else(internal)?;
-      Ok(accepted(format!("/api/v2/vehicles/{}/commands/{id}", cached.vehicle_id), command_json(&view)))
-      }
-    SubmitResult::Offline => Err(conflict("vehicle_offline", "The vehicle is not connected.")),
-    SubmitResult::QueueFull => Err(too_many("command_queue_full", "The command queue is full.", 1)),
-    SubmitResult::RateLimited => Err(too_many("rate_limited", "The command rate limit was reached.", 60)),
-    SubmitResult::Rejected => Err(forbidden("forbidden", "The credential cannot command this vehicle.")),
+    _ => Err(validation("/text", "Give exactly one of text and code.")),
     }
+  }
+
+/// The repeat answer of a `client_ref`: the first command in its present
+/// state, with the reference echoed (SPEC §33.4). Nothing is sent to the
+/// module, nothing is charged to the rate limits, and no second audit row
+/// or access log row is written.
+async fn repeat_command(ctx: &Ctx<'_>, id: uuid::Uuid, reference: &str) -> Result<Answer, Problem>
+  {
+  let view = ctx.services.kernel.commands().load(id).await.map_err(core_problem)?.ok_or_else(internal)?;
+  let mut body = command_json(&view);
+  body["client_ref"] = json!(reference);
+  Ok(accepted(format!("/api/v2/vehicles/{}/commands/{id}", view.vehicle_id), body))
   }
 
 /// `vehicle.commands.list`: the vehicle's command log since it was created.

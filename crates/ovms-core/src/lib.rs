@@ -9,6 +9,7 @@
 mod access;
 mod bucket;
 mod cidr;
+mod client_ref;
 mod command;
 mod error;
 mod groups;
@@ -35,6 +36,12 @@ pub use access::
   AccessLog,
   };
 pub use cidr::Cidr;
+pub use client_ref::
+  {
+  ClientRefs,
+  Reservation,
+  Reserve,
+  };
 pub use prefixed::PrefixedIo;
 pub use text::
   {

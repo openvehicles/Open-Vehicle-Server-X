@@ -2390,6 +2390,8 @@ paths:
       description: |
         Queues a command to the module, over whichever uplink it has (SPEC §7.4). The body is `{"text": ...}` or `{"code": n, "params": "..."}`. The answer is `202 Accepted` with `Location` of the command; poll it with `vehicle.command.get`. The default timeout is 30 s; a command with no answer ends as `expired`.
 
+        The body may carry `client_ref`, a UUID, for a safe retry (SPEC §33.4). A second request from the same user for the same vehicle with the same `client_ref` and an equal body answers `202` with the first command in its present state and sends nothing to the module; it is not counted against the rate limits and is not audited again. The same `client_ref` with a different body answers `409` `command_ref_conflict`. A refused request (`vehicle_offline`, `rate_limited`, `command_queue_full`, `forbidden`) does not use the reference up. References are held in memory for `limits.command_ref_minutes` (default 10, `0` = off) and are lost at a restart; the entry keeps only the SHA-256 of the body, so no secret parameter stays in memory. One user holds at most `limits.command_refs_per_user` live references (default 512, `0` = no cap); a new reference over the cap is refused with `429` `rate_limited` and a `Retry-After` that names when the oldest reference expires, nothing is sent, and a held reference is never dropped. `api.get` reports `app.command_ref`.
+
         `monitor=true` is a call parameter and not part of the body. Over WebSocket it is a member of the call `params` next to `body` (`{vehicle_id, monitor, body}`, SPEC §8.4). The result then includes `monitor`, a document subscription on the command (`x-monitor` below) that ends with `completed`, `failed` or `expired`; no `monitor` member is returned when the command is already terminal at accept time, the monitor counts toward the 32-subscription limit, `subscription.cancel` may cancel it, and its first update has `version` 2. Over REST there are no subscriptions, so `?monitor=` is refused with `400` `validation` (pointer `/params/monitor`).
 
         Rate limited per vehicle and per principal. A vehicle with no uplink answers `409` `vehicle_offline`; a full command queue answers `429` `command_queue_full`. A non-owner cannot command the demo car. The command is stored in full and only the secret value is replaced with `***` in the audit and the response; code 24 and the code itself are kept (SPEC §7.4).
@@ -6598,7 +6600,7 @@ components:
             $ref: "#/components/schemas/Problem"
     Conflict:
       description: |
-        The request conflicts with current state. Codes: `username_taken`, `email_taken`, `vehicle_id_taken`, `vehicle_limit_reached`, `owner_reserved`, `last_admin`, `last_credential`, `vehicle_offline`, `reload_refused`, `grant_limit`, `thread_locked`, `category_read_only`, `ticket_locked`, `already_reported`, `ask_admin`, `thread_has_replies` (no longer returned), `limit_reached`, and `conflict` (an event post cannot be edited or deleted).
+        The request conflicts with current state. Codes: `username_taken`, `email_taken`, `vehicle_id_taken`, `vehicle_limit_reached`, `owner_reserved`, `last_admin`, `last_credential`, `vehicle_offline`, `reload_refused`, `grant_limit`, `thread_locked`, `category_read_only`, `ticket_locked`, `already_reported`, `ask_admin`, `thread_has_replies` (no longer returned), `limit_reached`, `command_ref_conflict` (`vehicle.commands.create`: the `client_ref` was used with a different body), and `conflict` (an event post cannot be edited or deleted).
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheControl"
@@ -6730,6 +6732,7 @@ components:
         | `ask_admin` | 409 | `forum.user.spam`: the target owns a vehicle, or has no forum content and is older than `[forum] spammer_max_age_days`; an admin must decide (SPEC §26.7, D12) |
         | `thread_has_replies` | 409 | No longer returned since stage 6 (SPEC §26.14: the first post becomes a tombstone); kept in the list |
         | `vehicle_offline` | 409 | The vehicle has no module uplink, so a command cannot be sent |
+        | `command_ref_conflict` | 409 | `vehicle.commands.create`: the same user used this `client_ref` for this vehicle with a different body within `limits.command_ref_minutes` (SPEC §33.4) |
         | `reload_refused` | 409 | The reload changes a listen address or database, or the file is invalid |
         | `payload_too_large` | 413 | Body over the limit |
         | `request_timeout` | 408 | The body was not read within 30 s; the connection is closed |
@@ -6788,6 +6791,7 @@ components:
         - ask_admin
         - thread_has_replies
         - vehicle_offline
+        - command_ref_conflict
         - reload_refused
         - payload_too_large
         - request_timeout
@@ -6885,6 +6889,8 @@ components:
       description: Discovery document for `api.get`. Public.
       required: [api_version, server, ws_path, websocket, auth, connect, map]
       properties:
+        app:
+          $ref: "#/components/schemas/AppSupport"
         features:
           type: array
           description: The Cargo features built into this server, from `site`, `forum` and `support`, in that order. `site` is the home page and the landing pages (SPEC §26.1, §15.1). When it is missing, the web UI hides them and treats their paths as unknown paths. Empty in the default build. Absent from a server that predates the member. A client may see names it does not know.
@@ -6996,6 +7002,8 @@ components:
             tile_url: https://tile.openstreetmap.org/{z}/{x}/{y}.png
             attribution: © OpenStreetMap contributors
           features: [site, forum, support]
+          app:
+            command_ref: true
           ws_path: /api/v2/ws
           websocket:
             path: /api/v2/ws
@@ -7021,6 +7029,15 @@ components:
             mail: true
             oidc:
               - google
+    AppSupport:
+      type: object
+      description: What this server offers to the OVMS-X app (SPEC §33). The `app` member of `ApiRoot`. Every member is optional. A server that predates a member omits it, and the app then treats the feature as absent.
+      properties:
+        command_ref:
+          type: boolean
+          description: True when `vehicle.commands.create` accepts `client_ref` (SPEC §33.4). With `limits.command_ref_minutes = 0` the member is still accepted but ignored, and this stays true.
+      examples:
+        - command_ref: true
     ServerInfo:
       type: object
       description: Server information, `server.get` (admin). A subscribable document.
@@ -8489,7 +8506,7 @@ components:
     CommandCreate:
       type: object
       description: |
-        Body of `vehicle.commands.create` (SPEC §7.4). Exactly one of `text` and `code`. The `monitor` flag is not part of the body: it is the query parameter `monitor` (WebSocket `params.monitor`).
+        Body of `vehicle.commands.create` (SPEC §7.4). Exactly one of `text` and `code`. `client_ref` is optional (SPEC §33.4). The `monitor` flag is not part of the body: it is the query parameter `monitor` (WebSocket `params.monitor`).
       properties:
         text:
           type: string
@@ -8504,6 +8521,10 @@ components:
           type: string
           maxLength: 512
           description: Comma-separated parameters of a `code` command.
+        client_ref:
+          type: string
+          format: uuid
+          description: Optional. A UUID that the app makes for this attempt and repeats on a retry. A repeat with an equal body returns the first command and sends nothing; a repeat with a different body is `409` `command_ref_conflict`. The server holds it in memory for `limits.command_ref_minutes` (default 10), as the SHA-256 of the body. One user holds at most `limits.command_refs_per_user` live references (default 512, `0` = no cap); a new reference over the cap is `429` `rate_limited` with `Retry-After`, and a held reference is never dropped. It is shown only in the answer of `vehicle.commands.create` (SPEC §33.4).
       oneOf:
         - required: [text]
         - required: [code]
@@ -8512,6 +8533,9 @@ components:
         - text: stat
         - code: 20
           params: ""
+        - code: 24
+          params: "0"
+          client_ref: 6f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40
     Command:
       type: object
       description: |
@@ -8575,6 +8599,10 @@ components:
         - $ref: "#/components/schemas/Command"
         - type: object
           properties:
+            client_ref:
+              type: string
+              format: uuid
+              description: The `client_ref` of the request, when it carried one. Present in the answer of `vehicle.commands.create` only, for the first request and for a repeat (SPEC §33.4).
             monitor:
               type: object
               description: The document subscription on the command. Its snapshot is the command itself; it ends with `completed`, `failed` or `expired`. The first `subscription.update` has `version` 2.

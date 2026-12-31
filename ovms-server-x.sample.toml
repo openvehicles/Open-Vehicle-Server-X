@@ -444,6 +444,18 @@ max_session_expiry_interval = 0
 # Command result timeout, in seconds. SPEC §7.4.
 command_timeout_seconds = 30
 
+# How long the `client_ref` of `vehicle.commands.create` is held for a safe
+# retry, in minutes (SPEC §33.4). 0 accepts the member and ignores it.
+# Hot-reloads (SPEC §12).
+command_ref_minutes = 10
+
+# The `client_ref` references one user holds at most (SPEC §33.4). A new
+# reference over the cap is refused with 429 rate_limited and a Retry-After
+# that names when the oldest reference expires, and nothing is sent; a held
+# reference is never dropped, and a repeat of one still answers. 0 means no
+# cap. Hot-reloads (SPEC §12).
+command_refs_per_user = 512
+
 # MP module idle time, in seconds (16 minutes). SPEC §8.1.
 mp_idle_module_seconds = 960
 

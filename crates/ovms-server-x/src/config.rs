@@ -581,6 +581,16 @@ pub struct Limits
   pub mqtt_min_keepalive_seconds: u64,
   pub max_session_expiry_interval: u64,
   pub command_timeout_seconds: u64,
+  /// SPEC §33.4: how long a `client_ref` of `vehicle.commands.create` is
+  /// held for a safe retry, in minutes. `0` accepts the member and ignores
+  /// it. Hot-reloads (SPEC §12).
+  pub command_ref_minutes: u64,
+  /// SPEC §33.4: the live `client_ref` references one user holds at most.
+  /// A new reference over the cap is refused with `429` `rate_limited` and
+  /// `Retry-After`, and a held reference is never dropped. `0` means no
+  /// cap. Hot-reloads (SPEC §12).
+  #[serde(default = "default_command_refs_per_user")]
+  pub command_refs_per_user: u64,
   pub mp_idle_module_seconds: u64,
   pub mp_idle_app_seconds: u64,
   pub mp_idle_batch_seconds: u64,
@@ -912,6 +922,12 @@ fn default_sessions_per_user() -> u64
 fn default_push_registrations_per_minute() -> u64
   {
   10
+  }
+
+/// SPEC §33.4: 512 live `client_ref` references per user.
+fn default_command_refs_per_user() -> u64
+  {
+  512
   }
 
 /// SPEC §8.1, decision D25: 50 inbound messages a second per session.
@@ -1466,6 +1482,8 @@ impl Default for Limits
       mqtt_min_keepalive_seconds: 30,
       max_session_expiry_interval: 0,
       command_timeout_seconds: 30,
+      command_ref_minutes: 10,
+      command_refs_per_user: default_command_refs_per_user(),
       mp_idle_module_seconds: 960,
       mp_idle_app_seconds: 1200,
       mp_idle_batch_seconds: 300,

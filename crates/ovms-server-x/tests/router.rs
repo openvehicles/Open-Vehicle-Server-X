@@ -63,6 +63,7 @@ use ovms_server_x::
 use ovms_store::
   {
   unix_ms,
+  NewGrant,
   NewUser,
   NewVehicle,
   };
@@ -1554,4 +1555,502 @@ fn cookie_of(response: &str) -> String
   let line = response.lines().find(|line| line.to_ascii_lowercase().starts_with("set-cookie:")).expect("set-cookie");
   let value = line.split_once('=').expect("cookie").1;
   value.split(';').next().expect("value").trim().to_string()
+  }
+// SPEC §33.4: the `client_ref` of `vehicle.commands.create`, the safe retry.
+
+/// The reference one test attempt reuses; every test owns its server.
+const CLIENT_REF: &str = "6f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40";
+
+/// The body of a command create with the reference.
+fn ref_body(text: &str) -> String
+  {
+  json!({"text": text, "client_ref": CLIENT_REF}).to_string()
+  }
+
+/// The `Location` header of a raw response.
+fn location_of(response: &str) -> String
+  {
+  response.lines().find(|line| line.to_ascii_lowercase().starts_with("location:")).expect("location").trim().to_string()
+  }
+
+/// The next `subscription.update` of `sub`, skipping other frames.
+async fn wait_update(socket: &mut Sock, sub: &str) -> Value
+  {
+  let deadline = Instant::now() + Duration::from_secs(3);
+  loop
+    {
+    assert!(Instant::now() < deadline, "no update for {sub}");
+    let value = next_json(socket).await;
+    if value["method"] == "subscription.update" && value["params"]["subscription"] == sub
+      {
+      return value;
+      }
+    }
+  }
+
+/// The next `subscription.end` of `sub`, skipping other frames.
+async fn wait_end(socket: &mut Sock, sub: &str) -> Value
+  {
+  let deadline = Instant::now() + Duration::from_secs(3);
+  loop
+    {
+    assert!(Instant::now() < deadline, "no end for {sub}");
+    let value = next_json(socket).await;
+    if value["method"] == "subscription.end" && value["params"]["subscription"] == sub
+      {
+      return value;
+      }
+    }
+  }
+
+/// SPEC §33.4: a retry with the same reference and an equal body answers
+/// with the first command and sends nothing to the module.
+#[tokio::test]
+async fn client_ref_repeat_sends_one_command()
+  {
+  let world = world().await;
+  let mut module = scheme0(world.mp, "MP-C", "DEMO", VEHICLE_PW).await;
+  let body = ref_body("stat");
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  assert_eq!(module.until(b'C').await, "7,stat", "the normal path ran");
+  let first_id = json_body(&first)["id"].as_str().expect("id").to_string();
+  assert_eq!(json_body(&first)["client_ref"].as_str(), Some(CLIENT_REF), "the create answer carries the reference: {first}");
+  assert!(location_of(&first).ends_with(&first_id), "{}", location_of(&first));
+  // The blind retry after a lost connection: the same reference, the same body.
+  let again = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&again), 202, "{again}");
+  assert_eq!(json_body(&again)["id"].as_str(), Some(first_id.as_str()), "the repeat answers with the first command: {again}");
+  assert_eq!(json_body(&again)["client_ref"].as_str(), Some(CLIENT_REF), "{again}");
+  assert!(location_of(&again).ends_with(&first_id), "{}", location_of(&again));
+  module.quiet().await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: `monitor: true` on a repeat subscribes to the existing
+/// command, and the monitor ends with `completed`.
+#[tokio::test]
+async fn client_ref_repeat_over_a_new_websocket()
+  {
+  let world = world().await;
+  let mut module = scheme0(world.mp, "MP-C", "DEMO", VEHICLE_PW).await;
+  let mut first_socket = ws(world.http, &world.token).await;
+  hello(&mut first_socket).await;
+  let created = call(&mut first_socket, 2, "vehicle.commands.create", json!({"vehicle_id": "DEMO", "body": {"text": "stat", "client_ref": CLIENT_REF}})).await;
+  assert!(created.get("result").is_some(), "{created}");
+  let first_id = created["result"]["id"].as_str().expect("id").to_string();
+  assert_eq!(module.until(b'C').await, "7,stat", "the normal path ran");
+  drop(first_socket);
+  // The retry lands on a new socket, with the monitor on the first command.
+  let mut again_socket = ws(world.http, &world.token).await;
+  hello(&mut again_socket).await;
+  let reply = call(&mut again_socket, 3, "vehicle.commands.create", json!({"vehicle_id": "DEMO", "monitor": true, "body": {"text": "stat", "client_ref": CLIENT_REF}})).await;
+  assert!(reply.get("error").is_none(), "{reply}");
+  assert_eq!(reply["result"]["id"].as_str(), Some(first_id.as_str()), "{reply}");
+  assert_eq!(reply["result"]["state"], "pending", "{reply}");
+  let sub = reply["result"]["monitor"]["subscription"].as_str().expect("monitor").to_string();
+  assert_eq!(reply["result"]["monitor"]["version"], 1, "{reply}");
+  // No second command reaches the module; other frames (peer status) may.
+  let quiet_deadline = Instant::now() + Duration::from_millis(300);
+  loop
+    {
+    let left = quiet_deadline.saturating_duration_since(Instant::now());
+    if left.is_zero()
+      {
+      break;
+      }
+    match timeout(left, module.line()).await
+      {
+      Err(_) | Ok(None) => break,
+      Ok(Some(raw)) =>
+        {
+        let frame = module.channel.as_mut().expect("channel").decode(&raw).expect("decode");
+        assert_ne!(frame.code, b'C', "the module received a second command: {:?}", String::from_utf8_lossy(&frame.payload));
+        }
+      }
+    }
+  // The module answers the one command, and the new socket's monitor ends.
+  module.say(b'c', b"7,0,ok").await;
+  let update = wait_update(&mut again_socket, &sub).await;
+  assert_eq!(update["params"]["version"], 2, "{update}");
+  assert!(update.to_string().contains("completed"), "{update}");
+  assert!(!update.to_string().contains("client_ref"), "the monitor does not carry the reference: {update}");
+  let ended = wait_end(&mut again_socket, &sub).await;
+  assert_eq!(ended["params"]["reason"], "completed", "{ended}");
+  finish(world).await;
+  }
+
+/// SPEC §33.4: the same reference with a different body is
+/// `409 command_ref_conflict`, sends nothing, and changes no command.
+#[tokio::test]
+async fn client_ref_with_another_body_is_a_conflict()
+  {
+  let world = world().await;
+  let mut module = scheme0(world.mp, "MP-C", "DEMO", VEHICLE_PW).await;
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &ref_body("stat")).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  assert_eq!(module.until(b'C').await, "7,stat", "the normal path ran");
+  let first_id = json_body(&first)["id"].as_str().expect("id").to_string();
+  let conflict = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &ref_body("lock 1234")).await;
+  assert_eq!(status_of(&conflict), 409, "{conflict}");
+  assert!(conflict.contains("command_ref_conflict"), "{conflict}");
+  module.quiet().await;
+  let got = rest(&world, "GET", &format!("/api/v2/vehicles/DEMO/commands/{first_id}"), &world.token, "").await;
+  assert!(got.contains("\"text\":\"stat\""), "the first command is unchanged: {got}");
+  finish(world).await;
+  }
+
+/// SPEC §33.4: the reference is reserved before the command is sent, so
+/// twenty requests with the same key at the same moment send one command.
+#[tokio::test]
+async fn client_ref_concurrent_requests_send_one_command()
+  {
+  let world = world().await;
+  let mut module = scheme0(world.mp, "MP-C", "DEMO", VEHICLE_PW).await;
+  let body = ref_body("stat");
+  let addr = world.http;
+  let token = world.token.clone();
+  let mut tasks = Vec::new();
+  for _ in 0..20
+    {
+    let body = body.clone();
+    let token = token.clone();
+    tasks.push(tokio::spawn(async move
+      {
+      let head = format!("POST /api/v2/vehicles/DEMO/commands HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAuthorization: Bearer {token}");
+      http(addr, &head, &body).await
+      }));
+    }
+  let mut ids = Vec::new();
+  for task in tasks
+    {
+    let response = task.await.expect("join");
+    assert_eq!(status_of(&response), 202, "{response}");
+    ids.push(json_body(&response)["id"].as_str().expect("id").to_string());
+    }
+  assert_eq!(module.until(b'C').await, "7,stat", "the normal path ran");
+  module.quiet().await;
+  let first = ids[0].clone();
+  assert!(ids.iter().all(|id| id == &first), "every request answers with the first command: {ids:?}");
+  finish(world).await;
+  }
+
+/// SPEC §33.4: a refused request releases the reservation, so the retry is
+/// a first request.
+#[tokio::test]
+async fn client_ref_refused_command_releases_the_reference()
+  {
+  let world = world().await;
+  let body = ref_body("stat");
+  // No module: the first request is refused offline, and the reference is free.
+  let offline = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&offline), 409, "{offline}");
+  assert!(offline.contains("vehicle_offline"), "{offline}");
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  // The same reference is a first request now.
+  let online = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&online), 202, "{online}");
+  let (id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &id, "ok").await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: a reference is held for the key (user, vehicle, reference);
+/// a grantee and the owner with the same reference never share it.
+#[tokio::test]
+async fn client_ref_is_scoped_to_user_and_vehicle()
+  {
+  let world = world().await;
+  let mut demo_module = Mqtt::module(world.mqtt).await;
+  let body = ref_body("stat");
+  let owner = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&owner), 202, "{owner}");
+  let (first, payload, _) = demo_module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut demo_module, "DEMO", &first, "ok").await;
+  // The grantee holds the same reference: a first request of their own.
+  let reader = world.server.handle.kernel().registry().create_user(&NewUser
+    {
+    username: "reader".to_string(),
+    email: None,
+    email_verified: false,
+    password_hash: None,
+    must_change_password: false,
+    disabled: false,
+    is_admin: false,
+    self_registered: false,
+    registration_address: None,
+    created_at: unix_ms(),
+    }).await.expect("reader");
+  world.server.handle.auth().set_password(&reader, VIEWER_PW, None, 0).await.expect("password");
+  let driver = world.server.handle.kernel().registry().user("driver").expect("driver");
+  world.server.handle.kernel().registry().create_grant(&NewGrant
+    {
+    id: format!("g{}", unix_ms()),
+    vehicle_key: "DEMO".to_string(),
+    grantee_id: reader.id,
+    perms: "read,command".to_string(),
+    created_by: Some(driver.id),
+    created_at: unix_ms(),
+    expires_at: unix_ms() + 3_600_000,
+    ticket_id: None,
+    note: None,
+    }).await.expect("grant");
+  let reader_token = world.server.handle.auth().issue_jwt("reader", "read").expect("jwt").expose().to_string();
+  let granted = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &reader_token, &body).await;
+  assert_eq!(status_of(&granted), 202, "{granted}");
+  let (second, payload, _) = demo_module.command().await;
+  assert_eq!(payload, "stat", "the grantee's command ran");
+  assert_ne!(second, first, "the grantee's reference is not the owner's");
+  answer(&mut demo_module, "DEMO", &second, "ok").await;
+  // The owner's same reference on another vehicle is a first request too.
+  add_vehicle(&world, "FLOW", driver.id).await;
+  let mut flow_module = Mqtt::login(world.mqtt, "flowmod", "driver", ACCOUNT_PW, Some("ovms/driver/FLOW")).await;
+  assert!(flow_module.subscribe("ovms/driver/FLOW/client/+/command/+").await);
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  let flow = rest(&world, "POST", "/api/v2/vehicles/FLOW/commands", &world.token, &body).await;
+  assert_eq!(status_of(&flow), 202, "{flow}");
+  let (third, _, _) = flow_module.server_command("FLOW").await;
+  assert_ne!(third, first, "another vehicle does not share the reference");
+  answer(&mut flow_module, "FLOW", &third, "ok").await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: a repeat is not counted against the command rate limits.
+#[tokio::test]
+async fn client_ref_repeat_is_not_rate_limited()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  // One command per minute: the first request takes the only slot.
+  let mut limits = world.server.handle.kernel().limits();
+  limits.commands_per_minute_per_vehicle = 1;
+  limits.commands_per_minute_per_principal = 1;
+  world.server.handle.kernel().set_limits(limits);
+  let body = ref_body("stat");
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  let (id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &id, "ok").await;
+  // A different command is refused: the limit is live.
+  let other = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &json!({"text": "other"}).to_string()).await;
+  assert_eq!(status_of(&other), 429, "{other}");
+  assert!(other.contains("rate_limited"), "{other}");
+  // The repeat is not charged: the first command comes back.
+  let again = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&again), 202, "{again}");
+  assert_eq!(json_body(&again)["id"].as_str(), Some(id.as_str()), "{again}");
+  module.quiet().await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: a user at `[limits] command_refs_per_user` is refused a NEW
+/// reference with `429` `rate_limited` and `Retry-After`, and nothing is
+/// sent; a repeat of a held reference still answers; `0` is no cap.
+#[tokio::test]
+async fn limit_command_refs_per_user()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  // The normal path first: a reference is held under the default cap.
+  let body = ref_body("stat");
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  let (first_id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &first_id, "ok").await;
+  // A cap of 2: the second reference is taken, the third is refused.
+  let mut limits = world.server.handle.kernel().limits();
+  limits.command_refs_per_user = 2;
+  world.server.handle.kernel().set_limits(limits);
+  let second = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &json!({"text": "other", "client_ref": "0f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40"}).to_string()).await;
+  assert_eq!(status_of(&second), 202, "{second}");
+  let (second_id, _, _) = module.command().await;
+  answer(&mut module, "DEMO", &second_id, "ok").await;
+  let refused = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &json!({"text": "third", "client_ref": "1f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40"}).to_string()).await;
+  assert_eq!(status_of(&refused), 429, "{refused}");
+  assert!(refused.contains("rate_limited"), "{refused}");
+  assert!(refused.to_ascii_lowercase().lines().any(|line| line.starts_with("retry-after:")), "Retry-After names the oldest expiry: {refused}");
+  module.quiet().await;
+  // A repeat of a held reference still answers at the cap.
+  let held = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&held), 202, "{held}");
+  assert_eq!(json_body(&held)["id"].as_str(), Some(first_id.as_str()), "{held}");
+  module.quiet().await;
+  // `0` is no cap: the same new reference goes through.
+  let mut limits = world.server.handle.kernel().limits();
+  limits.command_refs_per_user = 0;
+  world.server.handle.kernel().set_limits(limits);
+  let open = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &json!({"text": "third", "client_ref": "1f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40"}).to_string()).await;
+  assert_eq!(status_of(&open), 202, "{open}");
+  let (third, _, _) = module.command().await;
+  answer(&mut module, "DEMO", &third, "ok").await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: a `client_ref` that is not a UUID is `400` `validation` with
+/// pointer `/client_ref`; the reference compares in lower case, so the
+/// upper and lower case spellings are one reference.
+#[tokio::test]
+async fn client_ref_must_be_a_uuid()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  for bad in ["not-a-uuid", "6f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a4", "12345"]
+    {
+    let body = json!({"text": "stat", "client_ref": bad}).to_string();
+    let refused = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+    assert_eq!(status_of(&refused), 400, "{body}: {refused}");
+    let problem = json_body(&refused);
+    assert_eq!(problem["code"], "validation", "{refused}");
+    assert_eq!(problem["errors"][0]["pointer"], "/client_ref", "{body}: {refused}");
+    }
+  // The normal path with the upper case spelling.
+  let upper = json!({"text": "stat", "client_ref": "6F1C2B9E-3D4A-4E57-9B0C-8A7D5E2F1A40"}).to_string();
+  let created = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &upper).await;
+  assert_eq!(status_of(&created), 202, "{created}");
+  let (id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &id, "ok").await;
+  // The lower case spelling is the same reference: a repeat.
+  let lower = json!({"text": "stat", "client_ref": "6f1c2b9e-3d4a-4e57-9b0c-8a7d5e2f1a40"}).to_string();
+  let again = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &lower).await;
+  assert_eq!(status_of(&again), 202, "{again}");
+  assert_eq!(json_body(&again)["id"].as_str(), Some(id.as_str()), "{again}");
+  module.quiet().await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: with `command_ref_minutes = 0` the member is accepted and
+/// ignored, so a repeat sends a second command.
+#[tokio::test]
+async fn client_ref_zero_minutes_is_ignored()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  let mut limits = world.server.handle.kernel().limits();
+  limits.command_ref_minutes = 0;
+  world.server.handle.kernel().set_limits(limits);
+  let body = ref_body("stat");
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  let (first_id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &first_id, "ok").await;
+  // The reference is ignored: the repeat is a second command.
+  let second = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&second), 202, "{second}");
+  let (second_id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the repeat was sent");
+  assert_ne!(second_id, first_id, "a repeat with the member ignored makes a new command");
+  answer(&mut module, "DEMO", &second_id, "ok").await;
+  finish(world).await;
+  }
+
+/// SPEC §33.4: a repeat by a grantee answers with the first command, sends
+/// nothing, and writes no second audit row or access log row.
+#[tokio::test]
+async fn client_ref_repeat_writes_no_second_audit_or_access_row()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  let reader = world.server.handle.kernel().registry().create_user(&NewUser
+    {
+    username: "reader".to_string(),
+    email: None,
+    email_verified: false,
+    password_hash: None,
+    must_change_password: false,
+    disabled: false,
+    is_admin: false,
+    self_registered: false,
+    registration_address: None,
+    created_at: unix_ms(),
+    }).await.expect("reader");
+  world.server.handle.auth().set_password(&reader, VIEWER_PW, None, 0).await.expect("password");
+  let driver = world.server.handle.kernel().registry().user("driver").expect("driver");
+  world.server.handle.kernel().registry().create_grant(&NewGrant
+    {
+    id: format!("g{}", unix_ms()),
+    vehicle_key: "DEMO".to_string(),
+    grantee_id: reader.id,
+    perms: "read,command".to_string(),
+    created_by: Some(driver.id),
+    created_at: unix_ms(),
+    expires_at: unix_ms() + 3_600_000,
+    ticket_id: None,
+    note: None,
+    }).await.expect("grant");
+  let reader_token = world.server.handle.auth().issue_jwt("reader", "read").expect("jwt").expose().to_string();
+  // The normal path: the grantee's first command is audited and logged.
+  let body = ref_body("stat");
+  let first = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &reader_token, &body).await;
+  assert_eq!(status_of(&first), 202, "{first}");
+  let (id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &id, "ok").await;
+  tokio::time::sleep(Duration::from_millis(300)).await;
+  let audits = audit_rows(&world, "DEMO").await;
+  assert_eq!(audits.iter().filter(|row| row.command_id.as_deref() == Some(id.as_str())).count(), 1, "the first command is audited once: {audits:?}");
+  // The repeat: the same answer, and no second rows.
+  let again = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &reader_token, &body).await;
+  assert_eq!(status_of(&again), 202, "{again}");
+  assert_eq!(json_body(&again)["id"].as_str(), Some(id.as_str()), "{again}");
+  module.quiet().await;
+  tokio::time::sleep(Duration::from_millis(300)).await;
+  world.server.handle.kernel().access_log().flush().await;
+  let audits = audit_rows(&world, "DEMO").await;
+  assert_eq!(audits.iter().filter(|row| row.command_id.as_deref() == Some(id.as_str())).count(), 1, "the repeat writes no second audit row: {audits:?}");
+  let access = rest(&world, "GET", "/api/v2/vehicles/DEMO/access", &world.token, "").await;
+  assert_eq!(status_of(&access), 200, "{access}");
+  let parsed = json_body(&access);
+  let views: Vec<&Value> = parsed["items"].as_array().map(|rows| rows.iter().collect()).unwrap_or_default();
+  let grantee_rows = views.iter().filter(|row| row["actor"] == json!("reader")).count();
+  assert_eq!(grantee_rows, 1, "the repeat writes no second access row: {access}");
+  finish(world).await;
+  }
+
+/// SPEC §33.4: the `client_ref` member is in the create answer only; the
+/// views of `vehicle.command.get` and `vehicle.commands.list` do not carry
+/// it.
+#[tokio::test]
+async fn client_ref_is_only_in_the_create_answer()
+  {
+  let world = world().await;
+  let mut module = Mqtt::module(world.mqtt).await;
+  tokio::time::sleep(Duration::from_millis(100)).await;
+  let body = ref_body("stat");
+  let created = rest(&world, "POST", "/api/v2/vehicles/DEMO/commands", &world.token, &body).await;
+  assert_eq!(status_of(&created), 202, "{created}");
+  assert_eq!(json_body(&created)["client_ref"].as_str(), Some(CLIENT_REF), "the create answer carries it: {created}");
+  let (id, payload, _) = module.command().await;
+  assert_eq!(payload, "stat", "the normal path ran");
+  answer(&mut module, "DEMO", &id, "ok").await;
+  tokio::time::sleep(Duration::from_millis(300)).await;
+  let got = rest(&world, "GET", &format!("/api/v2/vehicles/DEMO/commands/{id}"), &world.token, "").await;
+  assert_eq!(status_of(&got), 200, "{got}");
+  assert!(json_body(&got).get("client_ref").is_none(), "the view does not carry it: {got}");
+  let listed = rest(&world, "GET", "/api/v2/vehicles/DEMO/commands", &world.token, "").await;
+  assert_eq!(status_of(&listed), 200, "{listed}");
+  assert!(!listed.contains("client_ref"), "the list does not carry it: {listed}");
+  finish(world).await;
+  }
+
+impl Mqtt
+  {
+  /// Asserts the module link stays silent for 300 ms.
+  async fn quiet(&mut self)
+    {
+    let mut buf = [0u8; 8];
+    let result = timeout(Duration::from_millis(300), self.stream.peek(&mut buf)).await;
+    assert!(result.is_err(), "unexpected bytes {result:?}");
+    }
   }

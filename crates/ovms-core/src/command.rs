@@ -47,6 +47,7 @@ use ovms_store::
 
 use crate::access::AccessLog;
 use crate::access::AccessActor;
+use crate::client_ref::ClientRefs;
 use crate::error::CoreError;
 use crate::limits::CoreLimits;
 use crate::model::
@@ -330,6 +331,8 @@ pub struct CommandRouter
   app_slots: Mutex<HashMap<(String, String, String), AppSlot>>,
   /// Last WARN for a principal whose refusals are past the rate limit.
   refusal_warn: Mutex<HashMap<String, tokio::time::Instant>>,
+  /// Safe command retry references, beside the router (SPEC §33.4).
+  client_refs: ClientRefs,
   }
 
 impl CommandRouter
@@ -359,6 +362,7 @@ impl CommandRouter
       log: Mutex::new(HashMap::new()),
       app_slots: Mutex::new(HashMap::new()),
       refusal_warn: Mutex::new(HashMap::new()),
+      client_refs: ClientRefs::default(),
       }
     }
 
@@ -478,6 +482,12 @@ impl CommandRouter
   pub fn command(&self, id: uuid::Uuid) -> Option<CommandView>
     {
     self.log.lock().values().find_map(|items| items.iter().find(|item| item.id == id).cloned())
+    }
+
+  /// The safe command retry references (SPEC §33.4).
+  pub fn client_refs(&self) -> &ClientRefs
+    {
+    &self.client_refs
     }
 
   /// Every in-memory view of one vehicle, newest last (SPEC §26.13).

@@ -309,6 +309,8 @@ pub(crate) fn core_limits(config: &Config) -> ovms_core::CoreLimits
     retained_per_subscribe: usize::try_from(config.limits.retained_per_subscribe).unwrap_or(usize::MAX),
     forget_after: Duration::from_secs(config.metrics.forget_after),
     command_timeout: Duration::from_secs(config.limits.command_timeout_seconds),
+    command_ref_minutes: u32::try_from(config.limits.command_ref_minutes).unwrap_or(u32::MAX),
+    command_refs_per_user: config.limits.command_refs_per_user,
     commands_per_minute_per_vehicle: u32::try_from(config.limits.commands_per_minute_per_vehicle).unwrap_or(u32::MAX),
     commands_per_minute_per_principal: u32::try_from(config.limits.commands_per_minute_per_principal).unwrap_or(u32::MAX),
     vehicles_per_user: config.limits.vehicles_per_user,
