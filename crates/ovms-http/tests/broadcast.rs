@@ -172,13 +172,26 @@ fn push_settings(expo: &str, rate: u64) -> PushSettings
 /// handle so the tests can add accounts, keys, vehicles and registrations.
 async fn lab(rate: u64) -> (Temp, App, CoreStore, Auth, ovms_push::PushHandle)
   {
+  lab_with(rate, false).await.0
+  }
+
+/// The lab with or without a history store, and its core and history.
+async fn lab_with(rate: u64, stored: bool) -> ((Temp, App, CoreStore, Auth, ovms_push::PushHandle), Core, HistoryStore)
+  {
   static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
   let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
   let dir = std::env::temp_dir().join(format!("ovms-broadcast-http-{}-{n}", std::process::id()));
   std::fs::create_dir_all(&dir).expect("temp");
   let url = format!("sqlite:{}", dir.join("core.db").display());
   let (store, _) = CoreStore::connect(Engine::Sqlite, &url, "").await.expect("sqlite");
-  let history = HistoryStore::none();
+  let history = if stored
+    {
+    HistoryStore::connect(Engine::Sqlite, &format!("sqlite:{}", dir.join("history.db").display()), "").await.expect("history").0
+    }
+  else
+    {
+    HistoryStore::none()
+    };
   let core = Core::open(store.clone(), history.clone(), CoreLimits::default()).await.expect("core");
   let limits = AuthLimits
     {
@@ -223,7 +236,7 @@ async fn lab(rate: u64) -> (Temp, App, CoreStore, Auth, ovms_push::PushHandle)
     kernel: core.clone(),
     auth: auth.clone(),
     store: store.clone(),
-    history,
+    history: history.clone(),
     mail,
     push: push_handle.clone(),
     push_gate: MinuteGate::new(),
@@ -249,7 +262,7 @@ async fn lab(rate: u64) -> (Temp, App, CoreStore, Auth, ovms_push::PushHandle)
     v1_sessions: ovms_http::V1Sessions::new(),
     };
   let app = router(Arc::new(Fixed(snapshot())), false, services);
-  (Temp(dir), app, store, auth, push_handle)
+  ((Temp(dir), app, store, auth, push_handle), core, history)
   }
 
 struct Hit
@@ -511,4 +524,76 @@ async fn broadcast_with_no_phones_is_refused()
   let created = send(&app, "POST", "/api/v2/admin/push/broadcast", Some(json!({"type": "info", "text": "nobody hears this"})), Some(&admin)).await;
   assert_eq!(created.status, 409, "{}", created.body);
   assert_eq!(created.body["code"], "broadcast_empty", "{}", created.body);
+  }
+
+/// SPEC §33.12: the message is in the notification list of every car with a
+/// registration of a reached phone, once per car, and of no other car.
+#[tokio::test]
+async fn broadcast_is_listed_with_each_car_it_goes_to()
+  {
+  let ((temp, app, store, _auth, push_handle), core, history) = lab_with(0, true).await;
+  let admin = admin_token(&app, &temp).await;
+  let owner = store.get_user_by_username("admin").await.expect("admin").id;
+  for vehicle in ["CAR1", "CAR2", "CAR3"]
+    {
+    core
+      .registry()
+      .create_vehicle(&NewVehicle
+        {
+        vehicle_id: vehicle.to_string(),
+        owner_id: owner,
+        name: None,
+        password_nonce: vec![0u8; 24],
+        password_ciphertext: vec![1, 2, 3, 4],
+        is_public: false,
+        disabled: false,
+        created_at: unix_ms(),
+        phone: String::new(),
+        })
+      .await
+      .expect("vehicle");
+    }
+  // One phone on two cars, and a second phone on the first car.
+  for (vehicle, phone) in [("CAR1", "a"), ("CAR2", "a"), ("CAR1", "b")]
+    {
+    store
+      .upsert_push(&NewPush
+        {
+        vehicle_id: vehicle.to_string(),
+        app_id: format!("phone-{phone}"),
+        push_type: "expo".to_string(),
+        key_type: "production".to_string(),
+        token: format!("ExponentPushToken[{phone}]"),
+        at: unix_ms(),
+        verified: true,
+        sid: None,
+        api_key_id: None,
+        types: None,
+        name: None,
+        via: None,
+        })
+      .await
+      .expect("push");
+    }
+  let hit = send(&app, "POST", "/api/v2/admin/push/broadcast", Some(json!({"type": "info", "text": "Maintenance, tonight"})), Some(&admin)).await;
+  assert_eq!(hit.status, 202, "{}", hit.body);
+  assert_eq!(hit.body["phones"]["total"], 2, "{}", hit.body);
+  // The server's writer task stores the queued records.
+  let mut inbox = core.take_history_inbox().expect("inbox");
+  while let Ok(record) = inbox.try_recv()
+    {
+    history.append(&record).await.expect("stored");
+    }
+  for (vehicle, count) in [("CAR1", 1), ("CAR2", 1), ("CAR3", 0)]
+    {
+    let list = send(&app, "GET", &format!("/api/v2/vehicles/{vehicle}/notifications"), None, Some(&admin)).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let items = list.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), count, "{vehicle}: {}", list.body);
+    for item in items
+      {
+      assert_eq!((&item["type"], &item["text"]), (&json!("info"), &json!("Maintenance, tonight")));
+      }
+    }
+  wait_done(&push_handle).await;
   }

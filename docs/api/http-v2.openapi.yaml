@@ -3756,7 +3756,7 @@ paths:
       tags: [admin]
       summary: "Send a push notification to every registered phone"
       description: |
-        Starts a broadcast to every active `apns`, `fcm`, `gcm` and `expo` registration of an enabled vehicle with an enabled owner (SPEC §33.12). Mail targets are not reached. A phone (one channel and token) receives once, with the id of its most recently renewed car. The message is not stored in any history and is not sent to connected apps or modules. It is sent at `limits.broadcast_pushes_per_minute` (default 600, `0` = no pacing), so vehicle alerts are not held up. The answer is `202` and the broadcast runs in the background; read its progress with `admin.push.broadcast.get`. A restart ends a running broadcast and does not resume it.
+        Starts a broadcast to every active `apns`, `fcm`, `gcm` and `expo` registration of an enabled vehicle with an enabled owner (SPEC §33.12). Mail targets are not reached. A phone (one channel and token) receives once, with the id of its most recently renewed car. The message is stored as a notification of every car with a registration of a reached phone, so `vehicle.notifications.list` returns it. It is not sent to connected apps or modules. It is sent at `limits.broadcast_pushes_per_minute` (default 600, `0` = no pacing), so vehicle alerts are not held up. The answer is `202` and the broadcast runs in the background; read its progress with `admin.push.broadcast.get`. A restart ends a running broadcast and does not resume it.
 
         `text` is 1 to 1,000 characters and may have several lines. It is shortened on each channel to fit the payload limit (SPEC §33.2).
 

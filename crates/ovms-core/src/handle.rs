@@ -920,6 +920,28 @@ impl Core
     let _ = self.queue_history(&record);
     }
 
+  /// SPEC §33.12: store the message of an admin broadcast as a notification
+  /// of each vehicle given, so that its notification list shows it. Only the
+  /// record is written: the broadcast itself sends the pushes, and connected
+  /// apps get nothing, because their phones have the push already.
+  pub fn record_broadcast(&self, vehicles: &[String], kind: NotifyKind, text: &str, at: i64)
+    {
+    let limits = self.limits();
+    if !self.inner.history.enabled() || limits.notification_days == 0
+      {
+      return;
+      }
+    let Some(note) = self.prepare(kind, "", text, at)
+      else
+      {
+      return;
+      };
+    for vehicle in vehicles
+      {
+      self.record_notification(vehicle, &note, crate::notify::take_notification_record(), &limits);
+      }
+    }
+
   /// SPEC §7.5, §26.14: the history writer committed stored records of
   /// `vehicle`. The stored-list subscriptions read the store, so their wake
   /// must follow the commit: a delivered notification emits its hub event

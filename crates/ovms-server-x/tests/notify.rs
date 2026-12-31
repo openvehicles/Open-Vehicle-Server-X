@@ -1570,10 +1570,10 @@ async fn http_json(addr: SocketAddr, method: &str, path: &str, token: Option<&st
   }
 
 /// SPEC §33.12: the broadcast reaches the phone through the paced sender,
-/// and nothing else of the notification path is used: no history record,
-/// no live message to the WebSocket subscriber, none to the MP app.
+/// and it is stored once as a notification of the car, which an open
+/// notification list shows. The MP app gets no live message.
 #[tokio::test]
-async fn broadcast_leaves_no_history_and_no_live_message()
+async fn broadcast_is_stored_and_not_sent_to_connected_apps()
   {
   let expo = ExpoMock::start().await;
   // The standard world with the history backend on, pointed at the mock.
@@ -1658,7 +1658,7 @@ async fn broadcast_leaves_no_history_and_no_live_message()
   assert_eq!(status, 200, "{body}");
   let login: Value = serde_json::from_str(&body).expect("login body");
   let admin_token = login["access_token"].as_str().expect("access").to_string();
-  // The connected clients the broadcast must not reach.
+  // An app, which gets nothing, and an open notification list.
   let mut app = scheme0(world.mp, "MP-A").await;
   app.burst().await;
   let mut ws = subscribe_notes(world.http, &world.token).await;
@@ -1683,10 +1683,10 @@ async fn broadcast_leaves_no_history_and_no_live_message()
     tokio::time::sleep(Duration::from_millis(50)).await;
     }
   assert_eq!(expo.seen(), 1, "the phone got the message: {:?}", expo.sent());
-  // Nothing of the vehicle's notification path was used.
-  assert!(history_rows(&world).await.is_empty(), "no history record");
+  // The open list shows the stored record, and there is one.
+  assert!(see_text(&mut ws, "planned maintenance").await, "the open list shows the message");
+  assert_eq!(history_rows(&world).await.len(), 1, "one record for the car");
   assert!(notes(&world).is_empty(), "no live fan-out: {:?}", notes(&world));
-  assert!(!see_text(&mut ws, "maintenance").await, "the WebSocket subscriber saw nothing");
   assert!(app.frame().await.is_none(), "the MP app saw nothing");
   finish(world).await;
   }

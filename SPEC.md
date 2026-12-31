@@ -3016,7 +3016,7 @@ Hosting work outside this repository. The server has no artwork routes.
 
 ### 33.12 Admin broadcast
 
-An administrator sends one push notification to every registered phone. Two operations do it, and the web UI has a page for it. Nothing else of a vehicle's notification path is used: no history record, no live fan-out, no mail.
+An administrator sends one push notification to every registered phone. Two operations do it, and the web UI has a page for it. The message is also stored in the notification list of the cars it goes to. There is no live fan-out and no mail.
 
 **Operations** (`/api/v2/admin/push/broadcast`; administrators only; API key permission `admin`; REST and WebSocket)
 
@@ -3037,10 +3037,11 @@ An administrator sends one push notification to every registered phone. Two oper
 
 **Delivery.**
 
-- The message is not stored in any vehicle's history, and it is not sent to connected apps, WebSocket subscribers, MQTT or modules.
+- The message is stored as a notification (section 26.14) of every car that has a registration of a reached phone, so the web page and the apps list it with the car (owner, 2026-12-31). It is stored when the broadcast starts, whatever the result for each phone, and as every notification it needs a history backend and `notification_days` above 0. A phone still gets one push, however many cars it has.
+- The message is not sent to connected apps, MQTT or modules. A subscription to `vehicle.notifications.list` shows the new record, as for any stored notification.
 - `sent` counts the phones whose message the channel accepted. `failed` counts every other phone, a dead token included. Both rise while the broadcast runs. It ends when every phone has a result. A dead token is removed as for any other push (sections 11 and 33.2).
 - The text is shortened on every channel as in section 33.2: at a character boundary, ending in `…`, so that the serialised message stays at most 4096 bytes minus a 256-byte reserve.
-- The Expo message of a broadcast has no notification id, because no notification is made.
+- The Expo message of a broadcast has no notification id, because one push can stand for the notifications of several cars.
 
 **Pacing.**
 

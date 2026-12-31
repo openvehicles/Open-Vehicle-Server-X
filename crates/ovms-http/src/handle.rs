@@ -4791,11 +4791,18 @@ async fn broadcast_create(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Resul
     }
   let by = username_of(caller)?.to_string();
   let push = running_push(ctx)?;
-  let (phones, last) = push.broadcast_start(kind, text.to_string(), &by).await.map_err(broadcast_problem)?;
+  let started = push.broadcast_start(kind, text.to_string(), &by).await.map_err(broadcast_problem)?;
+  // SPEC §33.12: each car the broadcast goes to lists the message.
+  let note = match kind
+    {
+    ovms_push::BroadcastKind::Info => NotifyKind::Info,
+    ovms_push::BroadcastKind::Alert => NotifyKind::Alert,
+    };
+  ctx.services.kernel.record_broadcast(&started.vehicles, note, text, started.progress.started_at);
   Ok(Answer
     {
     status: 202,
-    body: json!({"phones": phones_json(phones), "last": progress_json(last)}),
+    body: json!({"phones": phones_json(started.phones), "last": progress_json(started.progress)}),
     location: None,
     cookie: None,
     })

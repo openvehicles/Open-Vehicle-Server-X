@@ -4,8 +4,8 @@
 // Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
 
 //! The admin broadcast (SPEC §33.12): one push message to every registered
-//! phone, sent by the one shared paced sender. Nothing of a vehicle's
-//! notification path is used: no history record, no live fan-out, no mail.
+//! phone, sent by the one shared paced sender. There is no live fan-out and
+//! no mail. The caller stores the message with the cars it goes to.
 
 use std::collections::HashMap;
 use std::sync::atomic::
@@ -183,6 +183,17 @@ impl Drop for Running
     }
   }
 
+/// A broadcast that has started (SPEC §33.12).
+#[derive(Debug, Clone)]
+pub struct Started
+  {
+  pub phones: PhoneCounts,
+  pub progress: Progress,
+  /// Every car with a registration of a phone that is reached, each once.
+  /// The message is stored with these cars.
+  pub vehicles: Vec<String>,
+  }
+
 impl Default for Broadcasts
   {
   fn default() -> Self
@@ -256,6 +267,25 @@ pub fn phones_of(rows: &[PushRegistration], settings: &PushSettings) -> (PhoneCo
   (counts, phones)
   }
 
+/// The cars of the registrations whose channel can be reached, each once.
+fn vehicles_of(rows: &[PushRegistration], settings: &PushSettings) -> Vec<String>
+  {
+  let mut vehicles: Vec<String> = rows
+    .iter()
+    .filter(|row| match row.push_type.to_ascii_lowercase().as_str()
+      {
+      "apns" => settings.apns_on(),
+      "fcm" | "gcm" => settings.fcm_on(),
+      "expo" => true,
+      _ => false,
+      })
+    .map(|row| row.vehicle_id.clone())
+    .collect();
+  vehicles.sort_unstable();
+  vehicles.dedup();
+  vehicles
+  }
+
 /// The delivery for one phone (SPEC §33.12): the message names the phone's
 /// car, carries no notification id, and is shortened to the payload cap on
 /// every channel, as §33.2 shortens the Expo body. The unused-registration
@@ -279,8 +309,8 @@ pub(crate) fn delivery_of(kind: BroadcastKind, text: &str, phone: &Phone, sent: 
     key_type: phone.key_type.clone(),
     token: phone.token.clone(),
     sent,
-    // SPEC §33.12: a broadcast makes no notification, so the Expo message
-    // carries no notification id and no subtype.
+    // SPEC §33.12: one push can stand for the notifications of several
+    // cars, so the Expo message carries no notification id and no subtype.
     notification_id: String::new(),
     subtype: String::new(),
     channel: kind.channel().to_string(),
@@ -314,7 +344,7 @@ impl Push
   /// Start one broadcast (SPEC §33.12). It answers the state taken at the
   /// start; the message then runs in the background. One broadcast at a
   /// time, and none when no phone would be reached.
-  pub async fn broadcast_start(&self, kind: BroadcastKind, text: String, by: &str) -> Result<(PhoneCounts, Progress), BroadcastError>
+  pub async fn broadcast_start(&self, kind: BroadcastKind, text: String, by: &str) -> Result<Started, BroadcastError>
     {
     if self.broadcasts.running.swap(true, Ordering::AcqRel)
       {
@@ -348,7 +378,12 @@ impl Push
       push.run_broadcast(kind, text, phones, runner).await;
       drop(running);
       });
-    Ok((counts, progress))
+    Ok(Started
+      {
+      phones: counts,
+      progress,
+      vehicles: vehicles_of(&rows, &settings),
+      })
     }
 
   /// The runner: hand the phones to the paced sender and count each final

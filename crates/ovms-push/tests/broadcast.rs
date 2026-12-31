@@ -386,7 +386,7 @@ async fn broadcast_reaches_each_phone_once()
   // The other phone on another channel.
   register(&store, "CAR1", "app-d", "apns", "aabbccddeeff00112233445566778899", unix_ms()).await;
   let push = start_push(&core, &store, settings(Some(apns_config(&apns.url)), None, &expo.url, 0)).await;
-  let (phones, _) = push
+  let ovms_push::Started { phones, .. } = push
     .broadcast_start(BroadcastKind::Info, "check your car".to_string(), "admin")
     .await
     .expect("start");
@@ -439,12 +439,17 @@ async fn broadcast_skips_mail_disabled_and_inactive()
       })
     .await
     .expect("disable car3");
+  // The same phone on a second car: one push, and both cars are named. An
+  // iOS phone is not reached here, because APNs is not configured.
+  register(&store, "CAR2", "app-good", "expo", "ExponentPushToken[good]", unix_ms()).await;
+  register(&store, "CAR1", "app-ios", "apns", "aabbccddeeff", unix_ms()).await;
   let push = start_push(&core, &store, settings(None, None, &expo.url, 0)).await;
-  let (phones, _) = push
+  let ovms_push::Started { phones, vehicles, .. } = push
     .broadcast_start(BroadcastKind::Alert, "maintenance tonight".to_string(), "admin")
     .await
     .expect("start");
-  assert_eq!((phones.total, phones.expo, phones.not_configured), (1, 1, 0), "{phones:?}");
+  assert_eq!((phones.total, phones.expo, phones.not_configured), (1, 1, 1), "{phones:?}");
+  assert_eq!(vehicles, ["CAR1", "CAR2"], "the cars that list the message");
   let progress = wait_done(&push).await;
   assert_eq!((progress.sent, progress.failed), (1, 0), "{progress:?}");
   wait_hits(&expo, 1).await;
@@ -473,7 +478,7 @@ async fn limit_broadcast_pushes_per_minute()
   // 60 per minute: one send each second, so the broadcast of three phones
   // is still running while the alert goes out.
   let push = start_push(&core, &store, settings(Some(apns_config(&apns.url)), None, &expo.url, 60)).await;
-  let (_, _) = push
+  push
     .broadcast_start(BroadcastKind::Alert, "paced message".to_string(), "admin")
     .await
     .expect("start");
@@ -520,7 +525,7 @@ async fn broadcast_deletes_dead_tokens()
   let good = register(&store, "CAR1", "app-good", "expo", "ExponentPushToken[good]", unix_ms()).await;
   register(&store, "CAR2", "app-dead", "expo", "ExponentPushToken[dead]", unix_ms()).await;
   let push = start_push(&core, &store, settings(None, None, &expo.url, 0)).await;
-  let (phones, _) = push
+  let ovms_push::Started { phones, .. } = push
     .broadcast_start(BroadcastKind::Info, "hello phones".to_string(), "admin")
     .await
     .expect("start");
@@ -546,7 +551,7 @@ async fn broadcast_progress_counts()
   let push = start_push(&core, &store, settings(None, None, &expo.url, 0)).await;
   // Before the first broadcast of this process there is no `last`.
   assert!(push.broadcast_last().is_none());
-  let (phones, start) = push
+  let ovms_push::Started { phones, progress: start, .. } = push
     .broadcast_start(BroadcastKind::Alert, "progress check".to_string(), "boss")
     .await
     .expect("start");
