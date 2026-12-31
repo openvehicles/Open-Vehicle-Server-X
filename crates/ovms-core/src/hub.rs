@@ -50,6 +50,9 @@ struct Hub
   {
   presence: Presence,
   notes: VecDeque<Notification>,
+  /// SPEC §33.2: the counter behind the live form of the notification id.
+  /// It rises within the vehicle; a restart loses it with the hub's memory.
+  note_seq: u64,
   tx: broadcast::Sender<Event>,
   peers: HashMap<u64, AppPeer>,
   next_peer: u64,
@@ -552,6 +555,17 @@ impl Hubs
       }
     }
 
+  /// SPEC §33.2: the next live-form notification id of the vehicle, the
+  /// counter the live list shows. Called in `Core::notify` before the push
+  /// job is queued, so the push and the live row carry the same id.
+  pub fn next_note_id(&self, username: &str, vehicle: &str) -> String
+    {
+    let mut guard = self.inner.lock();
+    let hub = guard.entry(key(username, vehicle)).or_insert_with(Hub::new);
+    hub.note_seq += 1;
+    hub.note_seq.to_string()
+    }
+
   /// The notifications the hub kept, oldest first.
   pub fn notifications(&self, username: &str, vehicle: &str) -> Vec<Notification>
     {
@@ -635,6 +649,7 @@ impl Hubs
         {
         presence: hub.presence.clone(),
         notes: hub.notes,
+        note_seq: hub.note_seq,
         tx: hub.tx,
         peers: HashMap::new(),
         next_peer: hub.next_peer,
@@ -749,6 +764,7 @@ impl Hub
         mqtt: None,
         },
       notes: VecDeque::new(),
+      note_seq: 0,
       tx,
       peers: HashMap::new(),
       next_peer: 0,

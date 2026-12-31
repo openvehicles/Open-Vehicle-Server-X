@@ -20,6 +20,9 @@ use crate::token::Tokens;
 
 const BODY_CAP: usize = 64 * 1024;
 
+/// The cap of a receipts answer: up to 1000 rows, each with an error text.
+const RECEIPTS_CAP: usize = 1024 * 1024;
+
 /// One delivery, after the registration has been read.
 #[derive(Debug, Clone)]
 pub struct Delivery
@@ -34,6 +37,16 @@ pub struct Delivery
   pub key_type: String,
   pub token: String,
   pub sent: i64,
+  /// SPEC §33.2: the notification id, decided in the core. Empty for a hub
+  /// delivery, which has no notification.
+  pub notification_id: String,
+  /// SPEC §33.2: the notification subtype; empty when it has none.
+  pub subtype: String,
+  /// `alert`, `error` or `info`: the Expo priority and channel name.
+  pub channel: String,
+  /// SPEC §33.2: `channelId` is sent only for a registration whose `via`
+  /// is `http-v2` (SPEC §33.1).
+  pub via_http_v2: bool,
   }
 
 /// What a sender reports back to the worker.
@@ -56,11 +69,14 @@ pub struct Sender
   http: reqwest::Client,
   tokens: Tokens,
   mail: ovms_mail::Mailer,
+  /// SPEC §33.2: the ticket ids of the accepted Expo sends, for the one
+  /// receipt task.
+  receipts: std::sync::Arc<crate::receipt::Queue>,
   }
 
 impl Sender
   {
-  pub fn open(mail: ovms_mail::Mailer) -> Result<Self, String>
+  pub fn open(mail: ovms_mail::Mailer, receipts: std::sync::Arc<crate::receipt::Queue>) -> Result<Self, String>
     {
     // HTTP/2 for APNS (reqwest's `http2` feature). One client for every
     // channel, so connections are pooled and a stalled provider cannot
@@ -71,7 +87,7 @@ impl Sender
       .redirect(reqwest::redirect::Policy::none())
       .build()
       .map_err(|err| format!("push http client: {err}"))?;
-    Ok(Self { http, tokens: Tokens::new(), mail })
+    Ok(Self { http, tokens: Tokens::new(), mail, receipts })
     }
 
   pub fn clear_tokens(&self)
@@ -142,7 +158,7 @@ impl Sender
       Ok(response) =>
         {
         let status = response.status().as_u16();
-        let text = read_capped(response).await;
+        let text = read_capped(response, BODY_CAP).await;
         match crate::classify::apns(status, &text)
           {
           Class::Accepted =>
@@ -213,7 +229,7 @@ impl Sender
           // the retry re-authenticates instead of reusing it (review 3, S18).
           self.tokens.drop_fcm();
           }
-        let text = read_capped(response).await;
+        let text = read_capped(response, BODY_CAP).await;
         match crate::classify::fcm(status, &text)
           {
           Class::Accepted =>
@@ -248,7 +264,18 @@ impl Sender
       tracing::info!(target: "push", "expo skipped a token that is not a push token");
       return SendResult::Permanent;
       }
-    let body = payload::expo_message(&delivery.vehicle_id, &delivery.alert_type, &delivery.message, &delivery.token, delivery.sent);
+    let body = payload::expo_message(&payload::ExpoMessage
+      {
+      vehicle_id: &delivery.vehicle_id,
+      alert_type: &delivery.alert_type,
+      message: &delivery.message,
+      token: &delivery.token,
+      sent: delivery.sent,
+      id: &delivery.notification_id,
+      subtype: &delivery.subtype,
+      channel: &delivery.channel,
+      channel_id: delivery.via_http_v2,
+      });
     let bytes = serde_json::to_vec(&json_array(&body)).unwrap_or_default();
     let result = self
       .http
@@ -264,7 +291,7 @@ impl Sender
       Ok(response) =>
         {
         let status = response.status().as_u16();
-        let text = read_capped(response).await;
+        let text = read_capped(response, BODY_CAP).await;
         if !(200..300).contains(&status)
           {
           tracing::info!(target: "push", "expo failed status {status}");
@@ -277,6 +304,13 @@ impl Sender
           Class::Accepted =>
             {
             tracing::info!(target: "push", "expo accepted for {}", delivery.vehicle_id);
+            // SPEC §33.2: a ticket that Expo accepted carries an id; the
+            // one receipt task asks for its receipt later. A hub delivery
+            // has no registration, so it has no receipt check.
+            if let (Some(registration_id), Some(ticket)) = (delivery.registration_id, row.get("id").and_then(Value::as_str))
+              {
+              self.receipts.offer(crate::receipt::Ticket::new(ticket, registration_id, &delivery.token));
+              }
             SendResult::Accepted
             }
           Class::Permanent =>
@@ -315,6 +349,36 @@ impl Sender
         }
       }
     }
+
+  /// POST a JSON body and answer the parsed response, for the receipt
+  /// check. The read is capped like a send; a status outside 2xx or a body
+  /// that does not parse is an error (SPEC §11: a ticket error is
+  /// transient).
+  pub(crate) async fn post_json(&self, settings: &PushSettings, url: &str, body: &[u8]) -> Result<Value, ()>
+    {
+    let result = self
+      .http
+      .post(url)
+      .timeout(settings.send_timeout)
+      .header(CONTENT_TYPE, "application/json")
+      .header(http::header::CONTENT_LENGTH, body.len())
+      .body(body.to_vec())
+      .send()
+      .await;
+    match result
+      {
+      Ok(response) =>
+        {
+        if !(200..300).contains(&response.status().as_u16())
+          {
+          return Err(());
+          }
+        let text = read_capped(response, RECEIPTS_CAP).await;
+        serde_json::from_str(&text).map_err(|_| ())
+        }
+      Err(_) => Err(()),
+      }
+    }
   }
 
 fn json_array(value: &Value) -> Value
@@ -324,11 +388,11 @@ fn json_array(value: &Value) -> Value
 
 /// Read a provider body, capped. A body over the cap is treated as empty:
 /// classification then falls back to the status code.
-async fn read_capped(response: reqwest::Response) -> String
+async fn read_capped(response: reqwest::Response, cap: usize) -> String
   {
   match response.bytes().await
     {
-    Ok(bytes) if bytes.len() <= BODY_CAP => String::from_utf8(bytes.to_vec()).unwrap_or_default(),
+    Ok(bytes) if bytes.len() <= cap => String::from_utf8(bytes.to_vec()).unwrap_or_default(),
     _ => String::new(),
     }
   }

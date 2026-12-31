@@ -3384,6 +3384,7 @@ mod tests
         subtype: String::new(),
         text: "wake".to_string(),
         at: 0,
+        id: String::new(),
         },
       source: ovms_core::Source::Mp,
       }));

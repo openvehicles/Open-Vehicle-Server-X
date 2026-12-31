@@ -40,11 +40,14 @@ pub struct FcmConfig
   pub endpoint: String,
   }
 
-/// Where Expo accepts a push.
+/// Where Expo accepts a push and reads its receipts.
 #[derive(Clone)]
 pub struct ExpoConfig
   {
   pub endpoint: String,
+  /// `[push_expo] receipt_check_minutes` × 60 s (SPEC §33.2): the age at
+  /// which a ticket id is checked. `ZERO` is off.
+  pub receipt_check: std::time::Duration,
   }
 
 /// One resolved configuration. `ArcSwap` holds it, so a reload replaces it
@@ -63,13 +66,21 @@ pub struct PushSettings
   pub targets_per_delivery: usize,
   /// `limits.push_deliveries_per_minute`.
   pub deliveries_per_minute: u64,
+  /// How often the one receipt task wakes (SPEC §33.2). Production: 60 s;
+  /// a test points it at a short tick. Not a config key.
+  pub receipt_tick: std::time::Duration,
   }
 
 impl Default for ExpoConfig
   {
   fn default() -> Self
     {
-    Self { endpoint: "https://exp.host/--/api/v2/push/send".to_string() }
+    Self
+      {
+      endpoint: "https://exp.host/--/api/v2/push/send".to_string(),
+      // `[push_expo] receipt_check_minutes` default 15 (SPEC §33.2).
+      receipt_check: std::time::Duration::from_secs(15 * 60),
+      }
     }
   }
 

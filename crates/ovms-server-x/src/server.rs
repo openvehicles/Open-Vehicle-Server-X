@@ -1665,11 +1665,18 @@ fn push_settings(config: &Config) -> Result<ovms_push::PushSettings, String>
     {
     apns,
     fcm,
-    expo: ovms_push::ExpoConfig { endpoint: expo_endpoint },
+    // SPEC §33.2: `[push_expo] receipt_check_minutes` × 60 s; 0 is off.
+    expo: ovms_push::ExpoConfig
+      {
+      endpoint: expo_endpoint,
+      receipt_check: std::time::Duration::from_secs(config.push_expo.receipt_check_minutes.saturating_mul(60)),
+      },
     workers,
     send_timeout: timeout,
     targets_per_delivery: usize::try_from(config.limits.push_targets_per_delivery).unwrap_or(20).max(1),
     deliveries_per_minute: config.limits.push_deliveries_per_minute,
+    // How often the one receipt task wakes. Not a config key.
+    receipt_tick: std::time::Duration::from_secs(60),
     })
   }
 

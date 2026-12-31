@@ -78,32 +78,43 @@ pub fn prepare_notification(kind: NotifyKind, subtype: &str, text: &str, at: i64
     subtype: cut_chars(subtype, SUBTYPE_MAX),
     text: cut_chars(&text, TEXT_MAX),
     at,
+    // The id is decided in `Core::notify` before the push job is queued
+    // (SPEC §33.2); the module-publish path needs none.
+    id: String::new(),
     })
+  }
+
+/// Take the next record number of the per-process counter (Perl,
+/// `Push.pm:79-86`). SPEC §33.2: the number is taken before the push job is
+/// queued, because the history form of the notification id carries it.
+pub fn take_notification_record() -> u16
+  {
+  NOTIFY_RECORD.fetch_add(1, Ordering::Relaxed)
   }
 
 /// The `*-Log-Notification` record of a delivered notification (SPEC §7.5,
 /// §26.14), or `None` when writing is off: no history backend, or
 /// `notification_days` at 0. The lifetime is `notification_days` × 86400
 /// seconds, clamped by `max_lifetime_days` like any record. The record
-/// number comes from the per-process counter, taken only when a record is
-/// built, so a notification that is not stored does not spend one. The
-/// subtype is stored beside the data (SPEC §33.7), null when it is empty
+/// number was taken before the push job was queued (SPEC §33.2) and is
+/// passed in; a caller that skipped it passes 0, and none of those
+/// notifications are stored. The subtype is stored beside the data (SPEC
+/// §33.7), null when it is empty
 /// or is `-`; `data` keeps the `<letter>,<text>` form, so the v1 history
 /// API and the MP `H` output see no change.
-pub fn notification_record(vehicle_id: &str, note: &Notification, notification_days: u32, max_lifetime_days: u32, history_on: bool) -> Option<NewHistory>
+pub fn notification_record(vehicle_id: &str, note: &Notification, record_number: u16, notification_days: u32, max_lifetime_days: u32, history_on: bool) -> Option<NewHistory>
   {
   if !history_on || notification_days == 0
     {
     return None;
     }
   let lifetime = clamp_history_lifetime_days(max_lifetime_days, i64::from(notification_days).saturating_mul(86_400));
-  let number = i64::from(NOTIFY_RECORD.fetch_add(1, Ordering::Relaxed));
   let subtype = if note.subtype.is_empty() || note.subtype == "-" { None } else { Some(note.subtype.clone()) };
   Some(NewHistory
     {
     vehicle_id: vehicle_id.to_string(),
     record_type: LOG_NOTIFICATION.to_string(),
-    record_number: number,
+    record_number: i64::from(record_number),
     timestamp: note.at,
     lifetime,
     expires_at: note.at.saturating_add(lifetime.saturating_mul(1000)),
@@ -252,9 +263,11 @@ mod tests
       subtype: "door".to_string(),
       text: "open".to_string(),
       at: 1_700_000_000_000,
+      id: "1700000000-7".to_string(),
       };
-    let stored = notification_record("DEMO", &note, 30, 365, true).expect("stored");
+    let stored = notification_record("DEMO", &note, 7, 30, 365, true).expect("stored");
     assert_eq!(stored.record_type, LOG_NOTIFICATION);
+    assert_eq!(stored.record_number, 7, "the number is the one the id was built from");
     assert_eq!(stored.lifetime, 30 * 86_400);
     assert_eq!(stored.expires_at, note.at + 30 * 86_400 * 1000);
     assert_eq!(stored.data, "A,open");
@@ -264,14 +277,14 @@ mod tests
       subtype: String::new(),
       ..note.clone()
       };
-    assert!(notification_record("DEMO", &bare, 30, 365, true).expect("stored").subtype.is_none(), "an empty subtype stores null");
+    assert!(notification_record("DEMO", &bare, 7, 30, 365, true).expect("stored").subtype.is_none(), "an empty subtype stores null");
     let dash = Notification
       {
       subtype: "-".to_string(),
       ..note.clone()
       };
-    assert!(notification_record("DEMO", &dash, 30, 365, true).expect("stored").subtype.is_none(), "the `-` subtype stores null");
-    assert!(notification_record("DEMO", &note, 0, 365, true).is_none(), "0 writes nothing");
-    assert!(notification_record("DEMO", &note, 30, 365, false).is_none(), "no backend writes nothing");
+    assert!(notification_record("DEMO", &dash, 7, 30, 365, true).expect("stored").subtype.is_none(), "the `-` subtype stores null");
+    assert!(notification_record("DEMO", &note, 7, 0, 365, true).is_none(), "0 writes nothing");
+    assert!(notification_record("DEMO", &note, 7, 30, 365, false).is_none(), "no backend writes nothing");
     }
   }

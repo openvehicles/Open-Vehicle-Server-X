@@ -97,24 +97,96 @@ fn civil_from_days(days: i64) -> (i64, u32, u32)
   (year, m as u32, d as u32)
   }
 
-/// Prototype `push.rs:1265`.
-pub fn expo_message(vehicle_id: &str, alert_type: &str, message: &str, token: &str, sent: i64) -> Value
+/// The largest serialised Expo message: 4096 bytes minus a reserve of 256
+/// bytes (SPEC §33.2).
+pub const EXPO_BYTES_MAX: usize = 4096 - 256;
+
+/// The ellipsis a shortened `body` ends in (SPEC §33.2).
+const ELLIPSIS: char = '\u{2026}';
+
+/// What an Expo message carries (SPEC §33.2). The kept members are for
+/// older OVMS-X builds.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpoMessage<'a>
   {
-  json!(
+  pub vehicle_id: &'a str,
+  pub alert_type: &'a str,
+  pub message: &'a str,
+  pub token: &'a str,
+  pub sent: i64,
+  /// The notification id (SPEC §33.2). Empty for a hub delivery, which has
+  /// no notification.
+  pub id: &'a str,
+  /// The notification subtype; empty when it has none.
+  pub subtype: &'a str,
+  /// `alert`, `error` or `info`: the priority and interruption level follow
+  /// it (SPEC §33.2).
+  pub channel: &'a str,
+  /// `true` only for a registration whose `via` is `http-v2` (SPEC §33.1);
+  /// it decides the `channelId` member, because Android hides a
+  /// notification for a channel the app has not created.
+  pub channel_id: bool,
+  }
+
+/// Prototype `push.rs:1265`, with the members of SPEC §33.2. When the
+/// serialised message is longer than [`EXPO_BYTES_MAX`], `message` is
+/// shortened at a character boundary and ends in the ellipsis; the app
+/// reads the full text from the server. The rule is not applied to the
+/// other channels (SPEC §33.2).
+pub fn expo_message(input: &ExpoMessage) -> Value
+  {
+  let fits = |value: &Value| serde_json::to_vec(value).map_or(0, |bytes| bytes.len()) <= EXPO_BYTES_MAX;
+  let whole = expo_value(input, input.message);
+  if fits(&whole)
     {
-    "to": token,
-    "title": format!("Open Vehicles {vehicle_id}"),
-    "body": message,
+    return whole;
+    }
+  // The JSON escaping makes the size of a character vary, so the longest
+  // prefix that fits is searched for on the built message.
+  let cuts: Vec<usize> = input.message.char_indices().map(|(at, _)| at).collect();
+  let shortened = |cut: usize| expo_value(input, &format!("{}{ELLIPSIS}", &input.message[..cut]));
+  let fitting = cuts.partition_point(|cut| fits(&shortened(*cut)));
+  shortened(cuts.get(fitting.saturating_sub(1)).copied().unwrap_or(0))
+  }
+
+fn expo_value(input: &ExpoMessage, body: &str) -> Value
+  {
+  let mut message = json!(
+    {
+    "to": input.token,
+    "title": format!("Open Vehicles {}", input.vehicle_id),
+    "body": body,
     "sound": "default",
-    "badge": 0,
+    // SPEC §33.2: `high` for `alert` and `error`, `normal` for `info`.
+    "priority": if input.channel == "info" { "normal" } else { "high" },
     "data":
       {
-      "vehicleid": vehicle_id,
-      "alerttype": alert_type,
-      "sent": sent,
+      "vehicleid": input.vehicle_id,
+      "alerttype": input.alert_type,
+      "sent": input.sent,
+      // SPEC §33.2: the message version the OVMS-X app reads.
+      "v": 1,
       }
+    });
+  if input.channel == "alert"
+    {
+    // SPEC §33.2: `time-sensitive` for `alert` only. The app must hold the
+    // matching entitlement.
+    message["interruptionLevel"] = json!("time-sensitive");
     }
-  )
+  if input.channel_id
+    {
+    message["channelId"] = json!(input.channel);
+    }
+  if !input.id.is_empty()
+    {
+    message["data"]["id"] = json!(input.id);
+    }
+  if !input.subtype.is_empty()
+    {
+    message["data"]["subtype"] = json!(input.subtype);
+    }
+  message
   }
 
 /// Prototype `push.rs:1290`.

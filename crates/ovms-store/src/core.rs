@@ -2051,9 +2051,22 @@ impl CoreStore
   /// Removes one push registration; `NotFound` when it is already gone.
   pub async fn delete_push(&self, id: i64) -> Result<(), StoreError>
     {
+    self.delete_push_row(id, None).await
+    }
+
+  /// Removes a registration only while it still has `token`: a provider
+  /// called that token dead, and the phone can have a new one by now
+  /// (SPEC §33.2). `NotFound` when the row is gone or has another token.
+  pub async fn delete_push_token(&self, id: i64, token: &str) -> Result<(), StoreError>
+    {
+    self.delete_push_row(id, Some(token)).await
+    }
+
+  async fn delete_push_row(&self, id: i64, token: Option<&str>) -> Result<(), StoreError>
+    {
     on_pool!(&self.db, pool,
       {
-      let result = sqlx::query("DELETE FROM push_registrations WHERE id = ?").bind(id).execute(pool).await.map_err(map_db)?;
+      let result = sqlx::query("DELETE FROM push_registrations WHERE id = ? AND (? IS NULL OR token = ?)").bind(id).bind(token).bind(token).execute(pool).await.map_err(map_db)?;
       if result.rows_affected() == 0
         {
         Err(StoreError::NotFound)

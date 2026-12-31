@@ -88,7 +88,7 @@ enum Job
 #[derive(Clone)]
 struct Work
   {
-  delivery: Delivery,
+  delivery: Box<Delivery>,
   tries: u32,
   }
 
@@ -138,7 +138,8 @@ impl Push
   /// both close.
   pub fn start(store: CoreStore, mail: ovms_mail::Mailer, settings: PushSettings, inbox: mpsc::Receiver<PushJob>) -> Result<Self, String>
     {
-    let sender = Arc::new(Sender::open(mail)?);
+    let receipts = Arc::new(crate::receipt::Queue::new());
+    let sender = Arc::new(Sender::open(mail, receipts.clone())?);
     let workers = settings.workers.max(1);
     let settings = Arc::new(ArcSwap::from_pointee(settings));
     let (tx, rx) = mpsc::channel(WORK_CAP);
@@ -158,6 +159,8 @@ impl Push
       usage: Arc::new(Mutex::new(HashMap::new())),
       };
     spawn_workers(workers, rx, push.clone());
+    // SPEC §33.2: the one receipt task, with one timer.
+    crate::receipt::spawn(store.clone(), push.clone(), receipts);
     spawn_fanout(store, inbox, push.clone());
     Ok(push)
     }
@@ -175,11 +178,17 @@ impl Push
     self.settings.load().as_ref().clone()
     }
 
+  /// The sender, for the receipt task's HTTP calls.
+  pub(crate) fn sender(&self) -> &Sender
+    {
+    &self.sender
+    }
+
   /// Submit one delivery (the hub, or a test). `false` when the queue is
   /// full: the delivery was refused, counted, and logged once per burst.
   pub fn submit(&self, delivery: Delivery) -> bool
     {
-    self.enqueue(Work { delivery, tries: 0 })
+    self.enqueue(Work { delivery: Box::new(delivery), tries: 0 })
     }
 
   /// Submit a delivery that came from a vehicle's own fan-out. The
@@ -396,6 +405,16 @@ impl Push
       }
     }
 
+  /// SPEC §33.2: a receipt error other than `DeviceNotRegistered` is a
+  /// short reason class in the registration's `last_error`. It joins the
+  /// batched usage write, so a pending attempt row keeps its time.
+  pub(crate) fn note_receipt_error(&self, id: i64, error: String)
+    {
+    let mut usage = self.usage.lock();
+    let entry = usage.entry(id).or_insert_with(|| (ovms_store::unix_ms(), None));
+    entry.1 = Some(error);
+    }
+
   /// SPEC §11 (decision 19): one delivery attempt, success or failure,
   /// marks the registration's usage row. The writer task flushes the rows
   /// with the persisted vehicle state (SPEC §7.6), so a crash loses at most
@@ -516,6 +535,15 @@ async fn fan_out(store: &CoreStore, push: &Push, job: PushJob)
     NotifyKind::Error => "E",
     NotifyKind::Alert => "A",
     };
+  // SPEC §33.2: the Expo channel name and the notification id travel with
+  // the delivery; `channelId` only for a registration made over HTTP v2
+  // (SPEC §33.1).
+  let channel = match job.notification.kind
+    {
+    NotifyKind::Info => "info",
+    NotifyKind::Error => "error",
+    NotifyKind::Alert => "alert",
+    };
   for row in rows
     {
     if !row.active
@@ -545,6 +573,10 @@ async fn fan_out(store: &CoreStore, push: &Push, job: PushJob)
       key_type: row.key_type,
       token: row.token,
       sent,
+      notification_id: job.notification.id.clone(),
+      subtype: job.notification.subtype.clone(),
+      channel: channel.to_string(),
+      via_http_v2: row.via.as_deref() == Some("http-v2"),
       };
     if delivery.push_type == "mail" && !push.admit_mail(&delivery.token)
       {

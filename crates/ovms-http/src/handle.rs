@@ -3074,20 +3074,21 @@ async fn vehicle_notes(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result
   let mut rows = Vec::new();
   for (index, note) in notes
     {
-    rows.push((format!("{:020}-{:04}", i64::MAX - note.at, index), memory_note(index, &note)));
+    rows.push((format!("{:020}-{:04}", i64::MAX - note.at, index), memory_note(&note)));
     }
   let mut answer = page(ctx, rows, params)?;
   answer.body["persisted"] = json!(false);
   Ok(answer)
   }
 
-/// One in-memory notification, in the list shape. Its id is a counter that
-/// increases within the vehicle (contract `Notification.id`).
-fn memory_note(index: usize, note: &ovms_core::Notification) -> Value
+/// One in-memory notification, in the list shape. Its id is the one the
+/// core decided, the counter that increases within the vehicle (contract
+/// `Notification.id`, SPEC §33.2).
+fn memory_note(note: &ovms_core::Notification) -> Value
   {
   json!(
     {
-    "id": (index + 1).to_string(),
+    "id": note.id,
     "type": note.kind.as_str(),
     "subtype": note.subtype,
     "text": note.text,
@@ -4158,17 +4159,15 @@ async fn vehicle_notify_send(ctx: &Ctx<'_>, caller: &Caller, params: &Value, bod
   // SPEC §14: `notification_sends_per_minute_per_vehicle`. The cap lives in
   // `Kernel::notify`, shared with the MP and MQTT uplinks (review 4, F5).
   let at = unix_ms();
-  let kept = match ctx.services.kernel.notify(&cached.vehicle_id, kind, subtype, text, at, Source::Server)
+  // SPEC §33.2: the answer carries the id the core decided, the same one
+  // the live row, the stored row and the push show.
+  let id = match ctx.services.kernel.notify(&cached.vehicle_id, kind, subtype, text, at, Source::Server)
     {
-    Ok(kept) => kept,
+    Ok(Some(id)) => id,
+    Ok(None) => return Err(validation("/text", "The message was dropped.")),
     Err(CoreError::Limit(_)) => return Err(too_many("rate_limited", "Too many notifications for this vehicle.", 60)),
     Err(err) => return Err(core_problem(err)),
     };
-  if !kept
-    {
-    return Err(validation("/text", "The message was dropped."));
-    }
-  let id = at.to_string();
   Ok(created(format!("/api/v2/vehicles/{}/notifications", cached.vehicle_id), json!(
     {
     "id": id,

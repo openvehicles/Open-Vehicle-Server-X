@@ -349,6 +349,7 @@ Notification text is limited to 4000 characters (`vehicle.notify.send`).
 **History.** Notifications are not only in memory (owner, 2026-12-20; section 26.14 has the rules).
 
 - With `[history] backend` other than `none` and `[history] notification_days` above 0, every notification that is delivered is also written to the history store as a record of type `*-Log-Notification`. The data is `<letter>,<text>`, with `A` for alert, `I` for info and `E` for error. The record number is a per-process counter from 0 to 65535 (Perl, `Push.pm:79-86`).
+- The id of the notification (`<unix seconds>-<record number>`) is decided before the push job is queued, and the push carries it (section 33.2).
 - The write follows the drop and the expansion above, so a notification dropped by the `DMC:` rule is not stored. Perl stored it, because its write ran before the drop (decision O2 of section 29).
 - The subtype is stored in its own column, not in `data` (section 33.7).
 - `vehicle.notifications.list` reads these records (section 8.4).
@@ -1103,6 +1104,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - **Owner change.** Changing a vehicle's owner deletes the push registrations of every user who is not the new owner (section 9.1, SEC0-6; confirmed by the owner 2026-12-18).
   - **Mail rate.** A confirmation mail is account mail: it uses the account queue and counts in `mail.max_per_minute` and in the 20 per recipient per minute, like a password reset. It is never evicted by notification mail.
   - **Import.** `import-perl` imports email targets as verified (`verified: true`): they were in use in Perl, and a mail to every owner at cut-over would be noise (section 18). Targets that an app or the `p` command registers with another type have no `verified` member.
+- **Expo message and receipts.** The Expo message has the notification id, the subtype, a priority and, for a registration made over HTTP v2, an Android channel. The server reads the Expo receipts and deletes a registration that Expo reports as `DeviceNotRegistered` (section 33.2).
 - **Delivery** runs off the hot path: a bounded queue of 10,000 messages, 8 workers, and a 15 s timeout per send.
 - **Live delivery is not yet proven.** The APNS and FCM senders are implemented against the documented APIs, but they have not been tried against Apple or Google. The owner deferred live push in stage 4.
 - **Mail.** Outgoing mail has a global rate, `mail.max_per_minute` (default 60), on top of the 20 per recipient per minute. The outbox is two bounded queues of 256 jobs each: account mail (password reset, email verification, confirmation of an email notification target) and notification mail. A notification mail never evicts an account mail; a full queue drops its own oldest job. Account mail is sent first. A third class, **bulk mail** (category mail and the digest, section 26.14), has its own queue of `[limits] bulk_mail_queue` jobs (default 20000) and its own send rate, `[limits] bulk_mails_per_minute` (default 60). It does not use the 256-job queues and takes no slot of `mail.max_per_minute`, so bulk mail never evicts or delays an alert, a ticket mail or an account mail (section 31, N4). The 20 per recipient per minute still applies to it. A full bulk queue drops its own oldest job and counts it. The plain-text part of a mail is sent as `8bit` when every line is at most 998 octets, and as `quoted-printable` otherwise. Links are never split across lines.
@@ -1149,6 +1151,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - `sink_dir` defaults to `<server.data_dir>/mail-sink`.
 - `[push_apns]`: `key_file`, `key_id`, `team_id`, `bundle_id`
 - `[push_fcm]`: `credentials_file`
+- `[push_expo]`: `receipt_check_minutes` (default 15; `0` = no receipt check; hot-reloads; section 33.2)
 - `[push_remote]`: `allowed_users`, `hub_url`, `username`, `key_file`
 - `[limits]`: the key names in the sample and in section 14. The keys of the grant, forum, ticket and attachment rules, with their defaults:
   - `grants_per_hour` 20, `grants_per_vehicle` 10, `grant_max_days` 30 (section 8.4);
@@ -2786,7 +2789,40 @@ An app that speaks only HTTP v2 registers its Expo push token with `vehicle.push
 
 ### 33.2 Expo delivery
 
-To be written.
+The Expo message carries what the OVMS-X app needs: the notification id, the subtype, the priority and the Android channel. The server also reads the Expo receipts, so that a dead token is removed.
+
+**One notification id.** The id is decided once, in the core, before the push job is queued, and it travels inside the notification.
+
+- When the notification will be stored (a history backend, and `[history] notification_days` above 0), the id has the history form `<unix seconds>-<record number>` (section 7.3). The record number is taken before the push job is queued.
+- Otherwise it has the counter form of the live list (the contract text of `Notification.id`).
+- The live `add` row, the stored row of `vehicle.notifications.list` and the push show the same id.
+
+**Expo message.** For an Expo registration the message keeps `to`, `title`, `body`, `sound` and the `data` members `vehicleid`, `alerttype` and `sent`, because older OVMS-X builds read them. The changes:
+
+| Member | Rule |
+|:--|:--|
+| `data` member `id` | The notification id above |
+| `data` member `subtype` | The subtype, only when it is not empty |
+| `data` member `v` | The number 1 |
+| `badge` | Omitted. A value of 0 clears the app's own count |
+| `priority` | `high` for `alert` and `error`, `normal` for `info` |
+| `interruptionLevel` | `time-sensitive` for `alert` only. The app must hold the matching entitlement |
+| `channelId` | `alert`, `error` or `info`, only when the registration's `via` is `http-v2` (section 33.1). An MP or MQTT registration gets none, because Android hides a notification for a channel that the app has not created |
+
+**Size.** The whole serialised message is at most 4096 bytes minus a reserve of 256 bytes, that is 3840 bytes. When it is longer, `body` is shortened at a character boundary and ends in the ellipsis `…`. The app reads the full text from the server. The same rule is not applied to the other channels by this item.
+
+**Receipts.** A ticket that Expo accepts carries an id. The server keeps the ids and asks Expo for the receipts later.
+
+- `[push_expo] receipt_check_minutes` (default 15; `0` = off; hot-reloads) is the age at which a ticket id is checked. The server reads receipts with `getReceipts`, in batches of at most 1000 ids.
+- A receipt with `DeviceNotRegistered` deletes the registration, but only when its token is still the token that was sent. Any other receipt error is written to the registration's `last_error` as a short reason class, never a token or a response body.
+- A receipt that Expo does not have yet is asked for once more at the next check, then dropped.
+- The queue of ticket ids is in memory, bounded at 10,000 ids; the oldest id is dropped when it is full. A restart loses only a clean-up.
+- Ticket errors keep the rules of section 11. A delivery through the push hub (section 8.5) has no registration, so it has no receipt check.
+- There is no setting for an Expo access token. Enhanced push security stays off in the Expo project, because a self-hosted server could not send without the secret of Open Vehicles.
+
+**Push hub.** The `queued` status of a hub result is final (section 8.5). The contract text of `PushDeliverResultRow` said that the hub holds the message for a later receipt check. That text was wrong and is corrected.
+
+**Not yet proven.** Section 11 says that APNs and FCM have not been tried against Apple or Google. Expo uses its own credentials for both, so the OVMS-X app does not depend on them.
 
 ### 33.3 Sign-in for the app through the browser
 

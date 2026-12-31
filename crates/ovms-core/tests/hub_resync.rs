@@ -36,6 +36,7 @@ fn note(text: &str) -> Notification
     subtype: "v2.alert".to_string(),
     text: text.to_string(),
     at: 1,
+    id: String::new(),
     }
   }
 

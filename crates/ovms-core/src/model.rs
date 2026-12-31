@@ -223,6 +223,12 @@ pub struct Notification
   pub subtype: String,
   pub text: String,
   pub at: i64,
+  /// SPEC §33.2: the notification id, decided once in the core before the
+  /// push job is queued. It has the history form `<unix seconds>-<record
+  /// number>` when the notification will be stored, else the counter form
+  /// the live list uses. The live row, the stored row and the push carry
+  /// the same id.
+  pub id: String,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

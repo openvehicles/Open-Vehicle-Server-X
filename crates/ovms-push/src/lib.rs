@@ -14,6 +14,7 @@ mod classify;
 mod confirm;
 mod payload;
 mod queue;
+mod receipt;
 mod send;
 mod settings;
 mod token;
@@ -23,6 +24,8 @@ pub use payload::
   apns_payload,
   collapse_key,
   expo_message,
+  ExpoMessage,
+  EXPO_BYTES_MAX,
   fcm_payload,
   mail_subject,
   masked_value,
@@ -116,6 +119,12 @@ pub fn accept(push: &Push, settings: &PushSettings, vehicle_id: &str, alert_type
       key_type: target.key_type.clone(),
       token: target.token.clone(),
       sent,
+      // SPEC §33.2: a hub delivery has no notification, so it carries no
+      // id, no subtype and no channel, and it gets no receipt check.
+      notification_id: String::new(),
+      subtype: String::new(),
+      channel: channel_of(alert_type).to_string(),
+      via_http_v2: false,
       };
     if push.submit(delivery)
       {
@@ -139,6 +148,18 @@ fn row(target: &HubTarget, status: &'static str, reason: &'static str) -> HubRow
     token: target.token.clone(),
     status,
     reason,
+    }
+  }
+
+/// The Expo channel name of a hub delivery, from the `A`, `E` or `I`
+/// letter (SPEC §33.2).
+fn channel_of(alert_type: &str) -> &'static str
+  {
+  match alert_type
+    {
+    "E" => "error",
+    "I" => "info",
+    _ => "alert",
     }
   }
 

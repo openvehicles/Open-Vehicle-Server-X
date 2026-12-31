@@ -313,6 +313,13 @@ bundle_id = "com.openvehicles.ovms"
 # FCM HTTP v1 service-account JSON. Empty leaves FCM unconfigured. Example: config/fcm.json. SPEC §11, §12. Hot-reloads.
 credentials_file = ""
 
+[push_expo]
+
+# Minutes after which the ticket id of an accepted Expo send is checked, in
+# batches of at most 1000, against the Expo receipts. A receipt that names a
+# dead token deletes the registration. 0 = no receipt check. SPEC §33.2. Default 15. Hot-reloads.
+receipt_check_minutes = 15
+
 [push_remote]
 
 # Usernames allowed to call POST /api/v2/push/deliver. Empty means no hub account. SPEC §8.5. Hot-reloads (SPEC §12).

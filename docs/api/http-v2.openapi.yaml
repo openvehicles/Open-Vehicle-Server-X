@@ -8925,7 +8925,7 @@ components:
       properties:
         id:
           type: string
-          description: Notification ID, unique within a vehicle. With a history backend it is `<unix seconds>-<record number>` (SPEC §26.14), the key of the stored record. Without one it is a counter that increases within the vehicle, and the hub keeps only the last 50, so `next_cursor` of the list is `null`.
+          description: Notification ID, unique within a vehicle. With a history backend it is `<unix seconds>-<record number>` (SPEC §26.14), the key of the stored record. Without one it is a counter that increases within the vehicle, and the hub keeps only the last 50, so `next_cursor` of the list is `null`. The id is decided once, before the push is queued, so the live row, the stored row and the Expo push (`data` member `id`) show the same id (SPEC §33.2).
         type:
           type: string
           enum: [info, error, alert]
@@ -9444,7 +9444,7 @@ components:
           type: string
           enum: [queued, accepted, rejected, failed]
           description: |
-            `accepted`: the sender took the message. `queued`: the hub holds it for a later Expo receipt check; nothing more is reported for this call. `rejected`: the token is permanently undeliverable (the edge should delete it). `failed`: a sender problem; retry later.
+            `accepted`: the sender took the message. `queued`: the sender took the message for delivery. This is final: there is no later status, and the hub makes no Expo receipt check for it (SPEC §8.5, §33.2). `rejected`: the token is permanently undeliverable (the edge should delete it). `failed`: a sender problem; retry later.
         reason:
           type: string
           enum: ["", undeliverable, not_configured, unsupported, send_failed]

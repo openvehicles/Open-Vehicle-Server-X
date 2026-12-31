@@ -458,7 +458,7 @@ async fn notifications_list_survives_restart()
   {
   let lab = lab(true, false).await;
   let token = owner(&lab, "DEMO").await;
-  lab.core.notify("DEMO", NotifyKind::Info, "", "before", unix_ms(), Source::Mp).expect("delivered");
+  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "before", unix_ms(), Source::Mp).expect("delivered").is_some());
   let record = lab.core.take_history_inbox().expect("inbox").try_recv().expect("queued");
   lab.history.append(&record).await.expect("stored");
   let reopened = Core::open(lab.core.registry().store().clone(), lab.history.clone(), CoreLimits::default()).await.expect("reopen");
@@ -477,8 +477,8 @@ async fn notifications_list_backend_none_in_memory()
   let lab = lab(false, false).await;
   let token = owner(&lab, "DEMO").await;
   let now = unix_ms();
-  assert!(lab.core.notify("DEMO", NotifyKind::Info, "door", "first", now, Source::Mp).expect("one"));
-  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "", "second", now + 1_000, Source::Mp).expect("two"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Info, "door", "first", now, Source::Mp).expect("one").is_some());
+  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "", "second", now + 1_000, Source::Mp).expect("two").is_some());
   let hit = get(&lab.app, "/api/v2/vehicles/DEMO/notifications", &token).await;
   assert_eq!(hit.status, 200, "{}", hit.body);
   assert_eq!(hit.body["persisted"], json!(false));

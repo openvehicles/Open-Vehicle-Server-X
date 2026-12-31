@@ -740,7 +740,7 @@ async fn notification_reaches_the_subscriber_and_z_excludes_batch()
   lab.core.add_peer("Alice", "DEMO", Interface::Mp, PeerRole::Batch, "2.2.2.2", T0);
   assert_eq!(lab.core.app_peer_count("Alice", "DEMO"), 1);
   let mut sub = lab.core.subscribe("Alice", "DEMO");
-  assert!(lab.core.notify("DEMO", NotifyKind::Error, "", "RT,1,255", T0, Source::Mp).expect("note"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Error, "", "RT,1,255", T0, Source::Mp).expect("note").is_some());
   match sub.recv().await
     {
     Recv::Event(Event::Notification
@@ -750,7 +750,7 @@ async fn notification_reaches_the_subscriber_and_z_excludes_batch()
       }) => assert_eq!(note.text, "Vehicle Alert Code: RT/1 (000000ff)"),
     other => panic!("{other:?}"),
     }
-  assert!(!lab.core.notify("DEMO", NotifyKind::Error, "", "trace: DMC: x", T0, Source::Mp).expect("drop"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Error, "", "trace: DMC: x", T0, Source::Mp).expect("drop").is_none());
   }
 
 #[tokio::test]
@@ -760,7 +760,7 @@ async fn notify_ring_bounded()
   account(&lab).await;
   for n in 0..51
     {
-    assert!(lab.core.notify("DEMO", NotifyKind::Info, "n", &n.to_string(), T0 + n, Source::Mp).expect("note"));
+    assert!(lab.core.notify("DEMO", NotifyKind::Info, "n", &n.to_string(), T0 + n, Source::Mp).expect("note").is_some());
     }
   let notes = lab.core.hubs().notifications("Alice", "DEMO");
   assert_eq!(notes.len(), 50);
@@ -774,7 +774,7 @@ async fn notify_text_length_cap()
   let lab = lab(limits()).await;
   account(&lab).await;
   let long = "y".repeat(ovms_core::TEXT_MAX + 25);
-  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "door", &long, T0, Source::Mp).expect("note"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "door", &long, T0, Source::Mp).expect("note").is_some());
   let notes = lab.core.hubs().notifications("Alice", "DEMO");
   assert_eq!(notes.len(), 1);
   assert_eq!(notes[0].text.chars().count(), ovms_core::TEXT_MAX);
@@ -1100,7 +1100,7 @@ async fn notification_written_to_history()
   let lab = lab_history(limits(), true).await;
   account(&lab).await;
   let mut inbox = lab.core.take_history_inbox().expect("the writer is not running");
-  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "door", "open", T0, Source::Mp).expect("delivered"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "door", "open", T0, Source::Mp).expect("delivered").is_some());
   let record = inbox.try_recv().expect("queued without waiting");
   assert_eq!(record.record_type, ovms_core::LOG_NOTIFICATION);
   assert_eq!(record.data, "A,open");
@@ -1121,9 +1121,9 @@ async fn notification_dmc_error_not_stored()
   let lab = lab_history(limits(), true).await;
   account(&lab).await;
   let mut inbox = lab.core.take_history_inbox().expect("the writer is not running");
-  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "kept", T0, Source::Mp).expect("delivered"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "kept", T0, Source::Mp).expect("delivered").is_some());
   assert!(inbox.try_recv().is_ok(), "the normal path queues a record");
-  assert!(!lab.core.notify("DEMO", NotifyKind::Error, "", "boot: DMC: dropped", T0, Source::Mp).expect("dropped"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Error, "", "boot: DMC: dropped", T0, Source::Mp).expect("dropped").is_none());
   assert!(inbox.try_recv().is_err(), "a DMC drop stores nothing");
   assert!(lab.core.hubs().notifications("Alice", "DEMO").iter().all(|note| !note.text.contains("DMC")));
   }
@@ -1141,10 +1141,10 @@ async fn notification_record_number_wraps()
   account(&lab).await;
   let mut inbox = lab.core.take_history_inbox().expect("the writer is not running");
   ovms_core::notification_record_set(65_535);
-  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "last", T0, Source::Mp).expect("delivered"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "last", T0, Source::Mp).expect("delivered").is_some());
   let last = inbox.try_recv().expect("queued");
   assert_eq!(last.record_number, 65_535, "the counter reaches 65535");
-  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "wrapped", T0, Source::Mp).expect("delivered"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Info, "", "wrapped", T0, Source::Mp).expect("delivered").is_some());
   let wrapped = inbox.try_recv().expect("queued");
   assert_eq!(wrapped.record_number, 0, "65535 wraps to 0");
   }
@@ -1158,14 +1158,14 @@ async fn limit_notification_days()
   let lab = lab_history(limits(), true).await;
   account(&lab).await;
   let mut inbox = lab.core.take_history_inbox().expect("the writer is not running");
-  assert!(lab.core.notify("DEMO", NotifyKind::Error, "", "fault", T0, Source::Mp).expect("delivered"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Error, "", "fault", T0, Source::Mp).expect("delivered").is_some());
   let record = inbox.try_recv().expect("the normal path queues a record");
   assert_eq!(record.lifetime, 30 * 86_400);
   assert_eq!(record.data, "E,fault");
   let mut off = lab.core.limits();
   off.notification_days = 0;
   lab.core.set_limits(off);
-  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "", "still live", T0, Source::Mp).expect("delivered"));
+  assert!(lab.core.notify("DEMO", NotifyKind::Alert, "", "still live", T0, Source::Mp).expect("delivered").is_some());
   assert!(inbox.try_recv().is_err(), "0 writes nothing");
   let notes = lab.core.hubs().notifications("Alice", "DEMO");
   assert!(notes.iter().any(|note| note.text == "still live"), "live delivery is unaffected: {notes:?}");

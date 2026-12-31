@@ -171,7 +171,7 @@ fn on_notify(inner: &Inner, client_id: &str, topic: &str, publish: &Publish, veh
     return drop_publish(inner, client_id, topic);
     };
   let kept = inner.kernel.notify(vehicle, note.kind, &note.subtype, &text, prepared.at, Source::Mqtt);
-  if !matches!(kept, Ok(true))
+  if !matches!(kept, Ok(Some(_)))
     {
     return drop_publish(inner, client_id, topic);
     }

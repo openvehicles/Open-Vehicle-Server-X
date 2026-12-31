@@ -62,6 +62,10 @@ pub struct Config
   pub push_fcm: PushFcm,
   #[serde(default)]
   pub push_remote: PushRemote,
+  /// SPEC §33.2: the Expo receipt check. Optional section; the key
+  /// defaults and hot-reloads.
+  #[serde(default)]
+  pub push_expo: PushExpo,
   #[serde(default)]
   pub limits: Limits,
   #[serde(default)]
@@ -560,6 +564,32 @@ pub struct PushRemote
   /// Test hook: the Expo push endpoint. Empty means `https://exp.host`.
   #[serde(default)]
   pub expo_endpoint: String,
+  }
+
+/// SPEC §33.2, §12: the Expo delivery settings. The section is optional
+/// and every key defaults; `receipt_check_minutes` hot-reloads with the
+/// whole push settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushExpo
+  {
+  /// SPEC §33.2: the age, in minutes, at which a ticket id of an accepted
+  /// Expo send is checked. `0` turns the receipt check off.
+  #[serde(default = "default_receipt_check_minutes")]
+  pub receipt_check_minutes: u64,
+  }
+
+impl Default for PushExpo
+  {
+  fn default() -> Self
+    {
+    Self { receipt_check_minutes: default_receipt_check_minutes() }
+    }
+  }
+
+fn default_receipt_check_minutes() -> u64
+  {
+  15
   }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3227,6 +3257,21 @@ fn appdata_limits_are_checked_at_config_load()
     let mut reloaded = parsed.clone();
     reloaded.limits.list_metrics_max = 9;
     reloaded.limits.metric_names_max = 33;
+    assert!(refused_keys(&parsed, &reloaded).is_empty(), "{:?}", refused_keys(&parsed, &reloaded));
+    }
+
+  /// SPEC §33.2, §12: `[push_expo] receipt_check_minutes` defaults to 15,
+  /// `0` turns the check off, and a reload that changes it is not refused
+  /// (the whole push settings are replaced on reload).
+  #[test]
+  fn push_expo_receipt_check_minutes_hot_reload()
+    {
+    let config = Config::default();
+    assert_eq!(config.push_expo.receipt_check_minutes, 15);
+    let parsed = Config::parse_with("[push_expo]\nreceipt_check_minutes = 0\n", false).unwrap();
+    assert_eq!(parsed.push_expo.receipt_check_minutes, 0);
+    let mut reloaded = parsed.clone();
+    reloaded.push_expo.receipt_check_minutes = 30;
     assert!(refused_keys(&parsed, &reloaded).is_empty(), "{:?}", refused_keys(&parsed, &reloaded));
     }
 

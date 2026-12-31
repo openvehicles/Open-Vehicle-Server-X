@@ -788,14 +788,20 @@ impl Core
   /// charged for `vehicle.notify.send` only, which is the `Source::Server`
   /// caller. The server's own alerts (the MP auth alerts) ride the same
   /// source and are one notification per vehicle state change.
-  pub fn notify(&self, vehicle: &str, kind: NotifyKind, subtype: &str, text: &str, at: i64, source: Source) -> Result<bool, CoreError>
+  /// Deliver one notification (SPEC §7.3, §7.5, §33.2). The id is decided
+  /// here, once, before the push job is queued: the history form
+  /// `<unix seconds>-<record number>` when the notification will be stored,
+  /// else the counter form the live list uses. The record number is taken
+  /// here too, for the same reason. Answers the id of the delivered
+  /// notification, `None` when the `DMC:` rule dropped it.
+  pub fn notify(&self, vehicle: &str, kind: NotifyKind, subtype: &str, text: &str, at: i64, source: Source) -> Result<Option<String>, CoreError>
     {
     let cached = self.inner.registry.vehicle(vehicle).ok_or(CoreError::NotFound)?;
     let vece = self.inner.vece.read().clone();
-    let Some(note) = prepare_notification(kind, subtype, text, at, &vece)
+    let Some(mut note) = prepare_notification(kind, subtype, text, at, &vece)
       else
       {
-      return Ok(false);
+      return Ok(None);
       };
     if source == Source::Server
       {
@@ -805,6 +811,23 @@ impl Core
         return Err(CoreError::Limit(crate::limits::LiveLimit::NotificationsPerVehicle));
         }
       }
+    // SPEC §33.2: the id, before the push job is queued. The record number
+    // is spent only when the notification will be stored, and the history
+    // write below reuses it, so the stored row and the push carry it too.
+    let limits = self.limits();
+    let record_number = if self.inner.history.enabled() && limits.notification_days > 0
+      {
+      Some(crate::notify::take_notification_record())
+      }
+    else
+      {
+      None
+      };
+    note.id = match record_number
+      {
+      Some(number) => format!("{}-{number}", note.at.div_euclid(1000)),
+      None => self.inner.hubs.next_note_id(&cached.owner_username, &cached.vehicle_id),
+      };
     let job = PushJob
       {
       username: cached.owner_username.clone(),
@@ -826,14 +849,19 @@ impl Core
     // expansion above, so a `DMC:` drop is never stored. It joins the `H`
     // write queue and never blocks this path: a full queue drops the row
     // and counts it, and the notification is still delivered.
-    self.record_notification(&cached.vehicle_id, &note);
+    if let Some(number) = record_number
+      {
+      self.record_notification(&cached.vehicle_id, &note, number, &limits);
+      }
+    let id = note.id.clone();
     self.apply(Change::Notification
       {
       username: cached.owner_username,
       vehicle: cached.vehicle_id,
       notification: note,
       source,
-      })
+      })?;
+    Ok(Some(id))
     }
 
   /// A vehicle posts a group message; the member tokens come back for delivery.
@@ -878,11 +906,13 @@ impl Core
   /// `*-Log-Notification` record through the bounded `H` queue. Nothing is
   /// written with `history.backend = "none"` or with `notification_days`
   /// at 0, both read at use time so a reload applies to the next
-  /// notification. The queue drop is counted like any other history drop.
-  fn record_notification(&self, vehicle_id: &str, note: &crate::model::Notification)
+  /// notification. The record number was taken before the push job was
+  /// queued (SPEC §33.2), with the same `limits`, so that a reload between
+  /// the two cannot give an id without a record.
+  /// The queue drop is counted like any other history drop.
+  fn record_notification(&self, vehicle_id: &str, note: &crate::model::Notification, record_number: u16, limits: &crate::limits::CoreLimits)
     {
-    let limits = self.limits();
-    let Some(record) = notification_record(vehicle_id, note, limits.notification_days, limits.history_max_lifetime_days, self.inner.history.enabled())
+    let Some(record) = notification_record(vehicle_id, note, record_number, limits.notification_days, limits.history_max_lifetime_days, true)
       else
       {
       return;
