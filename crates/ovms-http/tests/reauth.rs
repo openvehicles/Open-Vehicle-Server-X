@@ -598,15 +598,15 @@ async fn inline_current_password_is_throttled()
   let throttled = send_as(&app, "PUT", "/api/v2/me/password", json!({"current_password": "vera-pass-02", "new_password": "vera-pass-03"}), Some(&access), "203.0.113.11").await;
   assert_eq!(throttled.status, 429, "{}", throttled.body);
   assert_eq!(throttled.body["code"], "rate_limited");
-  // Another source is its own (account, source) pair and still works.
-  let elsewhere = send_as(&app, "PUT", "/api/v2/me/password", json!({"current_password": "vera-pass-02", "new_password": "vera-pass-03"}), Some(&access), "203.0.113.12").await;
-  assert_eq!(elsewhere.status, 200, "{}", elsewhere.body);
-  // The change replaced the token again; the fresh one continues.
-  let access = elsewhere.body["access_token"].as_str().expect("the fresh access token").to_string();
-  // The email change takes its inline proof through the same throttle.
+  // The email change takes its inline proof through the same throttle. It
+  // comes before the next password change: the first back-off is one second,
+  // and hashing takes longer than that on a slow machine.
   let change = send_as(&app, "PATCH", "/api/v2/me", json!({"email": "vera2@example.test", "current_password": "not-it"}), Some(&access), "203.0.113.11").await;
   assert_eq!(change.status, 429, "{}", change.body);
   assert_eq!(change.body["code"], "rate_limited");
+  // Another source is its own (account, source) pair and still works.
+  let elsewhere = send_as(&app, "PUT", "/api/v2/me/password", json!({"current_password": "vera-pass-02", "new_password": "vera-pass-03"}), Some(&access), "203.0.113.12").await;
+  assert_eq!(elsewhere.status, 200, "{}", elsewhere.body);
   let _ = auth;
   }
 

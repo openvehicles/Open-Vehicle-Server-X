@@ -211,7 +211,9 @@ mod purge
     config.limits.deleted_content_days = 30;
     lab.server.handle.set_config(config);
     let purged = lab.server.handle.sweep_deleted_content(unix_ms()).await;
-    assert_eq!(purged.posts, 1);
+    // The server runs the same pass by itself after its start. On a slow
+    // machine that one can come first, and this one then finds nothing.
+    assert!(purged.posts <= 1, "one post is due: {}", purged.posts);
     let emptied = discuss.post(post).await.expect("read").expect("tombstone");
     assert_eq!(emptied.body, "", "the body is gone after the enabled purge");
     assert!(emptied.deleted_at.is_some(), "the tombstone stays");
@@ -239,14 +241,25 @@ mod purge
     config.limits.deleted_content_days = 30;
     lab.server.handle.set_config(config);
     let purged = lab.server.handle.sweep_deleted_content(unix_ms()).await;
-    assert_eq!(purged.posts, 1, "only the 40-day-old tombstone is due");
-    assert_eq!(purged.files, vec![old_digest.clone()], "the old file lost its last attachment row");
+    // The server's own first pass can come before this one, so the result is
+    // checked, not which pass did it. That pass deletes the file after the row.
+    assert!(purged.posts <= 1, "only the 40-day-old tombstone is due: {}", purged.posts);
+    let emptied = discuss.post(old_post).await.expect("read").expect("tombstone");
+    assert_eq!(emptied.body, "", "the old post is purged");
+    assert!(discuss.post_attachments(old_post).await.expect("attachments").is_empty(), "the old file lost its last attachment row");
+    for _ in 0..500
+      {
+      if !path_of(&old_digest).exists()
+        {
+        break;
+        }
+      tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+      }
     assert!(!path_of(&old_digest).exists(), "the purged post's file is gone from disk");
     // The young tombstone keeps everything, file included.
     assert!(path_of(&fresh_digest).is_file(), "the fresh post's file stays");
     let fresh = discuss.post(fresh_post).await.expect("read").expect("tombstone");
     assert_eq!(fresh.body, "the edited reply\r\nstill café");
     assert_eq!(discuss.post_attachments(fresh_post).await.expect("attachments").len(), 1);
-    let _ = old_post;
     }
   }

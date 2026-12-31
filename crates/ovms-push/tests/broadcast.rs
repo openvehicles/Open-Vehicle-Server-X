@@ -685,11 +685,22 @@ async fn broadcast_cancelled_start_does_not_block_the_next()
   register(&store, "CAR1", "app-1", "expo", "ExponentPushToken[good]", unix_ms()).await;
   let push = start_push(&core, &store, settings(None, None, &expo.url, 0)).await;
   // One poll reaches the query of the phones, and then the start is dropped.
+  // With few processors the store can answer within that poll. That start was
+  // not cancelled, so the test tries again.
+  let mut cancelled = false;
+  for _ in 0..200
     {
     let mut start = Box::pin(push.broadcast_start(BroadcastKind::Info, "one".to_string(), "admin"));
-    let pending = std::future::poll_fn(|cx| std::task::Poll::Ready(start.as_mut().poll(cx).is_pending())).await;
-    assert!(pending, "the start waits for the store when it is dropped");
+    cancelled = std::future::poll_fn(|cx| std::task::Poll::Ready(start.as_mut().poll(cx).is_pending())).await;
+    if cancelled
+      {
+      break;
+      }
+    drop(start);
+    wait_done(&push).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
     }
+  assert!(cancelled, "the start waits for the store when it is dropped");
   push.broadcast_start(BroadcastKind::Info, "two".to_string(), "admin").await.expect("the next one starts");
   assert_eq!(wait_done(&push).await.sent, 1);
   }

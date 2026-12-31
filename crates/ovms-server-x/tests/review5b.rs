@@ -900,6 +900,16 @@ async fn unused_upload_swept_after_24h()
   assert!(path.exists(), "the file is on disk");
   lab.server.handle.sweep_unused_uploads(unix_ms()).await;
   assert!(store.attachment(row.id).await.expect("read").is_none(), "the unused row is swept");
+  // The server's own first sweep can have taken the row; it deletes the file
+  // after the row.
+  for _ in 0..500
+    {
+    if !path.exists()
+      {
+      break;
+      }
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
   assert!(!path.exists(), "the file is deleted when no row references it");
   lab.server.stop().await;
   }
