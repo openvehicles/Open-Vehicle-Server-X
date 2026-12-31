@@ -531,13 +531,15 @@ export function isPublicPlace(name: Place["name"]): boolean
 // when it is an app place, the vehicle list otherwise.
 export function placeAfterSignIn(asked: Place, mustChange: boolean): Place
   {
-  if (mustChange)
-    {
-    return { name: "password" };
-    }
+  // SPEC §33.3: the app sign-in address stays through the forced password
+  // change; the shell shows the password card in front of it.
   if (asked.name === "app-sign-in")
     {
     return asked;
+    }
+  if (mustChange)
+    {
+    return { name: "password" };
     }
   if (asked.name === "password" || isPublicPlace(asked.name) || asked.name === "site")
     {

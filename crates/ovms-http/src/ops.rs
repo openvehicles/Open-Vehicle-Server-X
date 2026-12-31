@@ -70,7 +70,7 @@ pub static OPERATIONS: &[Op] = &[
   op("auth.passkey.options", Method::POST, "/api/v2/auth/passkey/options", false, false, "write", Authn::Optional),
   op("auth.passkey.verify", Method::POST, "/api/v2/auth/passkey/verify", false, false, "write", Authn::None),
   // SPEC §33.3: browser sign-in for the app. REST only.
-  op("auth.app.authorize", Method::POST, "/api/v2/auth/app/authorize", false, false, "write", Authn::Required),
+  op("auth.app.authorize", Method::POST, "/api/v2/auth/app/authorize", false, false, "write", Authn::Optional),
   op("auth.app.token", Method::POST, "/api/v2/auth/app/token", false, false, "write", Authn::None),
   op("me.get", Method::GET, "/api/v2/me", true, true, "read", Authn::Required),
   op("me.update", Method::PATCH, "/api/v2/me", true, false, "write", Authn::Required),

@@ -4,24 +4,22 @@
 // Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
 
 // The browser sign-in page of the OVMS-X app (SPEC §33.3). A query the
-// server would refuse shows the invalid-request card and no buttons. A
-// signed-out visitor goes to the sign-in page with `return_to` set to
-// this page's path and query. A signed-in user sees the approval card.
+// server would refuse shows the invalid-request card and no buttons. The
+// shell shows a signed-out visitor the sign-in form at this same address,
+// with `AppCancel` under it. A signed-in user sees the approval card here.
 // Continue and Cancel call `auth.app.authorize`; the page then goes to
-// `redirect_to`
-// with `window.location.assign` (the address uses a custom scheme) and
-// also shows it as a link.
+// `redirect_to` with `window.location.assign` (the address uses a custom
+// scheme), and the approval card also shows it as a link.
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { appUrl, uiPathOf } from "../lib/base";
 import { ApiError, errorDetail, rest } from "../rpc";
 
 // The query the app put on this page (SPEC §33.3).
-function pageQuery(): { redirect: string; state: string; challenge: string }
+function pageQuery(query: string): { redirect: string; state: string; challenge: string }
   {
-  const params = new URLSearchParams(location.search);
+  const params = new URLSearchParams(query);
   return {
     redirect: params.get("redirect") ?? "",
     state: params.get("state") ?? "",
@@ -45,25 +43,79 @@ function queryValid(query: { redirect: string; state: string; challenge: string 
   return query.redirect !== "" && query.state.length >= 1 && query.state.length <= 512 && challengeOk;
   }
 
-// The path and query of this page, for `return_to` (SPEC §15, §33.3).
-function pageReturnTo(): string
+// Whether this query of the page is a request the server would accept.
+export function appRequestValid(query: string): boolean
   {
-  return uiPathOf(location.pathname) + location.search;
+  return queryValid(pageQuery(query));
   }
 
-// Send a signed-out visitor to the sign-in page with `return_to`.
-function goSignIn(): void
+// `auth.app.authorize`: the address the browser goes to. Throws a sentence
+// for the user.
+async function authorize(query: string, approve: boolean): Promise<string>
   {
-  const next = `${appUrl("/sign-in")}?return_to=${encodeURIComponent(pageReturnTo())}`;
-  history.replaceState(null, "", next);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  const { redirect, state, challenge } = pageQuery(query);
+  let answer;
+  try
+    {
+    answer = await rest("POST", "/api/v2/auth/app/authorize",
+      {
+      redirect,
+      state,
+      code_challenge: challenge,
+      approve,
+      });
+    }
+  catch (caught)
+    {
+    throw new Error(caught instanceof ApiError && caught.code === "app_redirect_invalid"
+      ? "This sign-in request is not valid."
+      : errorDetail(caught, "The sign-in request failed."));
+    }
+  const row = answer && typeof answer === "object" && !Array.isArray(answer) ? answer : {};
+  if (typeof row.redirect_to !== "string" || row.redirect_to === "")
+    {
+    throw new Error("The server did not return an address for the app.");
+    }
+  return row.redirect_to;
+  }
+
+// Cancel for a visitor who is not signed in: back to the app, which gets
+// `access_denied`. `query` is the app's request; the visitor can be on the
+// registration or reset page by now.
+export function AppCancel({ query }: { query: string })
+  {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function cancel()
+    {
+    setBusy(true);
+    setError(null);
+    try
+      {
+      window.location.assign(await authorize(query, false));
+      }
+    catch (caught)
+      {
+      setError(errorDetail(caught, "The sign-in request failed."));
+      }
+    finally
+      {
+      setBusy(false);
+      }
+    }
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <Button type="button" variant="ghost" disabled={busy} onClick={() => void cancel()}>Cancel</Button>
+      {error !== null ? <p role="alert" className="text-sm text-status-error">{error} Close this page to go back to the app.</p> : null}
+    </div>
+    );
   }
 
 // The approval card of SPEC §33.3.
-export function AppSignIn({ username, signedIn, onSignOut }: { username: string; signedIn: boolean; onSignOut: () => Promise<void> })
+export function AppSignIn({ username, onSignOut }: { username: string; onSignOut: () => Promise<void> })
   {
-  const [{ redirect, state, challenge }] = useState(pageQuery);
-  const valid = queryValid({ redirect, state, challenge });
+  const [query] = useState(() => location.search);
+  const valid = appRequestValid(query);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [returnTo, setReturnTo] = useState<string | null>(null);
@@ -79,15 +131,6 @@ export function AppSignIn({ username, signedIn, onSignOut }: { username: string;
       }
     }, [returnTo]);
 
-  useEffect(() =>
-    {
-    if (signedIn || !valid)
-      {
-      return;
-      }
-    goSignIn();
-    }, [signedIn, valid]);
-
   // Continue or Cancel: the server answers `redirect_to`. The click
   // handler assigns it, because the address uses a custom scheme.
   async function decide(approve: boolean)
@@ -96,30 +139,12 @@ export function AppSignIn({ username, signedIn, onSignOut }: { username: string;
     setError(null);
     try
       {
-      const answer = await rest("POST", "/api/v2/auth/app/authorize",
-        {
-        redirect,
-        state,
-        code_challenge: challenge,
-        approve,
-        });
-      const row = answer && typeof answer === "object" && !Array.isArray(answer) ? answer : {};
-      const target = typeof row.redirect_to === "string" ? row.redirect_to : "";
-      if (target === "")
-        {
-        setError("The server did not return an address for the app.");
-        return;
-        }
+      const target = await authorize(query, approve);
       setReturnTo(target);
       window.location.assign(target);
       }
     catch (caught)
       {
-      if (caught instanceof ApiError && caught.code === "app_redirect_invalid")
-        {
-        setError("This sign-in request is not valid.");
-        return;
-        }
       setError(errorDetail(caught, "The sign-in request failed."));
       }
     finally
@@ -128,19 +153,15 @@ export function AppSignIn({ username, signedIn, onSignOut }: { username: string;
       }
     }
 
-  // SPEC §33.3: sign the web session out and show the sign-in page again.
-  // The return path is read first: sign-out leaves this page.
+  // SPEC §33.3: sign the web session out. The shell comes back to this
+  // address, which then shows the sign-in form.
   async function anotherAccount()
     {
     setBusy(true);
     setError(null);
-    const back = pageReturnTo();
     try
       {
       await onSignOut();
-      const next = `${appUrl("/sign-in")}?return_to=${encodeURIComponent(back)}`;
-      history.replaceState(null, "", next);
-      window.dispatchEvent(new PopStateEvent("popstate"));
       }
     catch (caught)
       {
@@ -161,10 +182,6 @@ export function AppSignIn({ username, signedIn, onSignOut }: { username: string;
         This sign-in request is not valid. Go back to the app and try again.
       </p>
       );
-    }
-  if (!signedIn)
-    {
-    return <p role="status" className="p-6 text-muted-foreground">Loading…</p>;
     }
 
   return (

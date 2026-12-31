@@ -254,7 +254,7 @@ pub async fn invoke(ctx: &Ctx<'_>, principal: Option<&Caller>, operation_id: &st
     "auth.passkey.verify" => auth_passkey_verify(ctx, body).await,
     "auth.oidc.start" => auth_oidc_start(ctx, params).await,
     "auth.oidc.callback" => auth_oidc_callback(ctx, params).await,
-    "auth.app.authorize" => auth_app_authorize(ctx, need(principal)?, body).await,
+    "auth.app.authorize" => auth_app_authorize(ctx, principal, body).await,
     "auth.app.token" => auth_app_token(ctx, body).await,
     "me.passkeys.list" => me_passkeys_list(ctx, need(principal)?, params).await,
     "me.passkeys.create" => me_passkeys_create(ctx, need(principal)?, body).await,
@@ -1906,7 +1906,8 @@ async fn me_passkeys_delete(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> R
 
 /// `auth.app.authorize` (SPEC §33.3): the cookie session approves or
 /// refuses the app sign-in and answers the address the browser goes to.
-async fn auth_app_authorize(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Result<Answer, Problem>
+/// Without a credential it can only refuse: Cancel on the sign-in form.
+async fn auth_app_authorize(ctx: &Ctx<'_>, caller: Option<&Caller>, body: &Value) -> Result<Answer, Problem>
   {
   if !ctx.services.auth.app_sign_in_enabled()
     {
@@ -1914,15 +1915,10 @@ async fn auth_app_authorize(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Res
     }
   // SPEC §33.3: the cookie session only. A bearer JWT is `403`, as for
   // `support.*`. An API key is already refused by the interactive-only list.
-  if !caller.credential_id.starts_with("session:")
+  if caller.is_some_and(|caller| !caller.credential_id.starts_with("session:"))
     {
     return Err(forbidden("forbidden", "The credential cannot call this operation."));
     }
-  let Some(cookie) = ctx.cookie
-  else
-    {
-    return Err(unauthorized("unauthenticated", "Sign in is required.", false));
-    };
   let map = object(body, &["redirect", "state", "code_challenge", "approve"])?;
   let redirect = req_string(map, "redirect")?;
   if redirect.len() > 2048
@@ -1952,7 +1948,6 @@ async fn auth_app_authorize(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Res
     Some(_) => return Err(validation("/approve", "Expected a boolean.")),
     None => return Err(validation("/approve", "Required.")),
     };
-  let user = load_user(ctx, username_of(caller)?).await?;
   if !approve
     {
     return Ok(ok(json!(
@@ -1960,6 +1955,12 @@ async fn auth_app_authorize(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Res
       "redirect_to": app_redirect_to(redirect, &[("error", "access_denied"), ("state", state)]),
       })));
     }
+  let (Some(caller), Some(cookie)) = (caller, ctx.cookie)
+  else
+    {
+    return Err(unauthorized("unauthenticated", "Sign in is required.", false));
+    };
+  let user = load_user(ctx, username_of(caller)?).await?;
   let code = ctx.services.auth.issue_app_code(user.id, challenge, app_hash(cookie), caller.auth_time);
   Ok(ok(json!(
     {

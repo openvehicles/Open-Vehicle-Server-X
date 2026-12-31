@@ -630,12 +630,13 @@ paths:
 
         With `approve: true` the answer `redirect_to` is `<redirect>?code=<code>&state=<state>`. With `approve: false` no code is made and it is `<redirect>?error=access_denied&state=<state>`. When `redirect` already has a query, `&` replaces `?`. A `redirect` that is not exactly an entry of `[auth] app_redirects` answers `400` `app_redirect_invalid`; the server never redirects to it. A bad `state` (1 to 512 characters) or `code_challenge` (43 base64url characters, S256 only) answers `400` `validation`. With `[auth] app_redirects` empty the operation answers `404` `feature_disabled`.
 
-        The caller needs the session cookie: a bearer JWT is refused with `403` `forbidden`, as an API key is. The normal `Origin` check of a cookie request applies. Without a credential the answer is `401` `unauthenticated`. The code lives `[auth] app_code_seconds` (default 60) and is held in memory (SPEC §33.3).
+        `approve: true` needs the session cookie, and without a credential the answer is `401` `unauthenticated`. `approve: false` also works without a credential, for Cancel on the sign-in form; it gives nothing but the address with `access_denied`. A bearer JWT is refused with `403` `forbidden`, as an API key is. The normal `Origin` check of a cookie request applies. The code lives `[auth] app_code_seconds` (default 60) and is held in memory (SPEC §33.3).
 
-        **Who:** a signed-in user, acting on their own account. **API key permission:** none; an API key gets `403` `forbidden` (interactive credentials only). **Session cookie only.** REST only (`x-websocket: false`).
+        **Who:** a signed-in user, acting on their own account; anyone for `approve: false`. **API key permission:** none; an API key gets `403` `forbidden` (interactive credentials only). **Session cookie only.** REST only (`x-websocket: false`).
       x-websocket: false
       x-access: write
       security:
+        - {}
         - session: []
       requestBody:
         required: true

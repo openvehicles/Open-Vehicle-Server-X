@@ -161,9 +161,9 @@ export function Register({ onSubmit, go, auth }: { onSubmit: (username: string, 
       <CardContent>
         <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
           <Label htmlFor="username">Username</Label>
-          <Input id="username" autoComplete="username" maxLength={60} value={username} onChange={(event) => setUsername(event.target.value)} />
+          <Input id="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={60} value={username} onChange={(event) => setUsername(event.target.value)} />
           <Label htmlFor="email">Email</Label>
-          <Input id="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+          <Input id="email" type="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={(event) => setEmail(event.target.value)} />
           <Label htmlFor="password">Password</Label>
           {/* The contract caps the password at 1024 characters (RegisterRequest). */}
           <Input id="password" type="password" autoComplete="new-password" maxLength={1024} aria-describedby="password-hint" value={password} onChange={(event) => setPassword(event.target.value)} />

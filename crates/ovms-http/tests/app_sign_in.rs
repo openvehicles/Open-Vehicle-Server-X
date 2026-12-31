@@ -696,6 +696,25 @@ async fn app_sign_in_denied_returns_access_denied()
   assert_eq!(denied.status, 200, "{}", denied.body);
   let redirect_to = denied.body["redirect_to"].as_str().expect("redirect_to");
   assert_eq!(redirect_to, "com.openvehicles.ovmsx:/sign-in?error=access_denied&state=a%20b%26c");
+  // Cancel on the sign-in form: no credential, the same answer. The
+  // redirect must still be an entry.
+  for (redirect, status) in [(REDIRECT, 200), ("https://evil.test/", 400)]
+    {
+    let hit = send(&app, Call
+      {
+      method: "POST",
+      path: "/api/v2/auth/app/authorize".to_string(),
+      body: Some(json!({"redirect": redirect, "state": "s", "code_challenge": challenge(), "approve": false})),
+      token: None,
+      cookie: None,
+      origin: Some("https://ovms.test"),
+      }).await;
+    assert_eq!(hit.status, status, "{}", hit.body);
+    if status == 200
+      {
+      assert_eq!(hit.body, json!({"redirect_to": "com.openvehicles.ovmsx:/sign-in?error=access_denied&state=s"}));
+      }
+    }
   }
 
 #[tokio::test]

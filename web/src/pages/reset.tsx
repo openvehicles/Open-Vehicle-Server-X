@@ -91,7 +91,7 @@ export function ResetRequest({ onSubmit, go, auth }: { onSubmit: (identifier: st
         <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
           {/* Review U7: the server accepts a username or an email. */}
           <Label htmlFor="identifier">Email or username</Label>
-          <Input id="identifier" autoComplete="email" value={identifier} onChange={(event) => setIdentifier(event.target.value)} />
+          <Input id="identifier" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={identifier} onChange={(event) => setIdentifier(event.target.value)} />
           {error ? <p className="text-sm text-status-error">{error}</p> : null}
           <Button type="submit" disabled={busy}>Send reset link</Button>
         </form>

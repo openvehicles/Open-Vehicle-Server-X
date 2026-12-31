@@ -106,8 +106,11 @@ it("app sign-in page keeps its query through sign-in (vitest)", async () =>
     </Session>,
   );
   expect(await screen.findByLabelText("Username")).toBeTruthy();
-  const returnTo = new URLSearchParams(location.search).get("return_to");
-  expect(returnTo).toBe(PAGE);
+  expect(location.pathname + location.search).toBe(PAGE);
+  // A clean page: no site menu, no footer, no automatic capitals.
+  expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+  expect(document.querySelector("[data-footer]")).toBeNull();
+  expect(screen.getByLabelText("Username").getAttribute("autocapitalize")).toBe("none");
   const link = await screen.findByRole("link", { name: "Continue with google" });
   expect(link.getAttribute("href")).toBe(`/api/v2/auth/oidc/google?return_to=${encodeURIComponent(PAGE)}`);
   const user = userEvent.setup();
@@ -191,7 +194,7 @@ it("app sign-in page continue and cancel (vitest)", async () =>
   try
     {
     const user = userEvent.setup();
-    const { unmount } = render(<AppSignIn username="alice" signedIn onSignOut={async () => undefined} />);
+    const { unmount } = render(<AppSignIn username="alice" onSignOut={async () => undefined} />);
     expect(await screen.findByText("Sign in to OVMS-X as alice?")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("com.openvehicles.ovmsx:/sign-in?code=one-time&state=k3J9xQ2mZpL0"));
@@ -207,7 +210,7 @@ it("app sign-in page continue and cancel (vitest)", async () =>
     unmount();
     assign.mockClear();
     rest.mockClear();
-    render(<AppSignIn username="alice" signedIn onSignOut={async () => undefined} />);
+    render(<AppSignIn username="alice" onSignOut={async () => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("com.openvehicles.ovmsx:/sign-in?error=access_denied&state=k3J9xQ2mZpL0"));
     const cancelled = rest.mock.calls.find((call) => call[1] === "/api/v2/auth/app/authorize");
@@ -245,11 +248,54 @@ it("app sign-in page shows an invalid redirect as an error (vitest)", async () =
   try
     {
     const user = userEvent.setup();
-    render(<AppSignIn username="alice" signedIn onSignOut={async () => undefined} />);
+    render(<AppSignIn username="alice" onSignOut={async () => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Continue" }));
     expect(await screen.findByText("This sign-in request is not valid.")).toBeTruthy();
     expect(assign).not.toHaveBeenCalled();
     expect(screen.queryByRole("link", { name: "Return to the app" })).toBeNull();
+    }
+  finally
+    {
+    if (earlier)
+      {
+      Object.defineProperty(window.location, "assign", earlier);
+      }
+    }
+  });
+
+it("app sign-in keeps the app's request through the reset page, and Cancel returns to the app", async () =>
+  {
+  window.history.pushState(null, "", PAGE);
+  const assign = vi.fn();
+  const earlier = Object.getOwnPropertyDescriptor(window.location, "assign");
+  Object.defineProperty(window.location, "assign", { value: assign, configurable: true, writable: true });
+  const back = "com.openvehicles.ovmsx:/sign-in?error=access_denied&state=k3J9xQ2mZpL0";
+  rest.mockImplementation((method: string, path: string) =>
+    {
+    if (path === "/api/v2")
+      {
+      return Promise.resolve({ auth: { registration: true, password_reset: true, oidc: [] }, features: ["site"] });
+      }
+    if (path === "/api/v2/me")
+      {
+      return Promise.reject(new ApiError({ title: "Unauthorized", status: 401, detail: "Sign in.", code: "unauthenticated" }));
+      }
+    return Promise.resolve(path === "/api/v2/auth/app/authorize" && method === "POST" ? { redirect_to: back } : {});
+    });
+  try
+    {
+    const user = userEvent.setup();
+    render(<Session><Shell /></Session>);
+    await user.click(await screen.findByRole("link", { name: "Forgot password?" }));
+    expect(location.pathname).toBe("/reset");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    await user.click(await screen.findByRole("link", { name: "Back to sign in" }));
+    expect(await screen.findByLabelText("Username")).toBeTruthy();
+    expect(location.pathname + location.search).toBe(PAGE);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(back));
+    const call = rest.mock.calls.find((entry) => entry[1] === "/api/v2/auth/app/authorize");
+    expect(call?.[2]).toMatchObject({ approve: false, state: "k3J9xQ2mZpL0" });
     }
   finally
     {

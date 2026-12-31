@@ -47,13 +47,18 @@ function signInReturnUrl(): string
   const path = location.pathname.startsWith("//") ? "/" : location.pathname;
   // SPEC §33.3: the app sign-in page keeps its query through sign-in, so
   // the fallback carries the search string of the current address.
-  const here = path + location.search;
+  // A failed provider sign-in left its code in the address; the next try
+  // must not carry it along.
+  const query = new URLSearchParams(location.search);
+  query.delete("oidc_error");
+  const search = query.toString();
+  const here = search === "" ? path : `${path}?${search}`;
   return path === "/sign-in" || path === "" ? "/" : here;
   }
 
 // The sign-in card: password stage first, the TOTP stage on demand, and
 // the OIDC and passkey entry points beneath.
-export function SignIn({ onSubmit, auth, go, onPasskey }: { onSubmit: (username: string, password: string, totp?: string) => Promise<void>; auth?: AuthFlags | null; go?: (place: Place) => void; onPasskey?: () => Promise<void> })
+export function SignIn({ onSubmit, auth, go, onPasskey, description = "OVMS Server" }: { description?: string; onSubmit: (username: string, password: string, totp?: string) => Promise<void>; auth?: AuthFlags | null; go?: (place: Place) => void; onPasskey?: () => Promise<void> })
   {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -152,7 +157,7 @@ export function SignIn({ onSubmit, auth, go, onPasskey }: { onSubmit: (username:
     <Card className="mx-auto w-full max-w-sm">
       <CardHeader>
         <CardTitle>Sign in</CardTitle>
-        <CardDescription>OVMS Server</CardDescription>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
         {notice !== null ? <p role="status" className="mb-3 text-sm text-status-ok" data-sign-in-notice>{notice}</p> : null}
@@ -162,7 +167,7 @@ export function SignIn({ onSubmit, auth, go, onPasskey }: { onSubmit: (username:
         {stage === "password" ? (
           <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
             <Label htmlFor="username">Username</Label>
-            <Input id="username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
+            <Input id="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={(event) => setUsername(event.target.value)} />
             <Label htmlFor="password">Password</Label>
             <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
             {error ? <p className="text-sm text-status-error">{error}</p> : null}

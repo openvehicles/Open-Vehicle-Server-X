@@ -4,7 +4,7 @@
 // Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
 
 // The top-level shell: it maps the router's Place to a page — the site
-// frame's pages, the sign-in/register/reset/verify pages, the forced
+// frame's pages, the clean sign-in/register/reset/verify pages, the forced
 // password change, and the signed-in My OVMS area — and owns the document
 // title and the OIDC error banner.
 
@@ -17,19 +17,22 @@ import { Account } from "./pages/account";
 import { Register } from "./pages/register";
 import { ResetRequest } from "./pages/reset";
 import { ResetConfirm } from "./pages/reset-confirm";
-import { AppSignIn } from "./pages/app-sign-in";
+import { AppCancel, AppSignIn, appRequestValid } from "./pages/app-sign-in";
 import { SignIn } from "./pages/sign-in";
 import { VerifyEmail } from "./pages/verify-email";
 import { VerifyTarget } from "./pages/verify-target";
 import { ErrorBoundary } from "./error-boundary";
 import { useOidcError } from "./lib/oidc-error";
+import { uiPathOf } from "./lib/base";
+import { safeReturnTo } from "./lib/return-to";
 import { linkBanner } from "./rpc";
-import { href, isPublicPlace, navClick, type AccountTab, type Place } from "./router";
+import { href, isPublicPlace, navClick, parsePath, type AccountTab, type Place } from "./router";
+import { CleanFrame } from "./site/clean-frame";
 import { SiteFrame } from "./site/frame";
 import { SITE_TITLES, SitePageView } from "./site/pages";
 import { Forum } from "./site/forum";
 import { Support } from "./site/support";
-import { confirmPasswordReset, featureFallback, registerAccount, requestPasswordReset, useSession, verifyEmail, verifyPushTarget } from "./session";
+import { confirmPasswordReset, featureFallback, hasForum, hasSite, registerAccount, requestPasswordReset, useSession, verifyEmail, verifyPushTarget } from "./session";
 
 const Vehicles = lazy(() => import("./pages/vehicles").then((mod) => ({ default: mod.Vehicles })));
 const Vehicle = lazy(() => import("./pages/vehicle").then((mod) => ({ default: mod.Vehicle })));
@@ -236,12 +239,22 @@ function MyOvms({ place, admin, go, link, banner }: {
     );
   }
 
-// A page of its own in the middle of the site frame: sign-in, register,
-// reset, verification, and the forced password change.
-// The middle-of-frame layout of the standalone pages.
-function Centered({ children }: { children: ReactNode })
+// Cancel on the sign-in pages of the website: back to the forum page that
+// asked for the sign-in, else to the home page (the forum index without
+// `site`). A build with neither has no page to go to, so no button.
+function SiteCancel({ features, go }: { features: readonly string[]; go: (place: Place) => void })
   {
-  return <main className="grid flex-1 place-items-center p-6">{children}</main>;
+  if (!hasSite(features) && !hasForum(features))
+    {
+    return null;
+    }
+  function cancel()
+    {
+    const back = safeReturnTo(new URLSearchParams(location.search).get("return_to"));
+    const asked = back === null ? null : parsePath(uiPathOf(back));
+    go(asked?.name === "forum" && hasForum(features) ? asked : hasSite(features) ? { name: "site", page: "home" } : { name: "forum", at: { view: "index", tab: "categories" } });
+    }
+  return <Button type="button" variant="ghost" onClick={cancel}>Cancel</Button>;
   }
 
 // The site frame's content pane for the SPA-rendered site pages, with its
@@ -275,7 +288,34 @@ export function Shell()
     && link !== null && link.place === session.place && link.token !== null;
   const username = session.account ? session.account.username : null;
   const signOut = () => void session.signOut();
-  const signInPage = <SignIn onSubmit={session.signIn} auth={session.auth} go={session.go} onPasskey={session.signInWithPasskey} />;
+  // SPEC §33.3: the app's request, kept while the visitor registers or
+  // resets a password, so that "Back to sign in" and Cancel still lead to
+  // the app. Any other page ends it.
+  const [appPlace, setAppPlace] = useState<Extract<Place, { name: "app-sign-in" }> | null>(null);
+  const { place: here, go } = session;
+  useEffect(() =>
+    {
+    if (here.name === "app-sign-in")
+      {
+      setAppPlace(here);
+      }
+    else if (here.name === "sign-in" && appPlace !== null)
+      {
+      go(appPlace);
+      }
+    else if (here.name !== "register" && here.name !== "reset")
+      {
+      setAppPlace(null);
+      }
+    }, [here, appPlace, go]);
+  const appQuery = (here.name === "app-sign-in" ? here : appPlace)?.query ?? null;
+  const signInPage = <SignIn onSubmit={session.signIn} auth={session.auth} go={session.go} onPasskey={session.signInWithPasskey} description={appQuery === null ? undefined : "Sign in to use the OVMS-X app"} />;
+  // SPEC §15.1: sign-in, registration, reset and the forced password change
+  // are clean pages without the site's menu and footer.
+  const clean = (body: ReactNode, below: ReactNode = null) => <CleanFrame below={below}>{body}</CleanFrame>;
+  const cancel = appQuery === null
+    ? <SiteCancel features={session.features} go={session.go} />
+    : appRequestValid(appQuery) ? <AppCancel query={appQuery} /> : null;
   const frame = (body: ReactNode, app = false) => (
     <SiteFrame place={session.place} go={session.go} username={session.account && !session.account.mustChange ? username : null} onSignOut={signOut} features={session.features} app={app}>
       {body}
@@ -286,11 +326,12 @@ export function Shell()
     const at = session.place;
     document.title = at.name === "site"
       ? (at.page === "home" ? "Open Vehicles" : `${SITE_TITLES[at.page]} · Open Vehicles`)
-      : at.name === "forum" ? "Forums · Open Vehicles" : at.name === "support" ? "Support · Open Vehicles" : "My OVMS · Open Vehicles";
+      : at.name === "forum" ? "Forums · Open Vehicles" : at.name === "support" ? "Support · Open Vehicles" : isPublicPlace(at.name) ? "Sign in · Open Vehicles" : "My OVMS · Open Vehicles";
     }, [session.place]);
   if (!session.ready)
     {
-    return frame(<p className="p-6 text-muted-foreground">Loading…</p>);
+    const loading = <p className="p-6 text-center text-muted-foreground">Loading…</p>;
+    return isPublicPlace(session.place.name) ? clean(loading) : frame(loading);
     }
   if (!(session.account && session.account.mustChange))
     {
@@ -334,12 +375,12 @@ export function Shell()
       }
     if (at.name === "support" && !session.unavailable)
       {
-      return frame(<Centered>{signInPage}</Centered>);
+      return clean(signInPage, cancel);
       }
     }
   if (!session.account && session.unavailable)
     {
-    return frame(<Centered><p role="status">Server unavailable, retrying</p></Centered>);
+    return clean(<p role="status" className="text-center">Server unavailable, retrying</p>);
     }
   if (!session.account || linkPage)
     {
@@ -367,23 +408,23 @@ export function Shell()
       }
     else if (place.name === "app-sign-in")
       {
-      page = <AppSignIn username={session.account?.username ?? ""} signedIn={Boolean(session.account)} onSignOut={session.signOut} />;
+      page = appRequestValid(place.query ?? "") ? signInPage : <AppSignIn username="" onSignOut={session.signOut} />;
       }
     else
       {
       page = signInPage;
       }
-    return frame(<Centered>{page}</Centered>);
+    return clean(page, session.account ? null : cancel);
     }
   if (session.account.mustChange)
     {
-    return frame(<Centered><PasswordChange onSubmit={session.changePassword} onSignOut={session.signOut} totp={session.account.totp} /></Centered>);
+    return clean(<PasswordChange onSubmit={session.changePassword} onSignOut={session.signOut} totp={session.account.totp} />);
     }
   // SPEC §33.3: a signed-in user sees the approval card, even when a web
   // session already exists, so another page cannot collect a code silently.
   if (session.place.name === "app-sign-in")
     {
-    return frame(<Centered><AppSignIn username={session.account.username} signedIn onSignOut={session.signOut} /></Centered>);
+    return clean(<AppSignIn username={session.account.username} onSignOut={session.signOut} />);
     }
   const place = isPublicPlace(session.place.name) || session.place.name === "password"
     ? { name: "vehicles" as const }

@@ -3,7 +3,7 @@
 //
 // Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { parsePath } from "../router";
 import { featureFallback, Session } from "../session";
@@ -253,13 +253,18 @@ it("a landing path without site redirects like an unknown path", async () =>
   expect(location.pathname).toBe("/forum");
   });
 
-it("support asks a signed-out visitor to sign in, inside the frame", async () =>
+it("support asks a signed-out visitor to sign in, on a clean page with Cancel", async () =>
   {
   signedOut();
   window.history.pushState(null, "", "/support");
   render(<Session><Shell /></Session>);
   expect(await screen.findByLabelText("Username")).toBeTruthy();
-  expect(screen.getAllByRole("navigation", { name: "Main" }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+  expect(document.querySelector("[data-footer]")).toBeNull();
+  // Cancel returns to the website.
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect((await screen.findAllByRole("navigation", { name: "Main" })).length).toBeGreaterThan(0);
+  expect(screen.queryByLabelText("Username")).toBeNull();
   });
 
 // ── Round w5 (2026-12-20): footer, header nav, Following count ───────
