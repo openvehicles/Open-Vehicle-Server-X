@@ -733,6 +733,14 @@ pub struct Limits
   /// cap. Hot-reloads.
   #[serde(default = "default_sessions_per_user")]
   pub sessions_per_user: u64,
+  /// SPEC §33.5: the most metric names one `vehicles.list` `metrics`
+  /// parameter takes. Read at use time, so a reload applies.
+  #[serde(default = "default_list_metrics_max")]
+  pub list_metrics_max: u64,
+  /// SPEC §33.5: the most metric names one `vehicle.metrics.list` `names`
+  /// parameter takes. Read at use time, so a reload applies.
+  #[serde(default = "default_metric_names_max")]
+  pub metric_names_max: u64,
   }
 
 /// SPEC §26.4, §30 D29 (stage 7 round x7b): the preview budget per user.
@@ -916,6 +924,18 @@ fn default_login_streak_reset_minutes() -> u64
 fn default_sessions_per_user() -> u64
   {
   50
+  }
+
+/// SPEC §33.5: 16 exact metric names on one `vehicles.list` `metrics` parameter.
+fn default_list_metrics_max() -> u64
+  {
+  16
+  }
+
+/// SPEC §33.5: 64 exact metric names on one `vehicle.metrics.list` `names` parameter.
+fn default_metric_names_max() -> u64
+  {
+  64
   }
 
 /// SPEC §8.1, §30 E3: 10 `p` push registrations per MP session per minute.
@@ -1547,6 +1567,8 @@ impl Default for Limits
       device_login_per_minute: default_device_login_per_minute(),
       login_streak_reset_minutes: default_login_streak_reset_minutes(),
       sessions_per_user: default_sessions_per_user(),
+      list_metrics_max: default_list_metrics_max(),
+      metric_names_max: default_metric_names_max(),
       }
     }
   }
@@ -2948,6 +2970,23 @@ fn mcp_command_wait_seconds_range_is_refused()
     hot.forum.gravatar_cache_minutes = 30;
     hot.forum.gravatar_timeout_seconds = 2;
     assert!(refused_keys(&parsed, &hot).is_empty(), "{:?}", refused_keys(&parsed, &hot));
+    }
+
+  /// SPEC §33.5, §12: the two metric-name caps are read at use time, so a
+  /// reload that changes either is not refused.
+  #[test]
+  fn list_metric_name_limits_hot_reload()
+    {
+    let config = Config::default();
+    assert_eq!(config.limits.list_metrics_max, 16);
+    assert_eq!(config.limits.metric_names_max, 64);
+    let parsed = Config::parse_with("[limits]\nlist_metrics_max = 8\nmetric_names_max = 32\n", false).unwrap();
+    assert_eq!(parsed.limits.list_metrics_max, 8);
+    assert_eq!(parsed.limits.metric_names_max, 32);
+    let mut reloaded = parsed.clone();
+    reloaded.limits.list_metrics_max = 9;
+    reloaded.limits.metric_names_max = 33;
+    assert!(refused_keys(&parsed, &reloaded).is_empty(), "{:?}", refused_keys(&parsed, &reloaded));
     }
 
   }

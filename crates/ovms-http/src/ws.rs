@@ -92,6 +92,7 @@ use crate::feed::
   commit,
   rows_of,
   Admit,
+  MetricFilter,
   Pend,
   };
 use crate::handle::
@@ -2094,8 +2095,10 @@ impl Session
         {
         return;
         }
-      let prefix = sub.params.get("prefix").and_then(Value::as_str).map(str::to_string);
-      apply_metrics(&sub.sent, &mut sub.row_pending, &event, prefix.as_deref(), admin);
+      // SPEC §33.5: the stream keeps the asked `prefix`, or the exact
+      // `names`, or every metric.
+      let filter = metric_filter(&sub.params);
+      apply_metrics(&sub.sent, &mut sub.row_pending, &event, filter.as_ref(), admin);
       return;
       }
     if sub.method == "vehicle.get" && matches!(event, Event::Metrics { .. })
@@ -3311,6 +3314,19 @@ fn subscription_wakes(method: &str, event: &Event) -> bool
     "vehicle.command.get" => matches!(event, Event::CommandResult(_)),
     _ => true,
     }
+  }
+
+/// The stream filter of a `vehicle.metrics.list` subscription (SPEC §33.5):
+/// the exact `names` when given, else the `prefix`, else everything. The
+/// parameters were validated when the subscription was created.
+fn metric_filter(params: &Value) -> Option<MetricFilter>
+  {
+  if let Some(text) = params.get("names").and_then(Value::as_str)
+    {
+    let names: std::collections::HashSet<String> = text.split(',').filter(|name| !name.is_empty()).map(str::to_string).collect();
+    return Some(MetricFilter::Names(names));
+    }
+  params.get("prefix").and_then(Value::as_str).map(|prefix| MetricFilter::Prefix(prefix.to_string()))
   }
 
 #[cfg(test)]

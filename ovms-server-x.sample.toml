@@ -334,6 +334,16 @@ vehicles_per_user = 0
 # keep their keys. Hot-reloads. SPEC §14 (owner, 2026-12-19).
 api_keys_per_user = 50
 
+# Exact metric names one `vehicles.list` `metrics` parameter may ask, in one
+# comma-separated string. More names answers 400 validation. Hot-reloads.
+# SPEC §33.5.
+list_metrics_max = 16
+
+# Exact metric names one `vehicle.metrics.list` `names` parameter may ask, in
+# one comma-separated string. More names answers 400 validation. Hot-reloads.
+# SPEC §33.5.
+metric_names_max = 64
+
 # New live entries refused above this. SPEC §7.1, §21.
 live_entries_total = 5000000
 

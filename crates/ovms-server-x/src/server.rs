@@ -422,6 +422,10 @@ impl HttpSettings for LiveHttp
       ui_path: config.http.ui_path.clone(),
       // SPEC §14 (owner 2026-12-19): the API key limit, hot-reloadable.
       api_keys_per_user: config.limits.api_keys_per_user,
+      // SPEC §33.5: the metric-name caps of the two list parameters,
+      // hot-reloadable.
+      list_metrics_max: config.limits.list_metrics_max,
+      metric_names_max: config.limits.metric_names_max,
       v1_rate_burst: config.limits.v1_rate_burst,
       v1_rate_per_minute: config.limits.v1_rate_per_minute,
       v1_rate_max: config.limits.v1_rate_max,

@@ -515,6 +515,8 @@ fn snapshot() -> HttpSnapshot
     map_attribution: String::new(),
     ui_path: "/".to_string(),
     api_keys_per_user: 50,
+    list_metrics_max: 16,
+    metric_names_max: 64,
     }
   }
 

@@ -1865,6 +1865,8 @@ paths:
       description: |
         Lists the caller's own vehicles (an admin gets only their own here; `admin.vehicles.list` lists all). Each item includes the live `connection` object and `access`. The list includes the vehicles on which the caller holds an active grant (`access` is `grant`, with the member `grant`); the vehicle's `username` is its owner.
 
+        With `metrics`, each row also carries `metrics`, the named metrics of that vehicle (SPEC §33.5). Each row has `vin` and `vehicle_type` when known. A subscription to this operation, with or without `metrics`, is not an app connection of the vehicles in it. When a grantee's list carries `metrics`, the server writes a `view` entry with detail `metrics` in the owner's access log for each granted vehicle, as `vehicle.metrics.list` does.
+
         **Who:** any signed-in user, acting on their own account. **API key permission:** `read`. Over WebSocket the method name is `vehicles.list` (SPEC §8.4). Subscribable: `subscription.create` takes `method: vehicles.list`.
       x-websocket: true
       x-access: read
@@ -1876,6 +1878,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/ListMetrics"
       responses:
         default:
           $ref: "#/components/responses/Default"
@@ -2198,7 +2201,7 @@ paths:
       tags: [live]
       summary: "List live metrics"
       description: |
-        Lists the vehicle's metrics from the live store, sorted by name. The internal `v2.*` metrics (MP record fields with no v3 metric) are never listed (SPEC §7.1). `prefix` keeps names that start with it (for example `v.b.`). `source` is shown to admins only. After the module uplink drops the metrics stay, with `stale = true`, until `metrics.forget_after` (SPEC §7.1). After a restart the last record of each type is loaded from the CoreStore and its metrics are stale, with `source` `store` and the real `updated` time (SPEC §7.6); the metrics that feed an MP record are not forgotten. Allowed for the vehicle's user and any admin; also for any signed-in user when the vehicle is the demo car and `democar.public = true` (SPEC §16).
+        Lists the vehicle's metrics from the live store, sorted by name. The internal `v2.*` metrics (MP record fields with no v3 metric) are never listed (SPEC §7.1). `prefix` keeps names that start with it (for example `v.b.`). `names` keeps only the metrics with those exact names (up to `limits.metric_names_max`, default 64, in one comma-separated string); a name the vehicle does not have is left out, and `names` together with `prefix` is `400` `validation` (SPEC §33.5). `source` is shown to admins only. After the module uplink drops the metrics stay, with `stale = true`, until `metrics.forget_after` (SPEC §7.1). After a restart the last record of each type is loaded from the CoreStore and its metrics are stale, with `source` `store` and the real `updated` time (SPEC §7.6); the metrics that feed an MP record are not forgotten. Allowed for the vehicle's user and any admin; also for any signed-in user when the vehicle is the demo car and `democar.public = true` (SPEC §16).
 
         **Who:** the vehicle's user or an admin. **API key permission:** `read`. Over WebSocket the method name is `vehicle.metrics.list` (SPEC §8.4). Subscribable: `subscription.create` takes `method: vehicle.metrics.list`.
       x-websocket: true
@@ -2211,6 +2214,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/VehicleId"
         - $ref: "#/components/parameters/Prefix"
+        - $ref: "#/components/parameters/MetricNames"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -6371,6 +6375,22 @@ components:
         type: string
         maxLength: 256
         pattern: '^[A-Za-z0-9_.-]*$'
+    ListMetrics:
+      name: metrics
+      in: query
+      description: |
+        Only for `vehicles.list`. Exact metric names in ONE comma-separated string, for example `v.b.soc,v.p.odometer`, on REST and over WebSocket alike. Each row then carries `metrics`, in the order asked, with the metrics that exist. At most `limits.list_metrics_max` names (default 16). An empty name, a name of the wrong form, a name that starts with `v2.` or too many names is `400` `validation` (pointer `/params/metrics`). SPEC §33.5.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_.,-]*$'
+    MetricNames:
+      name: names
+      in: query
+      description: |
+        Only for `vehicle.metrics.list`. Exact metric names in ONE comma-separated string, as an alternative to `prefix`. At most `limits.metric_names_max` names (default 64). `names` together with `prefix`, an empty name, a name of the wrong form, a name that starts with `v2.` or too many names is `400` `validation` (pointer `/params/names`). SPEC §33.5.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_.,-]*$'
     HistoryType:
       name: type
       in: query
@@ -7004,6 +7024,7 @@ components:
           features: [site, forum, support]
           app:
             command_ref: true
+            list_metrics: true
           ws_path: /api/v2/ws
           websocket:
             path: /api/v2/ws
@@ -7036,8 +7057,12 @@ components:
         command_ref:
           type: boolean
           description: True when `vehicle.commands.create` accepts `client_ref` (SPEC §33.4). With `limits.command_ref_minutes = 0` the member is still accepted but ignored, and this stays true.
+        list_metrics:
+          type: boolean
+          description: True when `vehicles.list` takes `metrics`, `vehicle.metrics.list` takes `names`, and `Vehicle` carries `vin` and `vehicle_type` (SPEC §33.5).
       examples:
         - command_ref: true
+          list_metrics: true
     ServerInfo:
       type: object
       description: Server information, `server.get` (admin). A subscribable document.
@@ -8207,6 +8232,21 @@ components:
           maxLength: 32
           pattern: '^[0-9 +()-]*$'
           description: Optional free text, the module's SIM number. At most 32 characters, only digits, spaces and `+ - ( )`. Empty means none. The server only stores it; there are no SMS features (SPEC §9.1). Present only for the vehicle's owner and for an admin; a grantee and a public DEMO viewer do not receive it.
+        vin:
+          type:
+            - string
+            - "null"
+          description: The vehicle's VIN, the value of the metric `v.vin` (live, or persisted while the module is offline); `null` when there is none. Absent for a public viewer of `DEMO`. For matching only; it does not prove ownership and no access rule depends on it (SPEC §33.5). Absent from a server that predates the member.
+        vehicle_type:
+          type:
+            - string
+            - "null"
+          description: The vehicle type code, the value of the metric `v.type`; `null` when there is none. Absent from a server that predates the member (SPEC §33.5).
+        metrics:
+          type: array
+          description: Only in the rows of `vehicles.list` when the parameter `metrics` is given. The named metrics that the vehicle has, in the order asked, each `{name, value, updated, stale}` as in `vehicle.metrics.list` (`source` is never present). An empty array when the vehicle has none of them (SPEC §33.5).
+          items:
+            $ref: "#/components/schemas/Metric"
         connection:
           $ref: "#/components/schemas/Connection"
         access:
@@ -8222,6 +8262,13 @@ components:
           username: demo
           disabled: false
           created_at: "2026-11-30T09:00:00Z"
+          vin: VF1AAAAA555555555
+          vehicle_type: NL
+          metrics:
+            - name: v.b.soc
+              value: "86.5"
+              updated: "2026-12-12T08:29:55Z"
+              stale: false
           connection:
             online: true
             uplink:

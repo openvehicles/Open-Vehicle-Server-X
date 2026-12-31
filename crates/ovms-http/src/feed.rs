@@ -32,6 +32,14 @@ pub(crate) enum Pend
   Delete,
   }
 
+/// Which metrics a `vehicle.metrics.list` subscription keeps (SPEC §33.5):
+/// a prefix, or the exact names asked, or every one.
+pub(crate) enum MetricFilter
+  {
+  Prefix(String),
+  Names(std::collections::HashSet<String>),
+  }
+
 /// Whether a frame fits the subscription's outbound byte budget.
 pub(crate) enum Admit
   {
@@ -89,9 +97,9 @@ pub(crate) fn internal_metric(name: &str) -> bool
   }
 
 /// Folds one hub event into the pending changes: metric upserts and
-/// deletes for the subscription's prefix, skipping rows that would not
+/// deletes for the subscription's filter, skipping rows that would not
 /// change what the client holds. Returns how many rows the event touched.
-pub(crate) fn apply_metrics(sent: &BTreeMap<String, Value>, pending: &mut BTreeMap<String, Pend>, event: &Event, prefix: Option<&str>, admin: bool) -> u64
+pub(crate) fn apply_metrics(sent: &BTreeMap<String, Value>, pending: &mut BTreeMap<String, Pend>, event: &Event, filter: Option<&MetricFilter>, admin: bool) -> u64
   {
   let Event::Metrics
     {
@@ -107,11 +115,11 @@ pub(crate) fn apply_metrics(sent: &BTreeMap<String, Value>, pending: &mut BTreeM
   for view in set
     {
     let Some(name) = metric_path_to_name(&view.path).filter(|name| !internal_metric(name))
-    else
+      else
       {
       continue;
       };
-    if prefix.is_some_and(|prefix| !name.starts_with(prefix))
+    if !filter_keeps(filter, &name)
       {
       continue;
       }
@@ -126,10 +134,14 @@ pub(crate) fn apply_metrics(sent: &BTreeMap<String, Value>, pending: &mut BTreeM
   for name in del
     {
     let Some(name) = metric_path_to_name(name).filter(|name| !internal_metric(name))
-    else
+      else
       {
       continue;
       };
+    if !filter_keeps(filter, &name)
+      {
+      continue;
+      }
     if current(sent, pending, &name).is_none()
       {
       continue;
@@ -138,6 +150,18 @@ pub(crate) fn apply_metrics(sent: &BTreeMap<String, Value>, pending: &mut BTreeM
     touched += 1;
     }
   touched
+  }
+
+/// Whether the subscription's filter keeps the metric: the asked prefix,
+/// one of the exact names, or everything when there is no filter.
+fn filter_keeps(filter: Option<&MetricFilter>, name: &str) -> bool
+  {
+  match filter
+    {
+    Some(MetricFilter::Prefix(prefix)) => name.starts_with(prefix.as_str()),
+    Some(MetricFilter::Names(names)) => names.contains(name),
+    None => true,
+    }
   }
 
 /// The row a client currently holds: the pending change if any, else the

@@ -206,6 +206,12 @@ pub struct HttpSnapshot
   /// user, together. `0` means no limit. Read per request, so a reload applies
   /// at once.
   pub api_keys_per_user: u64,
+  /// SPEC §33.5: the most names one `vehicles.list` `metrics` parameter
+  /// takes. Read per request, so a reload applies at once.
+  pub list_metrics_max: u64,
+  /// SPEC §33.5: the most names one `vehicle.metrics.list` `names` parameter
+  /// takes. Read per request, so a reload applies at once.
+  pub metric_names_max: u64,
   }
 
 pub trait HttpSettings: Send + Sync

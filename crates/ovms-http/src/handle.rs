@@ -374,11 +374,12 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
     "map": map_json(ctx),
     // SPEC §17, §26.1: the built feature names, empty in a default build.
     "features": ctx.snap.features,
-    // SPEC §33.4: what the OVMS-X app is offered. Each item adds its own
-    // member; a client that does not find one treats the feature as absent.
+    // SPEC §33: what the OVMS-X app is offered, one member per feature. A
+    // client that does not find a member treats the feature as absent.
     "app":
       {
       "command_ref": true,
+      "list_metrics": true,
       },
     })))
   }
@@ -2389,21 +2390,45 @@ async fn me_sessions_delete_others(ctx: &Ctx<'_>, caller: &Caller) -> Result<Ans
 async fn vehicles_list(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result<Answer, Problem>
   {
   let user = self_user(ctx, caller).await?;
+  // SPEC §33.5: the asked metrics, one comma-separated string, read per row
+  // straight from the live store.
+  let metrics = metric_names_of(params, "metrics", ctx.snap.list_metrics_max)?;
   let rows = ctx.services.store.list_vehicles_by_owner(user.id).await.map_err(store_problem)?;
   let mut listed = Vec::new();
   for row in rows
     {
-    listed.push((row.vehicle_id.clone(), render_vehicle(ctx, caller, &row).await?));
+    listed.push((row.vehicle_id.clone(), listed_vehicle(ctx, caller, &row, metrics.as_deref()).await?));
     }
   // SPEC §8.4 "Lists": a grantee's list carries the vehicles granted to them.
   for grant in ctx.services.kernel.registry().active_grants_for_grantee(user.id, unix_ms())
     {
     if let Ok(row) = vehicle_row(ctx, &grant.vehicle_key).await
       {
-      listed.push((row.vehicle_id.clone(), render_vehicle(ctx, caller, &row).await?));
+      listed.push((row.vehicle_id.clone(), listed_vehicle(ctx, caller, &row, metrics.as_deref()).await?));
       }
     }
   page(ctx, listed, params)
+  }
+
+/// One `vehicles.list` row: the vehicle body, plus, when the call asked for
+/// metrics, the `metrics` array and the grantee's access-log view (SPEC
+/// §33.5).
+async fn listed_vehicle(ctx: &Ctx<'_>, caller: &Caller, row: &Vehicle, metrics: Option<&[String]>) -> Result<Value, Problem>
+  {
+  let mut body = render_vehicle(ctx, caller, row).await?;
+  let Some(names) = metrics
+    else
+    {
+    return Ok(body);
+    };
+  let owner = owner_name(ctx, row).await;
+  body["metrics"] = asked_metrics(ctx, &owner, &row.vehicle_id, names);
+  // SPEC §33.5: a list that carries `metrics` is a metrics read of each
+  // granted vehicle in the answer, logged like `vehicle.metrics.list` is.
+  // The owner's own reads and an admin's own list are not logged, as before.
+  let access = reach(ctx, caller, &row.vehicle_id);
+  record_view(ctx, caller, &access, "vehicles.list", &row.vehicle_id).await;
+  Ok(body)
   }
 
 /// `vehicles.create`: register a vehicle owned by the caller (SPEC §8).
@@ -2713,43 +2738,80 @@ async fn vehicle_password_set(ctx: &Ctx<'_>, caller: &Caller, params: &Value, bo
   }
 
 /// `vehicle.metrics.list`: the vehicle's live metrics from the kernel,
-/// paged and prefix-filtered (SPEC §7.1).
+/// paged and prefix-filtered (SPEC §7.1), or filtered by exact names
+/// (SPEC §33.5).
 async fn vehicle_metrics(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result<Answer, Problem>
   {
   let row = granted_vehicle(ctx, caller, param(params, "vehicle_id")?, "vehicle.metrics.list").await?.0;
   let owner = owner_name(ctx, &row).await;
   let prefix = prefix_of(params)?;
+  // SPEC §33.5: `names` is the exact-name alternative to `prefix`; both
+  // together are refused.
+  let names = metric_names_of(params, "names", ctx.snap.metric_names_max)?;
+  if prefix.is_some() && names.is_some()
+    {
+    return Err(validation("/params/names", "Use prefix or names, not both."));
+    }
   let admin = is_admin(ctx, caller);
   let mut rows = Vec::new();
-  for item in ctx.services.kernel.live().metrics(&owner, &row.vehicle_id)
+  if let Some(names) = names
     {
-    let LiveWrite::Metric(entry) = item.entry
-    else
+    // SPEC §33.5: the asked metrics straight from the live store, one
+    // lookup per name, the metrics the vehicle does not have left out.
+    for name in names
       {
-      continue;
-      };
-    let path = item.topic.split("/metric/").nth(1).unwrap_or("");
-    let Some(name) = metric_path_to_name(path).filter(|name| !crate::feed::internal_metric(name))
-    else
-      {
-      continue;
-      };
-    if prefix.as_ref().is_some_and(|prefix| !name.starts_with(prefix.as_str()))
-      {
-      continue;
+      let path = ovms_core::metric_name_to_path(&name).expect("a checked name");
+      let Some(entry) = ctx.services.kernel.live().metric(&owner, &row.vehicle_id, &path)
+        else
+        {
+        continue;
+        };
+      let mut body = json!(
+        {
+        "name": name,
+        "value": entry.value,
+        "updated": rfc3339(entry.updated),
+        "stale": entry.stale,
+        });
+      if admin
+        {
+        body["source"] = json!(source_name(entry.source));
+        }
+      rows.push((name, body));
       }
-    let mut body = json!(
+    }
+  else
+    {
+    for item in ctx.services.kernel.live().metrics(&owner, &row.vehicle_id)
       {
-      "name": name,
-      "value": entry.value,
-      "updated": rfc3339(entry.updated),
-      "stale": entry.stale,
-      });
-    if admin
-      {
-      body["source"] = json!(source_name(entry.source));
+      let LiveWrite::Metric(entry) = item.entry
+        else
+        {
+        continue;
+        };
+      let path = item.topic.split("/metric/").nth(1).unwrap_or("");
+      let Some(name) = metric_path_to_name(path).filter(|name| !crate::feed::internal_metric(name))
+        else
+        {
+        continue;
+        };
+      if prefix.as_ref().is_some_and(|prefix| !name.starts_with(prefix.as_str()))
+        {
+        continue;
+        }
+      let mut body = json!(
+        {
+        "name": name,
+        "value": entry.value,
+        "updated": rfc3339(entry.updated),
+        "stale": entry.stale,
+        });
+      if admin
+        {
+        body["source"] = json!(source_name(entry.source));
+        }
+      rows.push((name, body));
       }
-    rows.push((name, body));
     }
   page(ctx, rows, params)
   }
@@ -4515,6 +4577,9 @@ async fn render_vehicle(ctx: &Ctx<'_>, caller: &Caller, row: &Vehicle) -> Result
     "created_at": rfc3339(row.created_at),
     "connection": connection_json(ctx, &owner, &row.vehicle_id, show),
     });
+  // SPEC §33.5: the car type, the value of the metric `v.type`, live or
+  // persisted (SPEC §7.6). A metric that is missing or empty is `null`.
+  body["vehicle_type"] = live_metric_json(ctx, &owner, &row.vehicle_id, "v.type");
   // SPEC §9.1: `phone` is the module's SIM number. Only the owner and an
   // admin see it; a grantee and a public DEMO viewer do not (review L1).
   if show
@@ -4528,10 +4593,12 @@ async fn render_vehicle(ctx: &Ctx<'_>, caller: &Caller, row: &Vehicle) -> Result
     Access::Owner =>
       {
       body["access"] = json!("owner");
+      body["vin"] = live_metric_json(ctx, &owner, &row.vehicle_id, "v.vin");
       }
     Access::Admin =>
       {
       body["access"] = json!("admin");
+      body["vin"] = live_metric_json(ctx, &owner, &row.vehicle_id, "v.vin");
       }
     Access::Grant(grant) =>
       {
@@ -4543,10 +4610,60 @@ async fn render_vehicle(ctx: &Ctx<'_>, caller: &Caller, row: &Vehicle) -> Result
         "expires_at": rfc3339(grant.expires_at),
         "owner": grant.owner,
         });
+      // SPEC §33.5: a grantee gets the VIN too.
+      body["vin"] = live_metric_json(ctx, &owner, &row.vehicle_id, "v.vin");
       }
+    // SPEC §33.5: a public viewer of the demo car gets the type but not the
+    // VIN: the member is left out, not `null`.
     Access::None => {}
     }
   Ok(body)
+  }
+
+/// One metric's value as JSON, straight from the live store: the stored
+/// value, or `null` when the vehicle has none (SPEC §33.5). The persisted
+/// metrics of an offline module sit in the same store (SPEC §7.6).
+fn live_metric_json(ctx: &Ctx<'_>, owner: &str, vehicle: &str, name: &str) -> Value
+  {
+  let Some(path) = ovms_core::metric_name_to_path(name)
+    else
+    {
+    return Value::Null;
+    };
+  match ctx.services.kernel.live().metric(owner, vehicle, &path)
+    {
+    Some(entry) if !entry.value.is_empty() => Value::String(entry.value),
+    _ => Value::Null,
+    }
+  }
+
+/// The `metrics` array of one `vehicles.list` row: the asked metrics the
+/// vehicle has, in the order asked, each `{name, value, updated, stale}`
+/// without `source` (SPEC §33.5).
+fn asked_metrics(ctx: &Ctx<'_>, owner: &str, vehicle: &str, names: &[String]) -> Value
+  {
+  let mut rows = Vec::new();
+  for name in names
+    {
+    let Some(path) = ovms_core::metric_name_to_path(name)
+      else
+      {
+      continue;
+      };
+    let Some(entry) = ctx.services.kernel.live().metric(owner, vehicle, &path)
+      else
+      {
+      continue;
+      };
+    rows.push(json!(
+      {
+      "name": name,
+      "value": entry.value,
+      "updated": rfc3339(entry.updated),
+      "stale": entry.stale,
+      }));
+    }
+  Value::Array(rows)
   }
 
 /// The `connection` object of a rendered vehicle: uplink kind, the module
@@ -4996,6 +5113,40 @@ fn prefix_of(params: &Value) -> Result<Option<String>, Problem>
     }
   }
 
+/// The exact metric names of the `metrics` parameter of `vehicles.list` or
+/// the `names` parameter of `vehicle.metrics.list`: ONE comma-separated
+/// string (SPEC §33.5). The order asked is kept; a name asked twice counts
+/// once, at its first place. An empty name, a name of another form, a `v2.*`
+/// name and more names than `limit` are `400` `validation` with the
+/// parameter's pointer.
+fn metric_names_of(params: &Value, param: &str, limit: u64) -> Result<Option<Vec<String>>, Problem>
+  {
+  let pointer = format!("/params/{param}");
+  let text = match params.get(param)
+    {
+    None | Some(Value::Null) => return Ok(None),
+    Some(Value::String(text)) => text,
+    Some(_) => return Err(validation(&pointer, "Expected one comma-separated string of metric names.")),
+    };
+  let mut names: Vec<String> = Vec::new();
+  for part in text.split(',')
+    {
+    if part.is_empty() || ovms_core::metric_name_to_path(part).is_none() || crate::feed::internal_metric(part)
+      {
+      return Err(validation(&pointer, "A name must be a metric name and must not start with v2."));
+      }
+    if !names.iter().any(|asked| asked == part)
+      {
+      names.push(part.to_string());
+      }
+    }
+  if names.len() as u64 > limit
+    {
+    return Err(validation(&pointer, "Too many metric names."));
+    }
+  Ok(Some(names))
+  }
+
 /// An RFC 3339 timestamp parameter, as unix milliseconds.
 fn time_param(params: &Value, name: &str) -> Result<Option<i64>, Problem>
   {
@@ -5334,6 +5485,9 @@ async fn record_view(ctx: &Ctx<'_>, caller: &Caller, access: &Access, operation:
     {
     "vehicle.get" => "status",
     "vehicle.metrics.list" => "metrics",
+    // SPEC §33.5: a grantee's `vehicles.list` that carries `metrics` is a
+    // metrics read of each granted vehicle, so the detail is `metrics`.
+    "vehicles.list" => "metrics",
     "vehicle.history.summary" | "vehicle.history.list" => "history",
     "vehicle.notifications.list" => "notifications",
     "vehicle.commands.list" | "vehicle.command.get" => "commands",
