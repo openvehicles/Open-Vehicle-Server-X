@@ -38,7 +38,7 @@ info:
 
     ## Call mapping (SPEC §8.4)
 
-    - **method** is the REST `operationId` (for example `vehicle.metrics.list`). Only operations with `x-websocket: true` in `http-v2.openapi.yaml` are callable. The `auth.*` operations and `push.deliver` are REST only. The callable set is the `enum` of `method` in the message `call` (46 methods).
+    - **method** is the REST `operationId` (for example `vehicle.metrics.list`). Only operations with `x-websocket: true` in `http-v2.openapi.yaml` are callable. The `auth.*` operations and `push.deliver` are REST only. The callable set is the `enum` of `method` in the message `call` (59 methods).
     - **params** are the path and query parameters of the REST operation as members (`vehicle_id`, `limit`, `cursor`, `prefix`, `monitor`, ...), plus `body` for the request body. The per-operation shapes of `params` and `result` live in `http-v2.openapi.yaml`, looked up by `operationId`; the generic `call` message does not repeat them.
     - **result** is the REST response body, or `null` for `204`.
     - A REST error is `-32000` with `data: {status, problem}`; `problem` is the REST `Problem` body. A `body` over the REST limit of 64 KiB is `-32000` with `status` 413 and `code` `payload_too_large`, so both transports enforce one limit (the 1 MiB inbound message cap closes the socket first for larger frames). The `errors[].pointer` of a validation problem is the same as over REST (`/text`, never `/body/text`; `/params/<name>` for a parameter).
@@ -280,7 +280,7 @@ operations:
     title: Call a REST operation
     summary: Call any operation with x-websocket true.
     description: |
-      `method` is the REST `operationId`, `params` are the path and query parameters plus `body`, and the result is the REST body (or `null` for `204`). The 54 callable methods are the `enum` of `method` in the message `call`; they are the operations with `x-websocket: true` in `http-v2.openapi.yaml`. Authorization is that of the REST operation, including API-key permissions and the interactive-only rule. A REST error is `-32000` with `data: {status, problem}`. A call over the concurrent-call limit is `-32000` with `status` 429.
+      `method` is the REST `operationId`, `params` are the path and query parameters plus `body`, and the result is the REST body (or `null` for `204`). The 59 callable methods are the `enum` of `method` in the message `call`; they are the operations with `x-websocket: true` in `http-v2.openapi.yaml`. Authorization is that of the REST operation, including API-key permissions and the interactive-only rule. A REST error is `-32000` with `data: {status, problem}`. A call over the concurrent-call limit is `-32000` with `status` 429.
 
       `vehicle.commands.create` takes `monitor` as a member of `params` (next to `body`); it has its own message (`commandsCreate`) only to carry the example and the result with `monitor`. Per-operation `params` and `result` shapes are in `http-v2.openapi.yaml`, found by `operationId`.
     channel:
@@ -802,7 +802,7 @@ components:
       title: Generic call
       summary: Call a REST operation by operationId.
       description: |
-        Client to server. `method` is one of the 54 operations with `x-websocket: true` in `http-v2.openapi.yaml`; the `enum` below is the authoritative list for the guard test (SPEC §17). `params` holds the path and query parameters as members, plus `body` for operations with a request body. `vehicle.commands.create` is better described by the message `commandsCreate`, but is a valid generic call too.
+        Client to server. `method` is one of the 59 operations with `x-websocket: true` in `http-v2.openapi.yaml`; the `enum` below is the authoritative list for the guard test (SPEC §17). `params` holds the path and query parameters as members, plus `body` for operations with a request body. `vehicle.commands.create` is better described by the message `commandsCreate`, but is a valid generic call too.
       contentType: application/json
       payload:
         type: object

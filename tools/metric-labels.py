@@ -4,18 +4,25 @@
 #
 # Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
 
-"""Build the standard-metric labels consumed by the Metrics tab.
+"""Build the standard-metric names file consumed by the Metrics tab.
 
-SPEC section 7.1. The UI reads labels from web/src/metrics/labels.json.
-This script reads the "Standard Metrics" simple table in the firmware user
-guide and writes that file. The JSON is committed. Regenerate it by hand
-when the firmware table changes. API items carry no label.
+SPEC sections 7.1 and 33.10. The script writes docs/api/metrics.json, one
+object {"metrics": [{"name", "type", "unit", "label"}]} for all 207 standard
+metrics (the MS_* names of the firmware), sorted by name. The web UI imports
+that file at build time; clients copy it at build time too. The JSON is
+committed. Regenerate it by hand when the firmware tables change. API items
+carry no label.
 
-The firmware file lives at docs/source/userguide/metrics.rst (SPEC section
-7.1 names docs/userguide/metrics.rst). The input is the argument, or
-$OVMS_FIRMWARE. Either one may be metrics.rst or the firmware tree.
-There is no default path. A missing file is an error. The entry count
-is printed to stderr.
+The firmware tree must hold three inputs:
+
+  docs/source/userguide/metrics.rst   the names and the label source
+  main/metrics_standard.h             the MS_* names and the field types
+  main/metrics_standard.cpp           the constructor calls, whose third
+                                      argument carries the native unit
+
+The input is the argument, or $OVMS_FIRMWARE. Either one may be metrics.rst
+or the firmware tree. There is no default path. A missing file is an error.
+The entry count is printed to stderr.
 
 Label rule, applied in this order to the Description cell:
 
@@ -44,8 +51,21 @@ Label rule, applied in this order to the Description cell:
   a leading "Current " is removed and a trailing " provider" or " SSID"
   is removed, and the first letter is capitalised.
 
+Type and unit rule:
+
+- The type comes from the declared field type of the metric in
+  main/metrics_standard.h: OvmsMetricBool is bool, OvmsMetricInt and
+  OvmsMetricInt64 are int, OvmsMetricFloat is float, OvmsMetricString is
+  string, OvmsMetricVector is vector and OvmsMetricBitset is set. The
+  constructor call in main/metrics_standard.cpp must make the same class.
+- The unit is the constructor's native unit, written as the unit text the
+  user guide uses (%, km, °C, …), or null when the constructor names no
+  unit or a date/time unit. Nine names have no constructor (the 9 aliases
+  of section 7.1); their type and unit come from HAND below.
+- HAND holds the few values that the firmware tables lack.
+
 Usage:
-  tools/metric-labels.py <metrics.rst or firmware tree> [-o web/src/metrics/labels.json]
+  tools/metric-labels.py <metrics.rst or firmware tree> [-o docs/api/metrics.json]
   OVMS_FIRMWARE=<firmware tree> tools/metric-labels.py
 """
 
@@ -58,12 +78,67 @@ import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
-DEFAULT_OUTPUT = os.path.join(REPO_ROOT, "web", "src", "metrics", "labels.json")
+DEFAULT_OUTPUT = os.path.join(REPO_ROOT, "docs", "api", "metrics.json")
 
 METRIC_NAME = re.compile(r"^[a-z0-9]+(\.[A-Za-z0-9_]+)+$")
 ENUM_TOKEN = re.compile(r"^[a-z0-9_]+(?:\u2026|\.\.\.)?$")
 LITERAL = re.compile(r"``([^`]*)``")
 TRAILING_BRACKET = re.compile(r"\s*\[[^\[\]]*\]\s*$")
+
+# The unit text of every firmware native unit (main/ovms_metrics.h). A
+# date or time-of-day unit has no unit text: the value is a stamp.
+UNIT_TEXT = {
+  "Other": None, "Native": None, "ToMetric": None, "ToImperial": None,
+  "ToUser": None,
+  "Kilometers": "km", "Miles": "mi", "Meters": "m", "Feet": "ft",
+  "Celcius": "°C", "Fahrenheit": "°F", "CelciusDiff": "°C",
+  "FahrenheitDiff": "°F",
+  "kPa": "kPa", "Pa": "Pa", "PSI": "psi", "Bar": "bar",
+  "Volts": "V", "Amps": "A", "AmpHours": "Ah", "kW": "kW", "kWh": "kWh",
+  "Watts": "W", "WattHours": "Wh", "Kilocoulombs": "kC", "MegaJoules": "MJ",
+  "Seconds": "s", "Minutes": "min", "Hours": "h",
+  "TimeUTC": None, "TimeLocal": None,
+  "Degrees": "°", "Kph": "km/h", "Mph": "mph", "MetersPS": "m/s",
+  "FeetPS": "ft/s", "KphPS": "km/h/s", "MphPS": "mph/s",
+  "MetersPSS": "m/s²", "FeetPSS": "ft/s²",
+  "dbm": "dBm", "sq": "sq", "Days": "d", "Months": "mo", "Years": "y",
+  "DateUnix": None, "DateUTC": None, "DateLocal": None,
+  "Percentage": "%", "Permille": "‰",
+  "WattHoursPK": "Wh/km", "WattHoursPM": "Wh/mi", "kWhP100K": "kWh/100km",
+  "KPkWh": "km/kWh", "MPkWh": "mi/kWh", "Nm": "Nm",
+  }
+
+# The declared field classes of the firmware (main/metrics_standard.h) and
+# their type word in the metrics file (SPEC section 33.10).
+TYPE_TEXT = {
+  "OvmsMetricBool": "bool",
+  "OvmsMetricInt": "int",
+  "OvmsMetricInt64": "int",
+  "OvmsMetricFloat": "float",
+  "OvmsMetricString": "string",
+  "OvmsMetricVector": "vector",
+  "OvmsMetricBitset": "set",
+  }
+
+# Hand-written values the firmware tables lack (SPEC section 33.10). The
+# firmware's own unit always wins where it has one, because the value on the
+# wire is in that unit. m.freeram is a byte count that the constructor does
+# not say. The 9 alias names of section 7.1 (198 constructor calls, 9
+# defines without one) take their type here: the 8 TPMS corner names are
+# scalar views of the TPMS vectors (v.t.pressure in kPa, v.t.temp in °C),
+# and v.p.gpsstale is the flag its name says.
+HAND = {
+  "m.freeram": {"unit": "B"},
+  "v.p.gpsstale": {"type": "bool"},
+  "v.tp.fl.p": {"type": "float", "unit": "kPa"},
+  "v.tp.fl.t": {"type": "float", "unit": "°C"},
+  "v.tp.fr.p": {"type": "float", "unit": "kPa"},
+  "v.tp.fr.t": {"type": "float", "unit": "°C"},
+  "v.tp.rl.p": {"type": "float", "unit": "kPa"},
+  "v.tp.rl.t": {"type": "float", "unit": "°C"},
+  "v.tp.rr.p": {"type": "float", "unit": "kPa"},
+  "v.tp.rr.t": {"type": "float", "unit": "°C"},
+  }
 
 # Standard metrics that docs/source/userguide/metrics.rst does not list,
 # plus two rows whose table text is not a label. Comments are from
@@ -128,8 +203,8 @@ GROUP_WORD = {
 
 
 def main(argv):
-  """Resolve the input, parse and label it, and write the JSON (exit 1 on
-  a missing input or too few entries)."""
+  """Resolve the input, parse the firmware, and write the JSON (exit 1 on
+  a missing input, an unreadable table or too few entries)."""
   args = parse_args(argv)
   source = resolve_input(args.rst)
   if not os.path.isfile(source):
@@ -140,16 +215,159 @@ def main(argv):
     return 1
   try:
     labels = load_labels(source)
-  except OSError as error:
+    firmware = load_firmware(source)
+    metrics = build_metrics(firmware, labels)
+  except (OSError, MetricError) as error:
     sys.stderr.write("metric-labels: %s\n" % error)
     return 1
-  sys.stderr.write("metric-labels: %d entries\n" % len(labels))
-  if len(labels) < 100:
+  sys.stderr.write("metric-labels: %d entries\n" % len(metrics))
+  if len(metrics) < 100:
     sys.stderr.write(
-      "metric-labels: %d entries, need at least 100\n" % len(labels))
+      "metric-labels: %d entries, need at least 100\n" % len(metrics))
     return 1
-  write_labels(args.output, labels)
+  write_metrics(args.output, metrics)
   return 0
+
+
+class MetricError(Exception):
+  """A firmware table the generator cannot reconcile."""
+
+
+def firmware_root(metrics_rst):
+  """The firmware tree that holds a metrics.rst path: the tree root is
+  three levels above docs/source/userguide/."""
+  parts = metrics_rst.replace(os.sep, "/").split("/")
+  if parts[-4:-1] == ["docs", "source", "userguide"]:
+    return "/".join(parts[:-4])
+  return os.path.dirname(metrics_rst)
+
+
+def read_lines(path, what):
+  """The lines of one firmware file; a missing file is a MetricError."""
+  if not os.path.isfile(path):
+    raise MetricError("%s not found: %s" % (what, path))
+  with open(path, "r", encoding="utf-8") as handle:
+    return handle.read().splitlines()
+
+
+HEADER_NAME = re.compile(r'#define (MS_[A-Z0-9_]+)\s+"([^"]+)"')
+HEADER_FIELD = re.compile(
+  r"^\s*(OvmsMetric\w+|OvmsMetricVector<[^>]+>|OvmsMetricBitset<[^>]+>)"
+  r"\s*\*\s*(ms_\w+)\s*;")
+CTOR = re.compile(
+  r"(ms_\w+)\s*=\s*new\s+"
+  r"(OvmsMetric\w+|OvmsMetricVector<[^>]+>|OvmsMetricBitset<[^>]+>)"
+  r"\(([^;]*)\);")
+
+
+def main_dir(root):
+  """The main/ directory of the OVMS.V3 firmware inside a tree: the repo
+  keeps it at vehicle/OVMS.V3/main, an extracted build at main."""
+  for candidate in (os.path.join(root, "vehicle", "OVMS.V3", "main"),
+                    os.path.join(root, "main")):
+    if os.path.isfile(os.path.join(candidate, "metrics_standard.h")):
+      return candidate
+  raise MetricError("main/metrics_standard.h not found under %s" % root)
+
+
+def load_firmware(metrics_rst):
+  """The type and native unit of every standard metric, from
+  main/metrics_standard.h and main/metrics_standard.cpp. A define with no
+  constructor (one of the 9 aliases of section 7.1) maps to None; HAND
+  gives it its type and unit."""
+  main = main_dir(firmware_root(metrics_rst))
+  header = read_lines(os.path.join(main, "metrics_standard.h"),
+                      "metrics_standard.h")
+  source = read_lines(os.path.join(main, "metrics_standard.cpp"),
+                      "metrics_standard.cpp")
+
+  names = {}
+  for line in header:
+    found = HEADER_NAME.match(line.strip())
+    if found:
+      names[found.group(1)] = found.group(2)
+  if not names:
+    raise MetricError("no MS_* defines in metrics_standard.h")
+
+  fields = {}
+  for line in header:
+    found = HEADER_FIELD.match(line)
+    if found:
+      fields[found.group(2)] = found.group(1)
+
+  constructors = {}
+  for found in CTOR.finditer("\n".join(source)):
+    field, made, arguments = found.group(1), found.group(2), found.group(3)
+    parts = [part.strip() for part in arguments.split(",")]
+    if not parts or parts[0] not in names:
+      continue
+    unit = None
+    if len(parts) >= 3:
+      unit = UNIT_TEXT.get(parts[2], parts[2])
+    constructors[field] = (made, parts[0], unit)
+
+  metrics = {}
+  for field, (made, macro, unit) in constructors.items():
+    declared = fields.get(field)
+    if declared is None:
+      raise MetricError("%s has no declared field in metrics_standard.h"
+                        % field)
+    if type_word(declared) != type_word(made):
+      raise MetricError(
+        "%s is %s in the header but the constructor makes %s"
+        % (field, declared, made))
+    metrics[names[macro]] = {"type": type_word(declared), "unit": unit}
+  for name in names.values():
+    if name not in metrics:
+      metrics[name] = None
+  return metrics
+
+
+def type_word(declared):
+  """The type word of a declared or constructed metric class."""
+  base = declared.split("<", 1)[0]
+  if base not in TYPE_TEXT:
+    raise MetricError("unknown metric class %s" % declared)
+  return TYPE_TEXT[base]
+
+
+def build_metrics(firmware, labels):
+  """Join the firmware names, types and units with the labels, apply HAND,
+  and check that the result is the complete standard set."""
+  for name in sorted(labels):
+    if name not in firmware:
+      raise MetricError("labelled name is not a standard metric: %s" % name)
+  missing = sorted(name for name in firmware if name not in labels)
+  if missing:
+    raise MetricError("no label for %s" % ", ".join(missing))
+
+  metrics = []
+  for name in sorted(firmware):
+    known = firmware[name]
+    entry = {"name": name, "type": None, "unit": None, "label": labels[name]}
+    if known is not None:
+      entry["type"] = known["type"]
+      entry["unit"] = known["unit"]
+    for member, value in HAND.get(name, {}).items():
+      entry[member] = value
+    if entry["type"] is None:
+      raise MetricError("no type for %s" % name)
+    if entry["label"] == "":
+      raise MetricError("empty label for %s" % name)
+    metrics.append(entry)
+  return metrics
+
+
+def write_metrics(path, metrics):
+  """Write the sorted, two-space-indented JSON with a trailing newline."""
+  directory = os.path.dirname(path)
+  if directory:
+    os.makedirs(directory, exist_ok=True)
+  text = json.dumps({"metrics": metrics}, indent=2, ensure_ascii=False)
+  if not text.endswith("\n"):
+    text += "\n"
+  with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    handle.write(text)
 
 
 def resolve_input(argument):
@@ -177,7 +395,7 @@ def parse_args(argv):
   """The optional metrics.rst path and the -o output path."""
   parser = argparse.ArgumentParser(
     prog="metric-labels.py",
-    description="Build web/src/metrics/labels.json from the firmware metrics table.")
+    description="Build docs/api/metrics.json from the firmware metric tables.")
   parser.add_argument(
     "rst",
     nargs="?",
@@ -193,22 +411,9 @@ def parse_args(argv):
 
 def load_labels(path):
   """Parse the standard metrics table and derive every label."""
-  with open(path, "r", encoding="utf-8") as handle:
-    lines = handle.read().splitlines()
+  lines = read_lines(path, "metrics.rst")
   rows = parse_standard_table(lines)
   return labels_from_rows(rows)
-
-
-def write_labels(path, labels):
-  """Write the sorted, two-space-indented JSON with a trailing newline."""
-  directory = os.path.dirname(path)
-  if directory:
-    os.makedirs(directory, exist_ok=True)
-  text = json.dumps(labels, indent=2, sort_keys=True, ensure_ascii=False)
-  if not text.endswith("\n"):
-    text += "\n"
-  with open(path, "w", encoding="utf-8", newline="\n") as handle:
-    handle.write(text)
 
 
 def is_table_border(line):

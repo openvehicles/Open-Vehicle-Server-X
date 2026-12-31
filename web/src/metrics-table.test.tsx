@@ -41,6 +41,26 @@ it("shows the label, the raw name, the value and the updated time", () =>
   expect(screen.getByText("1 min ago")).toBeTruthy();
   });
 
+// SPEC §33.10: the labels and units come from docs/api/metrics.json now,
+// and every value the two old files carried is unchanged. Three samples;
+// v.e.gear has no unit, so its Unit cell stays empty.
+it("metrics table shows the same label and unit as before", () =>
+  {
+  render(<MetricsTable items=
+    {[
+    { name: "v.b.soc", value: "88.5", updated: RECENT, stale: false },
+    { name: "v.p.speed", value: "0", updated: RECENT, stale: false },
+    { name: "v.e.gear", value: "1", updated: RECENT, stale: false },
+    ]} />);
+  expect(screen.getByText("State of charge")).toBeTruthy();
+  expect(screen.getByText("%")).toBeTruthy();
+  expect(screen.getByText("Vehicle speed")).toBeTruthy();
+  expect(screen.getByText("km/h")).toBeTruthy();
+  expect(screen.getByText("Gear/direction; negative=reverse, 0=neutral")).toBeTruthy();
+  const gearRow = screen.getAllByText("v.e.gear")[0]!.closest("tr") as HTMLTableRowElement;
+  expect(gearRow.cells[3].textContent).toBe("");
+  });
+
 it("search by name", async () =>
   {
   const user = userEvent.setup();

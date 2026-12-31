@@ -4,7 +4,7 @@
 // Part of OVMS Server X (https://openvehicles.com/), the Rust rewrite of the OVMS vehicle server.
 
 import { withUnit, type MetricBag } from "./metrics";
-import units from "../metrics/units.json";
+import { UNITS } from "../metrics/standard";
 
 // Pure functions from a `MetricBag` to the view models the status widgets
 // render (ui-plan §4). Nothing here touches the network, React or the
@@ -27,10 +27,10 @@ export const TYRE_MAX = 300;
 // A tyre more than this far from the vehicle's mean pressure is flagged.
 export const TYRE_TOLERANCE_KPA = 25;
 
-// `metrics/units.json` maps metric name to unit. An exact hit wins;
-// otherwise the longest key that is a dotted suffix of the name wins, so
-// a custom metric `xcar1.v.b.soc` still gets `%`.
-const unitTable = units as Record<string, string>;
+// The names file (docs/api/metrics.json) maps metric name to unit. An
+// exact hit wins; otherwise the longest key that is a dotted suffix of
+// the name wins, so a custom metric `xcar1.v.b.soc` still gets `%`.
+const unitTable = UNITS;
 
 export function unitFor(name: string): string
   {

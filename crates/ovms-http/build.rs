@@ -21,6 +21,10 @@ fn main()
   {
   let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest"));
   let web = manifest.join("../../web");
+  // The UI imports the standard-metric names file from outside `web/`
+  // (docs/api/metrics.json, SPEC §33.10); a regeneration must rebuild it.
+  let metric_names = manifest.join("../../docs/api/metrics.json");
+  println!("cargo:rerun-if-changed={}", metric_names.display());
   println!("cargo:rerun-if-env-changed=OVMS_SKIP_WEB_BUILD");
   for relative in
     [
@@ -54,7 +58,7 @@ fn main()
   // shipped: it is newer than the sources, so the age test alone keeps it.
   let placeholder = std::fs::read_to_string(&index).map(|text| text.contains("UI build skipped.")).unwrap_or(false);
   println!("cargo:rerun-if-changed={}", index.display());
-  if placeholder || stale(&web, &index)
+  if placeholder || stale(&web, &index) || stale_file(&metric_names, &index)
     {
     let install = Command::new("npm").arg("ci").current_dir(&web).status().expect("npm ci");
     if !install.success()
@@ -102,6 +106,18 @@ fn stale(web: &Path, index: &Path) -> bool
       }
     }
   false
+  }
+
+/// Whether one file outside the UI tree is newer than the built
+/// `index.html`; a missing build is stale too.
+fn stale_file(path: &Path, index: &Path) -> bool
+  {
+  let Ok(built) = mtime(index)
+  else
+    {
+    return true;
+    };
+  mtime(path).is_ok_and(|when| when > built)
   }
 
 /// The file's last modification time.

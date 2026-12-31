@@ -280,7 +280,7 @@ At 10,000 vehicles with about 250 metrics each, the store uses roughly 400 MB.
 - **Paranoid records.** An `E` message is never unpacked (section 8.1).
 - **Testing.** Fixture tests compare `render(unpack(x))` with `x` **numerically**, not byte for byte, for `K` and for `M` records. For `M` the result must equal the integer or decimal text the module sent, at that field's own resolution. `v2.*` fields must match exactly.
 
-**Labels.** The UI gets labels for standard metrics from `web/src/metrics/labels.json`. That file is generated once from `docs/source/userguide/metrics.rst` (firmware repository) by a script in `tools/` and committed. That table lacks 17 of the 207 `MS_*` names; the UI shows the raw name for them. API items carry no label.
+**Labels.** The names, types, units and labels of the 207 standard metrics are in `docs/api/metrics.json` (section 33.10). The web UI reads that file. API items carry no label.
 
 ### 7.2 Presence
 
@@ -2698,6 +2698,69 @@ The server has one Model Context Protocol (MCP) endpoint, so that an AI client c
 - A key is not limited to one vehicle (M3). The tools take a `vehicle_id`, and the registry decides, as it does for REST. A vehicle that the key's owner cannot reach is refused exactly as REST refuses it.
 - `lock_vehicle` takes the vehicle PIN as an argument. The PIN passes through the AI client and its provider. The command log redacts it (section 7.4); the AI provider's log may not.
 - A key is revoked as before, with `me.keys.delete`. It takes effect on the next request.
+
+## 33. OVMS-X app support (owner, 2026-12-31)
+
+The owner's decisions and the reasons are in `~/Documents/ovms/OVMS-X-design/server-brief.md`. This section is normative; the sections it names are updated with it.
+
+### 33.1 Phone push registration over HTTP v2
+
+To be written.
+
+### 33.2 Expo delivery
+
+To be written.
+
+### 33.3 Sign-in for the app through the browser
+
+To be written.
+
+### 33.4 Safe command retry
+
+To be written.
+
+### 33.5 Vehicle list: VIN, type and metrics
+
+To be written.
+
+### 33.6 Metric history, and no location history
+
+To be written.
+
+### 33.7 Notification subtype
+
+To be written.
+
+### 33.8 Named commands
+
+To be written.
+
+### 33.9 App settings store
+
+To be written.
+
+### 33.10 Metric names file
+
+No API operation and no database change is added. The file is documentation that clients copy at build time.
+
+- **File.** `docs/api/metrics.json` is one JSON object: `{"metrics": [{"name", "type", "unit", "label"}]}`. It lists all 207 standard metrics (the `MS_*` names of the firmware), sorted by `name`. A name appears once.
+- **Members.** `name` is the metric name. `type` is one of `bool`, `int`, `float`, `string`, `vector`, `set`; it is taken from the firmware metric header. `unit` is the unit text (for example `%`, `km`, `°C`), or `null` when the metric has none. `label` is the human label of section 7.1 and is never empty. No other member is present.
+- **Generator.** `tools/metric-labels.py` writes the file. It reads the name and the label from the firmware user guide, and the type and the native unit from the firmware metric header and source. The unit is the one that the value on the wire has. The file is committed. A reader never gets it from the server at run time.
+- **Web UI.** The UI imports `docs/api/metrics.json` at build time. The files `web/src/metrics/labels.json` and `web/src/metrics/units.json` are removed. A unit that the UI showed wrongly before now follows the firmware (for example `v.c.time` in seconds).
+- **Fix of section 7.1.** All 207 names have a label. The earlier sentence that 17 names lack one was wrong, and it is removed.
+- **Check.** A test reads the file and checks the shape, the order, the count of 207, the allowed types and that every label is non-empty.
+
+### 33.11 Vehicle artwork
+
+Hosting work outside this repository. The server has no artwork routes.
+
+### 33.12 Admin broadcast
+
+To be written.
+
+### 33.13 Unused phone registrations
+
+To be written.
 
 ## Open questions for the owner
 

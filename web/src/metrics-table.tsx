@@ -5,11 +5,11 @@
 
 // The vehicle page's Metrics tab: the live metric rows as a searchable,
 // prefix-filtered table with friendly labels, units and relative update
-// times (labels.json and units.json carry the names; rounds W4 and ui7).
+// times (docs/api/metrics.json carries the names; SPEC §7.1, §33.10).
 
 import { useMemo, useState } from "react";
 import { ListTree } from "lucide-react";
-import labels from "@/metrics/labels.json";
+import { LABELS, UNITS } from "@/metrics/standard";
 import { CopyButton } from "@/components/copy-button";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { Toolbar } from "@/components/toolbar";
@@ -21,9 +21,9 @@ import { RelativeTime } from "@/components/relative-time";
 import type { Row } from "./rpc";
 export { rowsOf } from "./rows";
 
-const names = labels as Record<string, string>;
+const names = LABELS;
 
-// A metric's friendly label, or the raw name when labels.json has none.
+// A metric's friendly label, or the raw name when the names file has none.
 export function labelOf(name: string): string
   {
   return names[name] ?? name;
@@ -50,22 +50,8 @@ export function ageOf(updated: string, now: number): string
   return `${Math.floor(minutes / 60)}h`;
   }
 
-// The unit table is round W4's file (`metrics/units.json`). Until it
-// exists the glob matches nothing and every metric shows an empty unit;
-// once W4 commits the file the same code picks it up with no change here.
-const unitFiles = import.meta.glob("./metrics/units.json", { eager: true }) as Record<string, unknown>;
-const UNITS: Record<string, string> = (() =>
-  {
-  const mod = unitFiles["./metrics/units.json"];
-  if (!mod || typeof mod !== "object")
-    {
-    return {};
-    }
-  const table = (mod as { default?: unknown }).default ?? mod;
-  return table !== null && typeof table === "object" && !Array.isArray(table) ? table as Record<string, string> : {};
-  })();
-
-// A metric's unit from the units table, "" when none is known.
+// A metric's unit from the names file (SPEC §33.10); a name with no unit
+// there shows an empty unit cell.
 function unitOf(name: string): string
   {
   return UNITS[name] ?? "";

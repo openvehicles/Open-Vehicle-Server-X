@@ -211,7 +211,7 @@ function activeGrant(overrides: Partial<Grant> = {}): Grant
     perms: "read",
     created_by: "alice",
     created_at: T0,
-    expires_at: "2026-12-25T08:30:00Z",
+    expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
     revoked_at: null,
     revoked_by: null,
     ticket_id: 7,
