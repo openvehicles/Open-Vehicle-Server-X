@@ -79,6 +79,10 @@ export type Place =
   | { name: "forum"; at: ForumView }
   | { name: "support"; at: SupportView }
   | { name: "sign-in" }
+  // SPEC §33.3: the app sign-in page keeps the app's query (redirect,
+  // state, code_challenge) in its place, so a forced password change and a
+  // sign-in return land back on the full address.
+  | { name: "app-sign-in"; query?: string }
   | { name: "register" }
   | { name: "verify-email" }
   | { name: "verify-target" }
@@ -216,6 +220,11 @@ export function parsePath(path: string): Place
     {
     return { name: "sign-in" };
     }
+  if (parts[0] === "app-sign-in")
+    {
+    const q = rawQuery(path);
+    return q === "" ? { name: "app-sign-in" } : { name: "app-sign-in", query: q };
+    }
   if (parts[0] === "register")
     {
     return { name: "register" };
@@ -268,6 +277,15 @@ function query(path: string): URLSearchParams
   {
   const at = path.indexOf("?");
   return new URLSearchParams(at === -1 ? "" : path.slice(at + 1));
+  }
+
+// The raw query string of a path, without the `?`. The app sign-in query
+// is round-tripped as it came (SPEC §33.3): re-encoding it could reorder
+// or rewrite the app's parameters.
+function rawQuery(path: string): string
+  {
+  const at = path.indexOf("?");
+  return at === -1 ? "" : path.slice(at + 1);
   }
 
 // The part as a positive safe integer, or null.
@@ -501,7 +519,7 @@ function supportPath(at: SupportView): string
 // Whether a place is reachable without a session.
 export function isPublicPlace(name: Place["name"]): boolean
   {
-  return name === "sign-in" || name === "register" || name === "verify-email" || name === "verify-target" || name === "reset" || name === "reset-confirm";
+  return name === "sign-in" || name === "app-sign-in" || name === "register" || name === "verify-email" || name === "verify-target" || name === "reset" || name === "reset-confirm";
   }
 
 // Where a sign-in lands: the forced password change first, the deep link
@@ -511,6 +529,10 @@ export function placeAfterSignIn(asked: Place, mustChange: boolean): Place
   if (mustChange)
     {
     return { name: "password" };
+    }
+  if (asked.name === "app-sign-in")
+    {
+    return asked;
     }
   if (asked.name === "password" || isPublicPlace(asked.name) || asked.name === "site")
     {
@@ -563,6 +585,10 @@ function placePath(place: Place): string
   if (place.name === "sign-in")
     {
     return "/sign-in";
+    }
+  if (place.name === "app-sign-in")
+    {
+    return place.query ? `/app-sign-in?${place.query}` : "/app-sign-in";
     }
   if (place.name === "register")
     {

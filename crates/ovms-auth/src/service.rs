@@ -81,6 +81,15 @@ use crate::jwt::
   JwtKey,
   ACCESS_TTL,
   };
+use crate::app_sign::
+  {
+  hash_bytes,
+  new_app_code,
+  pkce_ok,
+  AppCode,
+  AppCodeStore,
+  AppSignIn,
+  };
 use crate::oidc;
 use crate::password::
   {
@@ -374,6 +383,10 @@ struct Inner
   /// SPEC §9.1 (D18): minutes between reset or verification mails for one
   /// identifier, read live. `0` sends none.
   reset_mail_minutes: ArcSwap<u64>,
+  /// SPEC §33.3: `[auth] app_redirects` and `app_code_seconds`, read live.
+  app_sign: ArcSwap<AppSignIn>,
+  /// SPEC §33.3: the one-time codes of the browser sign-in, in memory.
+  app_codes: AppCodeStore,
   /// The last mail per identifier. A request inside the window answers 204
   /// with no mail, so the gate never refuses.
   reset_mail: Mutex<ExpiryLru<String, std::time::Instant>>,
@@ -437,10 +450,107 @@ impl Auth
         captcha_cost: ArcSwap::from_pointee(limits.captcha_cost.max(1)),
         reset_mail_minutes: ArcSwap::from_pointee(limits.reset_mail_minutes),
         reset_mail: Mutex::new(ExpiryLru::new()),
+        app_sign: ArcSwap::from_pointee(AppSignIn::defaults()),
+        app_codes: AppCodeStore::new(),
         }),
       };
     auth.ensure_admin().await?;
     Ok(auth)
+    }
+
+  /// SPEC §33.3: the live `[auth] app_redirects` and `app_code_seconds`.
+  /// An empty redirect list turns browser sign-in off. Both hot-reload.
+  pub fn configure_app_sign_in(&self, redirects: Vec<String>, code_seconds: u64)
+    {
+    self.inner.app_sign.store(Arc::new(AppSignIn::new(redirects, code_seconds)));
+    }
+
+  /// Whether browser sign-in for the app is on (SPEC §33.3).
+  pub fn app_sign_in_enabled(&self) -> bool
+    {
+    self.inner.app_sign.load().enabled()
+    }
+
+  /// Whether `redirect` is exactly an entry of `[auth] app_redirects`.
+  pub fn app_redirect_allowed(&self, redirect: &str) -> bool
+    {
+    self.inner.app_sign.load().allows(redirect)
+    }
+
+  /// Issue a one-time code for the cookie session that approved the app
+  /// sign-in (SPEC §33.3). The answer is the code; only its SHA-256 is kept.
+  pub fn issue_app_code(&self, user_id: i64, challenge: &str, session_hash: [u8; 32], auth_time: Option<i64>) -> String
+    {
+    let now = unix_ms();
+    let seconds = self.inner.app_sign.load().code_seconds();
+    let code = new_app_code();
+    self.inner.app_codes.insert(hash_bytes(&code), AppCode
+      {
+      user_id,
+      challenge: challenge.to_string(),
+      session_hash,
+      auth_time,
+      expires_at: now.saturating_add((seconds as i64).saturating_mul(1000)),
+      }, now);
+    code
+    }
+
+  /// Redeem a one-time code (SPEC §33.3). Every failure is the same
+  /// `InvalidCredentials`. A wrong verifier still spends the code. The
+  /// code is void when the web session has ended or the user is disabled.
+  pub async fn redeem_app_code(&self, code: &str, verifier: &str) -> Result<(User, Option<i64>), AuthError>
+    {
+    let now = unix_ms();
+    let Some(entry) = self.inner.app_codes.take(&hash_bytes(code))
+    else
+      {
+      return Err(AuthError::InvalidCredentials);
+      };
+    if entry.expires_at <= now
+      {
+      return Err(AuthError::InvalidCredentials);
+      }
+    if !pkce_ok(verifier, &entry.challenge)
+      {
+      return Err(AuthError::InvalidCredentials);
+      }
+    if self.session_hash_open(&entry.session_hash, now).await.is_err()
+      {
+      return Err(AuthError::InvalidCredentials);
+      }
+    let user = self.inner.store.get_user(entry.user_id).await.map_err(|_| AuthError::InvalidCredentials)?;
+    if user.disabled
+      {
+      return Err(AuthError::InvalidCredentials);
+      }
+    Ok((user, entry.auth_time))
+    }
+
+  /// Whether the cookie session whose token hash is `hash` is still open
+  /// (SPEC §33.3: a code is void after the web session ends).
+  pub async fn session_hash_open(&self, hash: &[u8; 32], now: i64) -> Result<(), AuthError>
+    {
+    if self.inner.kernel.registry().is_revoked("session", &hex(hash))
+      {
+      return Err(AuthError::InvalidCredentials);
+      }
+    let session = self.inner.store.get_session(hash).await.map_err(|_| AuthError::InvalidCredentials)?;
+    if session.expires_at <= now
+      {
+      return Err(AuthError::InvalidCredentials);
+      }
+    let user = self.inner.store.get_user(session.user_id).await.map_err(|_| AuthError::InvalidCredentials)?;
+    if user.disabled
+      {
+      return Err(AuthError::Disabled);
+      }
+    Ok(())
+    }
+
+  /// SPEC §14, §33.3: charge one place in the per-address login bucket.
+  pub fn login_ip_charge(&self, source_ip: &str) -> Result<(), AuthError>
+    {
+    self.inner.throttle.charge_ip(source_ip)
     }
 
   /// Apply new hashing and login limits on reload; every hot value is read

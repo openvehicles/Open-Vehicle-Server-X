@@ -567,13 +567,14 @@ async fn oidc_start_validates_return_to()
     assert_eq!(hit.status, 400, "return_to {bad:?} must be refused");
     assert_eq!(hit.body["code"], "validation", "return_to {bad:?} is a validation error");
     }
-  // Review S14: 512 characters is the cap. The boundary is accepted; one
+  // 2048 characters is the cap (SPEC §33.3: the app sign-in page
+  // travels in it). The boundary is accepted; one
   // past it is a validation error.
-  let at_cap = format!("/{}", "a".repeat(511));
-  assert_eq!(at_cap.len(), 512);
+  let at_cap = format!("/{}", "a".repeat(2047));
+  assert_eq!(at_cap.len(), 2048);
   let hit = start(&lab, &at_cap).await;
-  assert_eq!(hit.status, 302, "512 characters is the cap and is accepted");
-  let over = format!("/{}", "a".repeat(512));
+  assert_eq!(hit.status, 302, "2048 characters is the cap and is accepted");
+  let over = format!("/{}", "a".repeat(2048));
   let hit = start(&lab, &over).await;
   assert_eq!(hit.status, 400, "513 characters is refused");
   assert_eq!(hit.body["code"], "validation");

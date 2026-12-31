@@ -201,6 +201,12 @@ captcha_cost = 1000
 # altcha or off. altcha: auth.register needs a solved proof-of-work payload from auth.captcha (self-hosted, no third party). SPEC §9.1.
 captcha = "altcha"
 
+# Redirect addresses the OVMS-X app may use for browser sign-in (SPEC §33.3). Default ["com.openvehicles.ovmsx:/sign-in"]. Empty turns the feature off. An entry needs a scheme with a period, or https. Hot-reloads.
+app_redirects = ["com.openvehicles.ovmsx:/sign-in"]
+
+# Life of a one-time app sign-in code, in seconds (SPEC §33.3). Default 60. Hot-reloads (read when a code is issued).
+app_code_seconds = 60
+
 # Optional. Repeat the table for each provider. Commented out: no providers are configured.
 # Sign-in is the authorization code flow with PKCE (SPEC §9.2). Hot-reloads (SPEC §12).
 # [[auth.oidc]]

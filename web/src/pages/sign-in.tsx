@@ -45,7 +45,10 @@ function signInReturnUrl(): string
     return wanted;
     }
   const path = location.pathname.startsWith("//") ? "/" : location.pathname;
-  return path === "/sign-in" || path === "" ? "/" : path;
+  // SPEC §33.3: the app sign-in page keeps its query through sign-in, so
+  // the fallback carries the search string of the current address.
+  const here = path + location.search;
+  return path === "/sign-in" || path === "" ? "/" : here;
   }
 
 // The sign-in card: password stage first, the TOTP stage on demand, and

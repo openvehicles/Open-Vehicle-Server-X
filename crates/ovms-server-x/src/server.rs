@@ -1074,6 +1074,8 @@ async fn build(config: Config, path: Option<PathBuf>, shutdown_tx: watch::Sender
   let oidc = oidc_providers(&config).map_err(|err| format!("oidc: {err}"))?;
   auth.configure_oidc(&config.http.public_url, oidc);
   auth.configure_stopforumspam(stopforumspam_config(&config));
+  // SPEC §33.3: the app redirect list and the code lifetime, both live.
+  auth.configure_app_sign_in(config.auth.app_redirects.clone(), config.auth.app_code_seconds);
   if config.http.public_url.is_empty()
     {
     for provider in &config.auth.oidc
@@ -1492,6 +1494,8 @@ fn reload_shared(shared: &Shared) -> Result<(), String>
   shared.auth.configure_passkeys(&new.http.public_url, &new.server.public_name);
   shared.auth.configure_oidc(&new.http.public_url, oidc);
   shared.auth.configure_stopforumspam(stopforumspam_config(&new));
+  // SPEC §33.3: the app redirect list and the code lifetime hot-reload.
+  shared.auth.configure_app_sign_in(new.auth.app_redirects.clone(), new.auth.app_code_seconds);
   if let Err(err) = shared.mail.apply(&mail)
     {
     tracing::error!(target: "config", "reload refused: mail: {err}");

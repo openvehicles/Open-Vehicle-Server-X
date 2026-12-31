@@ -36,6 +36,9 @@ pub const INTERACTIVE_ONLY: &[&str] = &[
   "vehicle.grants.create",
   "me.grants.list",
   "vehicle.password.set",
+  // SPEC §33.3: `auth.app.authorize` takes the cookie session only. An
+  // API key answers 403.
+  "auth.app.authorize",
 ];
 
 /// Allowed while `must_change_password` is set. SPEC §8.4.

@@ -448,6 +448,19 @@ impl Throttle
     let _ = self.ip_block(&self.inner.ips, &ip, limits.per_ip_per_minute, true);
     }
 
+  /// SPEC §14, §33.3: spend one place in the interactive per-address login
+  /// bucket. `auth.app.token` has no account, so only the address counts.
+  pub(crate) fn charge_ip(&self, ip: &str) -> Result<(), AuthError>
+    {
+    let ip = ip_key(ip);
+    let limits = self.inner.limits.load();
+    if let Some(after) = self.ip_block(&self.inner.ips, &ip, limits.per_ip_per_minute, true)
+      {
+      return deny(false, after);
+      }
+    Ok(())
+    }
+
   /// Clear the (account, source) pair after a successful login, so one
   /// failure never outlives the success that followed it.
   pub(crate) fn success(&self, account: &str, ip: &str, kind: NameKind)

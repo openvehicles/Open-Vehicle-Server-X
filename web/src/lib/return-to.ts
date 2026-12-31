@@ -32,7 +32,7 @@ export type ReturnTarget =
 // whose first segment is one of them opens in the SPA; anything else is a
 // page the server renders (a forum thread, a support ticket such as
 // /support/t/12) and leaves the SPA, whatever `ui_path` is.
-const UI_ROUTES = new Set(["sign-in", "register", "verify-email", "verify-target", "reset", "password", "account", "admin", "vehicles"]);
+const UI_ROUTES = new Set(["sign-in", "app-sign-in", "register", "verify-email", "verify-target", "reset", "password", "account", "admin", "vehicles"]);
 
 // Where a `return_to` should go: a UI path for the SPA router, or an
 // absolute URL for `location.assign`. `null` — an absent, empty or

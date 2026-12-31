@@ -7,6 +7,7 @@
 //! OIDC external identity sign-in (SPEC §9). The store methods for those
 //! rows are already in `ovms-store`.
 
+mod app_sign;
 mod cipher;
 mod captcha;
 mod device;
@@ -29,6 +30,17 @@ pub use cipher::
   totp_aad,
   vehicle_aad,
   DataKey,
+  };
+pub use app_sign::
+  {
+  challenge_ok,
+  hash_bytes as app_hash,
+  pkce_ok,
+  pkce_s256,
+  AppSignIn,
+  APP_CODE_CAP,
+  APP_CODE_SECONDS_DEFAULT,
+  APP_REDIRECT_DEFAULT,
   };
 pub use captcha::
   {

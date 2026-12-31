@@ -3306,6 +3306,7 @@ dependencies = [
  "ovms-v2",
  "p256",
  "parking_lot",
+ "percent-encoding",
  "rmcp",
  "rust-embed",
  "serde_cbor_2",

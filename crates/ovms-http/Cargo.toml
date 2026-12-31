@@ -36,6 +36,9 @@ tower-http.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 rust-embed = "8"
+# Query encoding of the app sign-in redirect (SPEC §33.3). Already in the
+# graph as a dependency of `url`.
+percent-encoding = "2"
 
 [features]
 # The landing pages (SPEC §15.1, §26.14): the sitemap's landing list and,

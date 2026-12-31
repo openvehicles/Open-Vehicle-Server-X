@@ -237,6 +237,41 @@ pub fn captcha_invalid() -> Problem
     }
   }
 
+/// `auth.app.authorize`: `redirect` is not exactly an entry of
+/// `[auth] app_redirects` (SPEC §33.3). The server never redirects to it.
+pub fn app_redirect_invalid() -> Problem
+  {
+  Problem
+    {
+    status: 400,
+    code: "app_redirect_invalid",
+    title: "Bad Request",
+    detail: boxed("The redirect address is not allowed."),
+    errors: Box::from([]),
+    authenticate: None,
+    retry_after: None,
+    allow: None,
+    }
+  }
+
+/// `auth.app.token`: the code is unknown, used or expired, the verifier is
+/// wrong, the web session has ended or the user is disabled (SPEC §33.3).
+/// One answer for all of them.
+pub fn app_code_invalid() -> Problem
+  {
+  Problem
+    {
+    status: 400,
+    code: "app_code_invalid",
+    title: "Bad Request",
+    detail: boxed("The sign-in code is not valid."),
+    errors: Box::from([]),
+    authenticate: None,
+    retry_after: None,
+    allow: None,
+    }
+  }
+
 /// The OIDC callback failed: bad `state`, `nonce` or code, an unverifiable
 /// ID token, or the provider answered `error`. The contract lists
 /// `oidc_failed` among the `400` codes; the detail explains the refusal

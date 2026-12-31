@@ -344,6 +344,15 @@ pub struct Auth
   /// 1000. Hot-reloads (read when the challenge is issued).
   #[serde(default = "default_captcha_cost")]
   pub captcha_cost: u64,
+  /// SPEC §12, §33.3: the redirect addresses the app may use. Empty turns
+  /// browser sign-in off. Default `["com.openvehicles.ovmsx:/sign-in"]`.
+  /// Hot-reloads.
+  #[serde(default = "default_app_redirects")]
+  pub app_redirects: Vec<String>,
+  /// SPEC §12, §33.3: the life of a one-time app sign-in code, in seconds.
+  /// Default 60. Hot-reloads (read when a code is issued).
+  #[serde(default = "default_app_code_seconds")]
+  pub app_code_seconds: u64,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -884,6 +893,18 @@ fn default_bulk_mails_per_minute() -> u64
   60
   }
 
+/// SPEC §12, §33.3: the default app redirect of OVMS-X.
+fn default_app_redirects() -> Vec<String>
+  {
+  vec!["com.openvehicles.ovmsx:/sign-in".to_string()]
+  }
+
+/// SPEC §12, §33.3: a one-time app sign-in code lives 60 seconds.
+fn default_app_code_seconds() -> u64
+  {
+  60
+  }
+
 /// SPEC §9.1, §30 D20: ten times the built-in cost of 100.
 fn default_captcha_cost() -> u64
   {
@@ -1408,6 +1429,8 @@ impl Default for Auth
       data_key_file: String::new(),
       oidc: Vec::new(),
       captcha_cost: default_captcha_cost(),
+      app_redirects: default_app_redirects(),
+      app_code_seconds: default_app_code_seconds(),
       }
     }
   }
@@ -1726,6 +1749,15 @@ impl Config
         }
       }
     check_mock_endpoints(self)?;
+    // SPEC §12, §33.3: an `app_redirects` entry has a scheme with a period,
+    // or is an `https` address. Any other entry is a config error.
+    for entry in &self.auth.app_redirects
+      {
+      if !app_redirect_ok(entry)
+        {
+        return Err(format!("auth.app_redirects: '{entry}' must have a scheme that contains a period, or be an https address"));
+        }
+      }
     Ok(())
     }
 
@@ -2127,6 +2159,22 @@ fn resolved_key(path: &str, data_dir: &str, file: &str) -> PathBuf
     {
     PathBuf::from(path)
     }
+  }
+
+/// SPEC §12, §33.3: a redirect entry is allowed when its scheme contains a
+/// period, or when the address is `https`.
+fn app_redirect_ok(entry: &str) -> bool
+  {
+  let Some((scheme, _)) = entry.split_once(':')
+  else
+    {
+    return false;
+    };
+  if scheme.is_empty()
+    {
+    return false;
+    }
+  scheme.eq_ignore_ascii_case("https") || scheme.contains('.')
   }
 
 /// `http.public_url` must be an http or https URL with a host; empty is
@@ -2900,6 +2948,44 @@ fn mcp_command_wait_seconds_range_is_refused()
     assert_eq!(config.auth.captcha, super::Captcha::Altcha);
     let err = Config::parse_with("[auth]\ncaptcha = \"recaptcha\"\n", false).unwrap_err();
     assert!(err.to_ascii_lowercase().contains("captcha"), "{err}");
+    }
+
+  /// SPEC §12, §33.3: an `app_redirects` entry needs a scheme with a
+  /// period, or `https`. The default custom scheme is accepted; `myapp`
+  /// and `http` are refused.
+  #[test]
+  fn app_redirect_config_needs_a_period_or_https()
+    {
+    let config = Config::default();
+    assert_eq!(config.auth.app_redirects, vec!["com.openvehicles.ovmsx:/sign-in".to_string()]);
+    assert_eq!(config.auth.app_code_seconds, 60);
+    assert!(config.validate().is_ok());
+    let parsed = Config::parse_with("[auth]\napp_redirects = [\"com.openvehicles.ovmsx:/sign-in\"]\n", false).unwrap();
+    assert_eq!(parsed.auth.app_redirects, vec!["com.openvehicles.ovmsx:/sign-in".to_string()], "the default custom scheme is accepted");
+    let https = Config::parse_with("[auth]\napp_redirects = [\"https://app.example/cb\"]\n", false).unwrap();
+    assert_eq!(https.auth.app_redirects, vec!["https://app.example/cb".to_string()], "an https address is accepted");
+    let dotted = Config::parse_with("[auth]\napp_redirects = [\"com.example.app:/cb\"]\n", false).unwrap();
+    assert_eq!(dotted.auth.app_redirects, vec!["com.example.app:/cb".to_string()], "a scheme with a period is accepted");
+    let bare = Config::parse_with("[auth]\napp_redirects = [\"myapp:/cb\"]\n", false).unwrap_err();
+    assert!(bare.contains("app_redirects"), "{bare}");
+    let http = Config::parse_with("[auth]\napp_redirects = [\"http://app.example/cb\"]\n", false).unwrap_err();
+    assert!(http.contains("app_redirects"), "{http}");
+    let empty = Config::parse_with("[auth]\napp_redirects = []\n", false).unwrap();
+    assert!(empty.auth.app_redirects.is_empty(), "an empty list turns the feature off");
+    }
+
+  /// SPEC §12, §33.3: `app_code_seconds` must be 10 to 600; outside the
+  /// range the config is refused, at start-up and on a reload.
+  #[test]
+  fn app_code_seconds_range()
+    {
+    assert!(Config::parse_with("[auth]\napp_code_seconds = 10\n", false).is_ok());
+    assert!(Config::parse_with("[auth]\napp_code_seconds = 600\n", false).is_ok());
+    for value in [9, 601]
+      {
+      let err = Config::parse_with(&format!("[auth]\napp_code_seconds = {value}\n"), false).unwrap_err();
+      assert!(err.contains("app_code_seconds"), "{err}");
+      }
     }
 
   /// D29 (SPEC §26.4, §30, stage 7 round x7b): `[forum] max_nesting`,

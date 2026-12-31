@@ -94,7 +94,7 @@ info:
 
     ## Interactive-only operations
 
-    Operations that change credentials or the account itself (`auth.reauth`, `me.update`, `me.delete`, `me.password.set`, `vehicle.password.set`, `me.totp.*` except `get`, `me.passkeys.create|delete`, `me.identities.delete`, `me.keys.create|delete`, `me.sessions.delete`, `me.sessions.deleteOthers`, `vehicle.grants.create`) refuse API keys with `403` `forbidden`. This keeps a leaked key from minting new keys. This rule is normative and is also stated in SPEC §8.4.
+    Operations that change credentials or the account itself (`auth.reauth`, `me.update`, `me.delete`, `me.password.set`, `vehicle.password.set`, `me.totp.*` except `get`, `me.passkeys.create|delete`, `me.identities.delete`, `me.keys.create|delete`, `me.sessions.delete`, `me.sessions.deleteOthers`, `vehicle.grants.create`, `auth.app.authorize`) refuse API keys with `403` `forbidden`. This keeps a leaked key from minting new keys. This rule is normative and is also stated in SPEC §8.4.
 
     ## Recent re-authentication
 
@@ -612,6 +612,103 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v2/auth/app/authorize:
+    post:
+      operationId: auth.app.authorize
+      tags: [auth]
+      summary: "Approve or refuse the sign-in of the app"
+      description: |
+        The last step of the browser sign-in of the OVMS-X app (SPEC §33.3). The web UI page `app-sign-in` calls it after the user pressed Continue or Cancel. It makes a one-time code for the app and answers the address that the browser goes to.
+
+        With `approve: true` the answer `redirect_to` is `<redirect>?code=<code>&state=<state>`. With `approve: false` no code is made and it is `<redirect>?error=access_denied&state=<state>`. When `redirect` already has a query, `&` replaces `?`. A `redirect` that is not exactly an entry of `[auth] app_redirects` answers `400` `app_redirect_invalid`; the server never redirects to it. A bad `state` (1 to 512 characters) or `code_challenge` (43 base64url characters, S256 only) answers `400` `validation`. With `[auth] app_redirects` empty the operation answers `404` `feature_disabled`.
+
+        The caller needs the session cookie: a bearer JWT is refused with `403` `forbidden`, as an API key is. The normal `Origin` check of a cookie request applies. Without a credential the answer is `401` `unauthenticated`. The code lives `[auth] app_code_seconds` (default 60) and is held in memory (SPEC §33.3).
+
+        **Who:** a signed-in user, acting on their own account. **API key permission:** none; an API key gets `403` `forbidden` (interactive credentials only). **Session cookie only.** REST only (`x-websocket: false`).
+      x-websocket: false
+      x-access: write
+      security:
+        - session: []
+      requestBody:
+        required: true
+        description: "Request body, schema `AppAuthorizeRequest`."
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppAuthorizeRequest"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "The address to go to."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAuthorizeResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v2/auth/app/token:
+    post:
+      operationId: auth.app.token
+      tags: [auth]
+      summary: "Exchange the one-time code of the app for tokens"
+      description: |
+        The app calls this after the browser sign-in (SPEC §33.3) with the `code` from the redirect and the `code_verifier` whose SHA-256 (base64url, no padding) is the `code_challenge` it sent. The answer is a `TokenPair`, made as for `auth.login` with `session: false`: the same scope, and a new refresh family that `me.sessions.list` shows as kind `token`. Its `auth_time` is the `auth_time` of the web session that approved the code.
+
+        Every failure is the same `400` `app_code_invalid`: an unknown, used or expired code, a wrong verifier, a web session that has ended, a user who is now disabled. A wrong verifier also spends the code. A code works once. Every call counts in the per-address login limit (`[limits] login_per_minute`); over it the answer is `429` with `Retry-After`. With `[auth] app_redirects` empty the operation answers `404` `feature_disabled`. The server never logs the code or the verifier.
+
+        **Who:** anyone, no credential. **API key permission:** none; the operation is for interactive credentials. REST only (`x-websocket: false`).
+      x-websocket: false
+      x-access: write
+      security: []
+      requestBody:
+        required: true
+        description: "Request body, schema `AppTokenRequest`."
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppTokenRequest"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "Signed in."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "415":
@@ -6327,9 +6424,10 @@ components:
     ReturnTo:
       name: return_to
       in: query
-      description: Where to send the browser after sign-in. A relative path that starts with `/` and not `//`.
+      description: Where to send the browser after sign-in. A relative path that starts with `/` and not `//`, at most 2048 characters.
       schema:
         type: string
+        maxLength: 2048
         pattern: '^/($|[^/])'
         default: /
     OidcCode:
@@ -6574,7 +6672,7 @@ components:
   responses:
     BadRequest:
       description: |
-        The request is malformed or invalid. A validation failure has `code = "validation"` and an `errors` list. Other `400` codes: `link_token_invalid`, `oidc_failed`, `passkey_invalid`, `captcha_invalid`, `grantee_invalid`, `grant_ticket`, `grant_duration`, `file_rejected`.
+        The request is malformed or invalid. A validation failure has `code = "validation"` and an `errors` list. Other `400` codes: `link_token_invalid`, `oidc_failed`, `passkey_invalid`, `captcha_invalid`, `app_redirect_invalid`, `app_code_invalid`, `grantee_invalid`, `grant_ticket`, `grant_duration`, `file_rejected`.
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheControl"
@@ -6708,6 +6806,8 @@ components:
         | `link_token_invalid` | 400 | Email-verification, password-reset or email-target confirmation token unknown, used or expired |
         | `oidc_failed` | 400 | The OIDC callback failed (bad `state`, `nonce` or code); on the callback it is carried as `oidc_error` in a `302`, not as a response |
         | `captcha_invalid` | 400 | `auth.register` with the CAPTCHA on: the `captcha` payload is missing, wrong, expired or already used |
+        | `app_redirect_invalid` | 400 | `auth.app.authorize`: `redirect` is not exactly an entry of `[auth] app_redirects` (SPEC §33.3) |
+        | `app_code_invalid` | 400 | `auth.app.token`: the code is unknown, used or expired, the verifier is wrong, the web session has ended or the user is disabled. One answer for all of them (SPEC §33.3) |
         | `captcha_busy` | 503 | `auth.captcha`: the used-challenge set is full of unexpired entries, so no new challenge can be tracked |
         | `grantee_invalid` | 400 | `vehicle.grants.create`: the grantee is the caller, the vehicle's owner, or a disabled user |
         | `grant_ticket` | 400 | `vehicle.grants.create`: `ticket_id` is present and is not an integer, or it does not name an open ticket the caller opened, linked to this vehicle, assigned to the grantee |
@@ -6767,6 +6867,8 @@ components:
         - link_token_invalid
         - oidc_failed
         - captcha_invalid
+        - app_redirect_invalid
+        - app_code_invalid
         - captcha_busy
         - grantee_invalid
         - grant_ticket
@@ -7023,6 +7125,7 @@ components:
             attribution: © OpenStreetMap contributors
           features: [site, forum, support]
           app:
+            sign_in_url: https://ovms.example.org/app-sign-in
             command_ref: true
             list_metrics: true
           ws_path: /api/v2/ws
@@ -7054,6 +7157,11 @@ components:
       type: object
       description: What this server offers to the OVMS-X app (SPEC §33). The `app` member of `ApiRoot`. Every member is optional. A server that predates a member omits it, and the app then treats the feature as absent.
       properties:
+        sign_in_url:
+          type:
+            - string
+            - "null"
+          description: The absolute address of the browser sign-in page, `<public_url><ui_path>app-sign-in`, without a query (SPEC §33.3). `null` when `[auth] app_redirects` is empty or `http.public_url` is unset.
         command_ref:
           type: boolean
           description: True when `vehicle.commands.create` accepts `client_ref` (SPEC §33.4). With `limits.command_ref_minutes = 0` the member is still accepted but ignored, and this stays true.
@@ -7061,7 +7169,8 @@ components:
           type: boolean
           description: True when `vehicles.list` takes `metrics`, `vehicle.metrics.list` takes `names`, and `Vehicle` carries `vin` and `vehicle_type` (SPEC §33.5).
       examples:
-        - command_ref: true
+        - sign_in_url: https://ovms.example.org/app-sign-in
+          command_ref: true
           list_metrics: true
     ServerInfo:
       type: object
@@ -7589,6 +7698,63 @@ components:
           refresh_token: rt_4tG1xKq8mWZ0yVb2Nn6dPfA9sEoLhUc3
           refresh_expires_in: 2592000
           scope: read command vehicle push
+    AppAuthorizeRequest:
+      type: object
+      description: Body of `auth.app.authorize` (SPEC §33.3).
+      required: [redirect, state, code_challenge, approve]
+      properties:
+        redirect:
+          type: string
+          maxLength: 2048
+          description: The address the app asked for. It must be exactly an entry of `[auth] app_redirects`; otherwise `400` `app_redirect_invalid`.
+        state:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: The app's random value. It is returned unchanged in `redirect_to`.
+        code_challenge:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: The S256 challenge, base64url without padding. Only S256 is supported.
+        approve:
+          type: boolean
+          description: "`true` for Continue, `false` for Cancel."
+      additionalProperties: false
+      examples:
+        - redirect: "com.openvehicles.ovmsx:/sign-in"
+          state: k3J9xQ2mZpL0
+          code_challenge: E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+          approve: true
+    AppAuthorizeResult:
+      type: object
+      description: Answer of `auth.app.authorize`.
+      required: [redirect_to]
+      properties:
+        redirect_to:
+          type: string
+          description: "`<redirect>?code=<code>&state=<state>`, or `<redirect>?error=access_denied&state=<state>` when the user refused."
+      examples:
+        - redirect_to: "com.openvehicles.ovmsx:/sign-in?code=Xq3n0vT8cLw1kZb5Yd2R7sPfA4hGmUeJ9oVtNiB6CxE&state=k3J9xQ2mZpL0"
+    AppTokenRequest:
+      type: object
+      description: Body of `auth.app.token` (SPEC §33.3).
+      required: [code, code_verifier]
+      properties:
+        code:
+          type: string
+          writeOnly: true
+          maxLength: 128
+          description: The one-time code from the redirect.
+        code_verifier:
+          type: string
+          writeOnly: true
+          minLength: 43
+          maxLength: 128
+          description: The PKCE verifier (RFC 7636) whose S256 value is the `code_challenge` of the sign-in.
+      additionalProperties: false
+      examples:
+        - code: Xq3n0vT8cLw1kZb5Yd2R7sPfA4hGmUeJ9oVtNiB6CxE
+          code_verifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
     SessionInfo:
       type: object
       description: Returned when a cookie session was started. The cookie itself is in `Set-Cookie`.

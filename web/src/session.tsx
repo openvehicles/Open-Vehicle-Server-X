@@ -159,6 +159,14 @@ export function hasSupport(features: readonly string[]): boolean
   return hasFeature(features, "support");
   }
 
+// Whether the app sign-in page is showing now (SPEC §33.3). Its address
+// carries the app's request, so the forced password change must not
+// rewrite it; the shell shows the password card in front of the page.
+export function onAppSignIn(): boolean
+  {
+  return parsePath(uiPathOf(location.pathname)).name === "app-sign-in";
+  }
+
 // S2 (round x11): with `site` built the root, `/home` and the unknown
 // paths show the home page; without it they show the forum index when the
 // build has `forum`, else My OVMS (a signed-out visitor gets its sign-in
@@ -203,7 +211,12 @@ function navigateAfterSignIn(go: (place: Place) => void, asked: Place, mustChang
     }
   if (mustChange)
     {
-    go({ name: "password" });
+    // SPEC §33.3: the forced password change comes first. When the return
+    // is the app sign-in page, its place carries the app's query, so the
+    // address waits through the password change and the card returns to
+    // the full address.
+    const forced = target.kind === "spa" ? parsePath(target.path) : null;
+    go(forced?.name === "app-sign-in" ? forced : { name: "password" });
     return;
     }
   if (target.kind === "leave")
@@ -211,6 +224,8 @@ function navigateAfterSignIn(go: (place: Place) => void, asked: Place, mustChang
     location.assign(target.url);
     return;
     }
+  // SPEC §33.3: the app sign-in page keeps its query through sign-in; the
+  // place carries the query, so `go` writes the full address.
   go(placeAfterSignIn(parsePath(target.path), false));
   }
 
@@ -232,7 +247,9 @@ export function Session({ children }: { children: ReactNode })
   // Empty while the first `api.get` has not answered.
   const [features, setFeatures] = useState<string[]>([]);
   const [place, go, replace] = usePlace();
-  const asked = useRef<Place>(parsePath(uiPathOf(location.pathname)));
+  // SPEC §33.3: the address the session started at carries the app's query
+  // on the app sign-in page, so it is parsed whole.
+  const asked = useRef<Place>(parsePath(uiPathOf(location.pathname) + location.search));
   const seenUser = useRef<string | null>(null);
   const forgetRef = useRef<(dropUser?: boolean) => void>(() =>
     {
@@ -313,8 +330,9 @@ export function Session({ children }: { children: ReactNode })
   useEffect(() =>
     {
     // The place a sign-in returns to: a My OVMS page, a forum page (to
-    // write there) or a support page.
-    if (place.name === "vehicle" || place.name === "vehicles" || place.name === "forum" || place.name === "support")
+    // write there), a support page, or the app sign-in page with the app's
+    // query (SPEC §33.3).
+    if (place.name === "vehicle" || place.name === "vehicles" || place.name === "forum" || place.name === "support" || place.name === "app-sign-in")
       {
       asked.current = place;
       }
@@ -361,6 +379,13 @@ export function Session({ children }: { children: ReactNode })
         setSsrVisitorSignedIn(true);
         if (next.mustChange)
           {
+          // SPEC §33.3: on the app sign-in page the card waits behind the
+          // forced password change without rewriting the address, so the
+          // app's query survives it.
+          if (onAppSignIn())
+            {
+            return;
+            }
           go({ name: "password" });
           }
         }).catch((error: unknown) =>
@@ -492,6 +517,13 @@ export function Session({ children }: { children: ReactNode })
     setAccount(next);
     if (next.mustChange)
       {
+      // SPEC §33.3: on the app sign-in page the card waits behind the
+      // forced password change without rewriting the address, so the
+      // app's query survives it.
+      if (onAppSignIn())
+        {
+        return;
+        }
       go({ name: "password" });
       }
     }, [me.data, go]);

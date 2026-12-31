@@ -17,6 +17,7 @@ import { Account } from "./pages/account";
 import { Register } from "./pages/register";
 import { ResetRequest } from "./pages/reset";
 import { ResetConfirm } from "./pages/reset-confirm";
+import { AppSignIn } from "./pages/app-sign-in";
 import { SignIn } from "./pages/sign-in";
 import { VerifyEmail } from "./pages/verify-email";
 import { VerifyTarget } from "./pages/verify-target";
@@ -360,6 +361,10 @@ export function Shell()
       {
       page = <ResetConfirm onSubmit={confirmPasswordReset} go={session.go} signedIn={Boolean(session.account)} />;
       }
+    else if (place.name === "app-sign-in")
+      {
+      page = <AppSignIn username={session.account?.username ?? ""} signedIn={Boolean(session.account)} onSignOut={session.signOut} />;
+      }
     else
       {
       page = signInPage;
@@ -369,6 +374,12 @@ export function Shell()
   if (session.account.mustChange)
     {
     return frame(<Centered><PasswordChange onSubmit={session.changePassword} onSignOut={session.signOut} totp={session.account.totp} /></Centered>);
+    }
+  // SPEC §33.3: a signed-in user sees the approval card, even when a web
+  // session already exists, so another page cannot collect a code silently.
+  if (session.place.name === "app-sign-in")
+    {
+    return frame(<Centered><AppSignIn username={session.account.username} signedIn onSignOut={session.signOut} /></Centered>);
     }
   const place = isPublicPlace(session.place.name) || session.place.name === "password"
     ? { name: "vehicles" as const }

@@ -21,6 +21,8 @@ use ovms_auth::
   set_cookie,
   clear_state_cookie,
   state_cookie,
+  app_hash,
+  challenge_ok,
   AuthError,
   Caller,
   OidcProfile,
@@ -99,6 +101,8 @@ use crate::problem::
   created,
   captcha_busy,
   captcha_invalid,
+  app_code_invalid,
+  app_redirect_invalid,
   feature_disabled,
   forbidden,
   insufficient_scope,
@@ -250,6 +254,8 @@ pub async fn invoke(ctx: &Ctx<'_>, principal: Option<&Caller>, operation_id: &st
     "auth.passkey.verify" => auth_passkey_verify(ctx, body).await,
     "auth.oidc.start" => auth_oidc_start(ctx, params).await,
     "auth.oidc.callback" => auth_oidc_callback(ctx, params).await,
+    "auth.app.authorize" => auth_app_authorize(ctx, need(principal)?, body).await,
+    "auth.app.token" => auth_app_token(ctx, body).await,
     "me.passkeys.list" => me_passkeys_list(ctx, need(principal)?, params).await,
     "me.passkeys.create" => me_passkeys_create(ctx, need(principal)?, body).await,
     "me.passkeys.delete" => me_passkeys_delete(ctx, need(principal)?, params).await,
@@ -380,8 +386,25 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
       {
       "command_ref": true,
       "list_metrics": true,
+      "sign_in_url": app_sign_in_url(ctx),
       },
     })))
+  }
+
+/// The `api.get` `app.sign_in_url` (SPEC §33.3): the absolute page address
+/// without a query, or `null`.
+fn app_sign_in_url(ctx: &Ctx<'_>) -> Value
+  {
+  if !ctx.services.auth.app_sign_in_enabled()
+    {
+    return Value::Null;
+    }
+  let base = ctx.snap.public_url.trim().trim_end_matches('/');
+  if base.is_empty()
+    {
+    return Value::Null;
+    }
+  json!(format!("{base}{}", crate::ui::link(&ctx.snap.ui_path, "app-sign-in")))
   }
 
 /// The `api.get` `map` object: the tile URL and attribution, or `null` when
@@ -1863,15 +1886,145 @@ async fn me_passkeys_delete(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> R
       }
     }
 
+/// `auth.app.authorize` (SPEC §33.3): the cookie session approves or
+/// refuses the app sign-in and answers the address the browser goes to.
+async fn auth_app_authorize(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Result<Answer, Problem>
+  {
+  if !ctx.services.auth.app_sign_in_enabled()
+    {
+    return Err(feature_disabled());
+    }
+  // SPEC §33.3: the cookie session only. A bearer JWT is `403`, as for
+  // `support.*`. An API key is already refused by the interactive-only list.
+  if !caller.credential_id.starts_with("session:")
+    {
+    return Err(forbidden("forbidden", "The credential cannot call this operation."));
+    }
+  let Some(cookie) = ctx.cookie
+  else
+    {
+    return Err(unauthorized("unauthenticated", "Sign in is required.", false));
+    };
+  let map = object(body, &["redirect", "state", "code_challenge", "approve"])?;
+  let redirect = req_string(map, "redirect")?;
+  if redirect.len() > 2048
+    {
+    return Err(validation("/redirect", "The redirect address is too long."));
+    }
+  // SPEC §33.3: a redirect that is not exactly an entry is refused; the
+  // server never redirects to it.
+  if !ctx.services.auth.app_redirect_allowed(redirect)
+    {
+    return Err(app_redirect_invalid());
+    }
+  let state = req_string(map, "state")?;
+  let state_len = state.chars().count();
+  if !(1..=512).contains(&state_len)
+    {
+    return Err(validation("/state", "The state must be 1 to 512 characters."));
+    }
+  let challenge = req_string(map, "code_challenge")?;
+  if !challenge_ok(challenge)
+    {
+    return Err(validation("/code_challenge", "The code challenge must be 43 base64url characters."));
+    }
+  let approve = match map.get("approve")
+    {
+    Some(Value::Bool(value)) => *value,
+    Some(_) => return Err(validation("/approve", "Expected a boolean.")),
+    None => return Err(validation("/approve", "Required.")),
+    };
+  let user = load_user(ctx, username_of(caller)?).await?;
+  if !approve
+    {
+    return Ok(ok(json!(
+      {
+      "redirect_to": app_redirect_to(redirect, &[("error", "access_denied"), ("state", state)]),
+      })));
+    }
+  let code = ctx.services.auth.issue_app_code(user.id, challenge, app_hash(cookie), caller.auth_time);
+  Ok(ok(json!(
+    {
+    "redirect_to": app_redirect_to(redirect, &[("code", &code), ("state", state)]),
+    })))
+  }
+
+/// `auth.app.token` (SPEC §33.3): the one-time code and the PKCE verifier
+/// become a token pair. Every failure is `app_code_invalid`. The call
+/// counts in the per-address login limit. The code and the verifier are
+/// never logged.
+async fn auth_app_token(ctx: &Ctx<'_>, body: &Value) -> Result<Answer, Problem>
+  {
+  if !ctx.services.auth.app_sign_in_enabled()
+    {
+    return Err(feature_disabled());
+    }
+  ctx.services.auth.login_ip_charge(ctx.ip).map_err(login_problem)?;
+  // SPEC §33.3: every failure of this operation is `app_code_invalid`.
+  let Ok(map) = object(body, &["code", "code_verifier"])
+  else
+    {
+    return Err(app_code_invalid());
+    };
+  let Ok(code) = req_string(map, "code")
+  else
+    {
+    return Err(app_code_invalid());
+    };
+  let Ok(verifier) = req_string(map, "code_verifier")
+  else
+    {
+    return Err(app_code_invalid());
+    };
+  if code.len() > 128
+    {
+    return Err(app_code_invalid());
+    }
+  let (user, auth_time) = ctx.services.auth.redeem_app_code(code, verifier).await.map_err(|_| app_code_invalid())?;
+  ctx.services.kernel.registry().note_login(&user.username);
+  Ok(ok(token_pair_at(ctx, &user, auth_time).await?))
+  }
+
+/// `<redirect>?code=…&state=…` or the deny form, with `&` when `redirect`
+/// already has a query (SPEC §33.3). `code` and `state` are percent-encoded.
+/// The custom scheme `com.openvehicles.ovmsx:/sign-in` has no host.
+fn app_redirect_to(redirect: &str, pairs: &[(&str, &str)]) -> String
+  {
+  let mut out = redirect.to_string();
+  out.push(if redirect.contains('?') { '&' } else { '?' });
+  for (index, (name, value)) in pairs.iter().enumerate()
+    {
+    if index > 0
+      {
+      out.push('&');
+      }
+    out.push_str(name);
+    out.push('=');
+    out.push_str(&percent_encode_query(value));
+    }
+  out
+  }
+
+/// RFC 3986 percent-encoding of a query value: unreserved characters stay,
+/// everything else is `%HH`. Space is `%20`, never `+`.
+fn percent_encode_query(value: &str) -> String
+  {
+  percent_encoding::utf8_percent_encode(value, APP_QUERY_ENCODE).to_string()
+  }
+
+/// The encode set of a query value (SPEC §33.3): RFC 3986 unreserved
+/// characters are left as they are.
+const APP_QUERY_ENCODE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+
   /// The contract's `return_to` rule: a relative path that starts with `/`
   /// and not `//`. Backslashes and control characters are refused too —
   /// some browsers fold `\` into `/`, which would turn the path
   /// protocol-relative.
-  /// Review S14: 512 characters is the cap. A longer value is refused rather
-  /// than stored in the state cookie.
+  /// 2048 characters is the cap. A longer value is refused rather than
+  /// stored in the state cookie.
   fn return_to_ok(value: &str) -> bool
     {
-    value.len() <= 512 && value.starts_with('/') && !value.starts_with("//") && !value.contains('\\') && value.chars().all(|c| !c.is_control() && !c.is_whitespace())
+    value.len() <= 2048 && value.starts_with('/') && !value.starts_with("//") && !value.contains('\\') && value.chars().all(|c| !c.is_control() && !c.is_whitespace())
     }
 
   /// Resolve the verified profile against the accounts (SPEC §9.2): an
@@ -4440,6 +4593,14 @@ async fn user_totp_reset(ctx: &Ctx<'_>, params: &Value) -> Result<Answer, Proble
 /// for an admin account.
 async fn token_pair(ctx: &Ctx<'_>, user: &User) -> Result<Value, Problem>
   {
+  token_pair_at(ctx, user, Some(unix_ms() / 1000)).await
+  }
+
+/// The token pair of SPEC §33.3: the same scope as `auth.login`, a new
+/// refresh family, and the `auth_time` of the web session that approved
+/// the code.
+async fn token_pair_at(ctx: &Ctx<'_>, user: &User, auth_time: Option<i64>) -> Result<Value, Problem>
+  {
   let scope = if user.is_admin
     {
     "read command vehicle push admin"
@@ -4449,7 +4610,7 @@ async fn token_pair(ctx: &Ctx<'_>, user: &User) -> Result<Value, Problem>
     "read command vehicle"
     };
   let (refresh, family) = ctx.services.auth.issue_refresh(user.id, ctx.ip, &stored_agent(ctx.user_agent)).await.map_err(auth_problem)?;
-  let access = ctx.services.auth.issue_jwt_for(&user.username, scope, Some(&family), Some(unix_ms() / 1000)).map_err(auth_problem)?;
+  let access = ctx.services.auth.issue_jwt_for(&user.username, scope, Some(&family), auth_time).map_err(auth_problem)?;
   Ok(pair_json(&access, &refresh, scope))
   }
 

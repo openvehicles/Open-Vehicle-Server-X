@@ -63,6 +63,8 @@ export function VerifyEmail({ onSubmit, go }: { onSubmit: (token: string) => Pro
       <CardContent className="flex flex-col gap-3">
         {state === "working" ? <p role="status" className="text-sm text-muted-foreground">Verifying your email…</p> : null}
         {state === "verified" ? <p role="status" className="text-sm text-status-ok">Your email is verified. You can sign in now.</p> : null}
+        {/* SPEC §33.3: the verification mail does not know about the app. */}
+        {state === "verified" ? <p className="text-sm text-muted-foreground">If you came from the app, return to it and sign in.</p> : null}
         {state === "missing" ? <p className="text-sm text-muted-foreground">This page needs the verification link from your email.</p> : null}
         {state === "invalid" ? <p className="text-sm text-status-error">This link is not valid. It may have expired or already been used.</p> : null}
         {state === "error" && detail ? <p className="text-sm text-status-error">{detail}</p> : null}
