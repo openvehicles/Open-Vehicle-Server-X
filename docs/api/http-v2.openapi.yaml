@@ -2872,7 +2872,7 @@ paths:
       tags: [push]
       summary: "List push registrations"
       description: |
-        Lists the push registrations of the vehicle (MP `p`, MQTT `client/<cid>/push` and HTTP v2). Tokens are masked. Each row carries `last_used_at` and `last_error` of the last delivery attempt.
+        Lists the push registrations of the vehicle (MP `p`, MQTT `client/<cid>/push` and HTTP v2). A phone registration that is not renewed is reminded and then removed (SPEC §33.13). Tokens are masked. Each row carries `last_used_at` and `last_error` of the last delivery attempt.
 
         **Who:** the vehicle's user or an admin. **API key permission:** `read`. Over WebSocket the method name is `vehicle.push.list` (SPEC §8.4).
       x-websocket: true

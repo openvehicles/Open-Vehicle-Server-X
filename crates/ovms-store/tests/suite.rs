@@ -41,17 +41,21 @@ use ovms_store::
   NewModuleSummary,
   NewVehicle,
   NewVehicleRecord,
+  PushRegistration,
   PushUsage,
   StoreError,
   Totp,
   User,
   UserUpdate,
+  UnusedDecision,
+  UnusedLimits,
   VehicleFlush,
   VehicleUpdate,
   AUDIT_RETENTION_MS,
   HASH_LEN,
   NONCE_LEN,
   REGISTRATION_ADDRESS_TTL_MS,
+  unused_registration_decision,
   };
 
 const T0: i64 = 1_700_000_000_000;
@@ -1887,7 +1891,7 @@ async fn shared_sqlite(path: &std::path::Path)
   let url = sqlite_url(path);
   shared_stores(Engine::Sqlite, &url, "").await;
   let versions = sqlite_versions(path).await;
-  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 1001, 1002]);
+  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 1001, 1002]);
   let tables = sqlite_tables(path).await;
   assert!(tables.iter().any(|name| name == "users"));
   assert!(tables.iter().any(|name| name == "history_records"));
@@ -1940,7 +1944,7 @@ async fn assert_mysql_layout(pool: &sqlx::MySqlPool, core: &str, history: &str, 
   assert!(!history_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "history_records"));
-  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 1001, 1002]);
+  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 1001, 1002]);
   }
 
 /// The table names of one MariaDB schema, sorted.
@@ -3289,6 +3293,204 @@ async fn expired_api_key_sweep_deletes_its_registrations()
   drop(core);
   let _ = std::fs::remove_dir_all(&dir);
   both_mysql("keysweep", run).await;
+  }
+
+// ---------------------------------------------------------------- §33.13 --
+// Migration 0022: the unused-registration reminder and removal.
+
+/// A registration fixture for the unused-registration tests.
+fn unused_push(vehicle_id: &str, app_id: &str, kind: &str, at: i64) -> NewPush
+  {
+  NewPush
+    {
+    vehicle_id: vehicle_id.to_string(),
+    app_id: app_id.to_string(),
+    push_type: kind.to_string(),
+    key_type: "production".to_string(),
+    token: format!("tok-{app_id}"),
+    at,
+    verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
+    }
+  }
+
+/// SPEC §33.13: the decision is one pure function over the row, the
+/// config and the time. The table walks the ages 89, 90, 95, 100 and 300
+/// with and without a reminder, and the zeros of the config. A row that is
+/// far older than the removal age but was never reminded is reminded
+/// first; a reminded row goes once its reminder is the gap old.
+#[test]
+fn unused_registration_decision_table()
+  {
+  let day = 86_400_000_i64;
+  let now = T0;
+  let row = |age_days: i64, reminded_days_ago: Option<i64>, active: bool| PushRegistration
+    {
+    id: 1,
+    user_id: 1,
+    vehicle_id: "CAR1".to_string(),
+    app_id: "app".to_string(),
+    push_type: "expo".to_string(),
+    key_type: "production".to_string(),
+    token: "tok".to_string(),
+    active,
+    created_at: now - 400 * day,
+    updated_at: now - age_days * day,
+    last_used_at: None,
+    last_error: None,
+    verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
+    reminded_at: reminded_days_ago.map(|ago| now - ago * day),
+    };
+  let decide = |row: &PushRegistration, configured: bool, limits: &UnusedLimits| unused_registration_decision(row, configured, limits, now);
+  let both = UnusedLimits { reminder_days: 90, remove_days: 100 };
+  let gap = both.gap();
+  assert_eq!(gap, 10);
+  // With and without a reminder, at the five ages.
+  for (age, reminded, want) in
+    [
+    (89, None, UnusedDecision::Leave),
+    (90, None, UnusedDecision::Remind),
+    (95, None, UnusedDecision::Remind),
+    (100, None, UnusedDecision::Remind),
+    (300, None, UnusedDecision::Remind),
+    (89, Some(5), UnusedDecision::Leave),
+    (90, Some(5), UnusedDecision::Leave),
+    (95, Some(5), UnusedDecision::Leave),
+    (100, Some(5), UnusedDecision::Leave),
+    (300, Some(5), UnusedDecision::Leave),
+    (100, Some(10), UnusedDecision::Remove),
+    (300, Some(10), UnusedDecision::Remove),
+    (300, Some(20), UnusedDecision::Remove),
+    ]
+    {
+    let got = decide(&row(age, reminded, true), true, &both);
+    assert_eq!(got, want, "age {age}, reminded {reminded:?}");
+    }
+  // An inactive row has no usable token and gets no reminder: its age
+  // alone decides, at `push_remove_days`.
+  assert_eq!(decide(&row(90, None, false), true, &both), UnusedDecision::Leave);
+  assert_eq!(decide(&row(100, None, false), true, &both), UnusedDecision::Remove);
+  assert_eq!(decide(&row(300, None, false), true, &both), UnusedDecision::Remove);
+  // A channel that is not configured is left alone, whatever the age.
+  assert_eq!(decide(&row(300, None, true), false, &both), UnusedDecision::Leave);
+  assert_eq!(decide(&row(300, Some(20), false), false, &both), UnusedDecision::Leave);
+  // `push_reminder_days` at 0: no reminder, the age alone removes.
+  let no_reminder = UnusedLimits { reminder_days: 0, remove_days: 100 };
+  assert_eq!(decide(&row(89, None, true), true, &no_reminder), UnusedDecision::Leave);
+  assert_eq!(decide(&row(99, None, true), true, &no_reminder), UnusedDecision::Leave);
+  assert_eq!(decide(&row(100, None, true), true, &no_reminder), UnusedDecision::Remove);
+  assert_eq!(decide(&row(300, Some(1), true), true, &no_reminder), UnusedDecision::Remove);
+  // `push_remove_days` at 0: never remove.
+  let no_remove = UnusedLimits { reminder_days: 90, remove_days: 0 };
+  assert_eq!(decide(&row(300, None, true), true, &no_remove), UnusedDecision::Remind);
+  assert_eq!(decide(&row(300, Some(20), true), true, &no_remove), UnusedDecision::Leave);
+  // Both at 0: nothing happens.
+  let off = UnusedLimits { reminder_days: 0, remove_days: 0 };
+  assert_eq!(decide(&row(300, None, true), true, &off), UnusedDecision::Leave);
+  assert_eq!(decide(&row(300, Some(20), false), true, &off), UnusedDecision::Leave);
+  }
+
+/// SPEC §33.13 (migration 0022): the setter marks the rows a reminder
+/// named, every upsert clears `reminded_at` again, and the removal
+/// `DELETE` keeps a never-reminded active row whatever its age, removes a
+/// reminded one once the gap has passed, removes an inactive row by age
+/// alone, and never touches mail or an unconfigured channel. Both engines.
+#[tokio::test]
+async fn unused_registration_store_rules()
+  {
+  async fn run(core: &CoreStore)
+    {
+    core.migrate().await.expect("migrations");
+    let day = 86_400_000_i64;
+    let owner = core.create_user(&user("Unused", false)).await.expect("owner");
+    let car = core.create_vehicle(&NewVehicle
+      {
+      vehicle_id: "UNUSED".to_string(),
+      owner_id: owner.id,
+      name: None,
+      password_nonce: nonce(),
+      password_ciphertext: cipher(),
+      is_public: false,
+      disabled: false,
+      created_at: T0,
+      phone: String::new(),
+      }).await.expect("vehicle");
+    let register = |app_id: &str, kind: &str, at: i64| unused_push(&car.vehicle_id, app_id, kind, at);
+    // The normal path: a reminded row goes once its reminder is the gap
+    // (10 days) old.
+    let gone = core.upsert_push(&register("gone", "expo", T0 - 100 * day)).await.expect("gone");
+    assert_eq!(gone.reminded_at, None, "a fresh row was never reminded");
+    assert_eq!(core.set_push_reminded(&[(gone.id, gone.updated_at)], T0 - 20 * day).await.expect("set"), 1);
+    let marked = core.get_push(gone.id).await.expect("gone");
+    assert_eq!(marked.reminded_at, Some(T0 - 20 * day));
+    // The renewal — what HTTP v2, MP and MQTT each run — clears it again.
+    // The renewal here is itself 100 days old, so the row is due again.
+    core.upsert_push(&register("gone", "expo", T0 - 100 * day)).await.expect("renewed");
+    assert_eq!(core.get_push(gone.id).await.expect("renewed").reminded_at, None, "the renewal cleared the reminder");
+    // Mark it again for the removal.
+    let renewed = core.get_push(gone.id).await.expect("row");
+    core.set_push_reminded(&[(renewed.id, renewed.updated_at)], T0 - 20 * day).await.expect("set");
+    // The neighbours: never reminded, reminded too recently, inactive,
+    // another channel, and mail.
+    let fresh = core.upsert_push(&register("fresh", "expo", T0 - 300 * day)).await.expect("fresh");
+    let recent = core.upsert_push(&register("recent", "fcm", T0 - 100 * day)).await.expect("recent");
+    core.set_push_reminded(&[(recent.id, recent.updated_at)], T0 - 5 * day).await.expect("set");
+    let inactive = core.upsert_push(&register("inactive", "gcm", T0 - 100 * day)).await.expect("inactive");
+    core.set_push_active(inactive.id, false).await.expect("deactivate");
+    let other = core.upsert_push(&register("other", "apns", T0 - 300 * day)).await.expect("other");
+    core.set_push_reminded(&[(other.id, other.updated_at)], T0 - 20 * day).await.expect("set");
+    let mail = core.upsert_push(&register("mail", "mail", T0 - 300 * day)).await.expect("mail");
+    core.set_push_reminded(&[(mail.id, mail.updated_at)], T0 - 20 * day).await.expect("set");
+    // The removal: only the expo channel is configured in this pass.
+    let removed = core.remove_unused_pushes(&["expo"], T0 - 100 * day, Some(T0 - 10 * day)).await.expect("removal");
+    assert_eq!(removed, 1, "only the gap-old reminded row goes");
+    assert!(core.get_push(gone.id).await.is_err(), "the removed row is gone");
+    for (id, label) in [(fresh.id, "never reminded"), (recent.id, "reminded too recently"), (other.id, "unconfigured channel"), (mail.id, "mail target")]
+      {
+      assert!(core.get_push(id).await.is_ok(), "{label} stays");
+      }
+    assert!(core.get_push(inactive.id).await.is_ok(), "the inactive row stays in this pass");
+    // The inactive row goes when its channel is configured: age alone
+    // decides, without a reminder.
+    let removed = core.remove_unused_pushes(&["gcm"], T0 - 100 * day, Some(T0 - 10 * day)).await.expect("removal");
+    assert_eq!(removed, 1, "the inactive row goes by age alone");
+    assert!(core.get_push(inactive.id).await.is_err(), "the inactive row is gone");
+    // The reminder candidates: active app-channel rows only, with the
+    // name of the car (None here, so the text would use the vehicle id).
+    let candidates = core.unused_reminder_candidates().await.expect("candidates");
+    let fresh = candidates.iter().find(|row| row.registration.id == fresh.id).expect("the fresh row");
+    assert_eq!(fresh.vehicle_name, None);
+    assert_eq!(fresh.registration.vehicle_id, "UNUSED");
+    assert!(!candidates.iter().any(|row| row.registration.id == inactive.id), "an inactive row is no candidate");
+    assert!(!candidates.iter().any(|row| row.registration.id == mail.id), "mail is no candidate");
+    // A reminded row is still read here; the job's decision is what skips it.
+    assert!(candidates.iter().any(|row| row.registration.id == recent.id), "the reminded row is still read");
+    // A row of another app channel is a candidate here; the job's
+    // configured-channel check is what leaves it alone.
+    assert!(candidates.iter().any(|row| row.registration.id == other.id), "the unconfigured channel's row is still read");
+    // The phones of a disabled owner are not reminded.
+    let mut off = keep(&core.get_user(owner.id).await.expect("owner"));
+    off.disabled = true;
+    core.update_user(owner.id, &off).await.expect("disabled");
+    assert!(core.unused_reminder_candidates().await.expect("candidates").is_empty(), "a disabled owner is left alone");
+    }
+  let dir = std::env::temp_dir().join(format!("ovms-unused-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&dir.join("core.db")), "").await.expect("sqlite");
+  run(&core).await;
+  core.close().await;
+  drop(core);
+  let _ = std::fs::remove_dir_all(&dir);
+  both_mysql("unusedstore", run).await;
   }
 
 // ---------------------------------------------------------------- stage 5 --

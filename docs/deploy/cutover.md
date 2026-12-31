@@ -137,6 +137,8 @@ v1_rate_max = V1_MAX
 mp_idle_module_seconds = 960
 mp_idle_app_seconds = 1200
 mp_idle_batch_seconds = 300
+push_reminder_days = 0
+push_remove_days = 0
 
 [democar]
 enabled = true
@@ -152,6 +154,7 @@ Notes:
 - `[democar] owner`: the imported Perl user `demo` has a password, and SPEC section 16 forbids that user as the demo owner. Dev uses `ovms-demo`. The demo car is on at launch (owner decision). It is a visible fake car for every signed-in user.
 - `[core_db]` and `[history]`: both are MariaDB (owner decision). Two databases, `ovms` and `ovms_history`, on one MariaDB server, one account `ovms` with all rights on both. The password is in a file named by `password_file`, never in the URL. A loopback MariaDB without TLS needs `ssl-mode=disabled` in the URL (sample line 117); the default is `ssl-mode=required`. A change of the engine or the URL is refused by a reload (SPEC 12). [backup.md](backup.md) says MariaDB 10.6 or newer; MySQL 8.0 is not supported as the server's own store. The key names are those of SPEC 12 and the sample (`backend`, `url`, `password_file`, `max_connections`). Whether one `password_file` may serve both sections was not checked in the code; use two files if the server complains.
 - `[mail]`: set `from`, `smtp_host`, `smtp_port`, `smtp_tls`, `username` and `password_file` to the production relay (site-specific). With an empty `smtp_host` registration is closed. In the rehearsal use `transport = "sink"` (SPEC 12), so imported users never get mail.
+- `push_reminder_days` and `push_remove_days` are `0` for the cutover. The import keeps the old dates of the push registrations, so with the defaults (90 and 100) the first start sends a reminder to every phone that has not opened its car for 90 days, before anybody knows whether the server stays. Section 7 turns them on.
 - The password files of the MariaDB account and the SMTP relay are secrets: files, mode 0600, never in the config.
 
 ### 2.5 The cleanup script
@@ -193,7 +196,7 @@ Do the whole of section 5 on dev with the same dump method, in the same order. O
 | Mosquitto | Stopped and disabled on the old host (C2) | Not touched |
 | Demo car | On | On |
 | Mail | Production relay | `[mail] transport = "sink"` |
-| Push | Production keys | Dev keys from `~/ovms-push/`. Imported push registrations exist, but modules do not connect to dev, so nothing is sent except your tests |
+| Push | Production keys | Dev keys from `~/ovms-push/`. Imported push registrations exist, but modules do not connect to dev. **Set `push_reminder_days = 0` and `push_remove_days = 0` before the first start after the import.** Otherwise the server reminds the owners of old registrations by itself, on their real phones. Do not send an admin broadcast from dev either: it goes to the same phones. With that, nothing is sent except your tests |
 | Service | System unit `ovms-server-x` | User service `ovms-server-x` (`systemctl --user`, `XDG_RUNTIME_DIR=/run/user/UID`) |
 | Config | `/etc/ovms-server-x/ovms-server-x.toml` | `~/ovms-server-x/ovms.toml`. Its limits are 12, 3 and 24; use the numbers of the T-7 step instead (backup `ovms.toml.bak-20261220`) |
 | Build | `SRC_DIR` | `~/ovms-server-x`, deployed with `plan/stage-5/deploy-dev.sh` |
@@ -675,7 +678,8 @@ Do these on the day, in this order. Times are from C14 (the DNS change).
 10. **DNS.** Raise the TTLs of the three names to their normal value after 24 hours without a rollback.
 11. **Security checklist.** Go through [security-checklist.md](security-checklist.md). Items that do not apply here: "`redirect_to_https = true`" (Apache does the redirect; the server must have `false`) and "close the plain listeners" (6867, 1883 stay, SPEC 27.4).
 12. **Keep the old host.** `OLD_HOST` stays up, with Perl, Mosquitto and Drupal stopped and disabled, as the rollback target. Keep the Perl code and config, the Drupal root, the Drupal database export and the dump in `CUT_DIR` for at least 30 days (a recommendation), then delete the dump and the copy `SCRATCH_DB` (they hold password hashes). The Drupal export stays for admin reference (SPEC 26.11). Do not start the old Drupal again on a public address. Do not decommission `OLD_HOST` before the owner says so.
-13. **Record.** Write the real timings and anything that surprised you into this page.
+13. **Unused phone registrations.** When the server has run well for about a week, delete `push_reminder_days = 0` and `push_remove_days = 0` from the config and run `sudo systemctl reload ovms-server-x`. The defaults (reminder after 90 days, removal after 100) apply from the next hourly pass. That pass reminds all old imported registrations at once, at 600 a minute. Check the log for `unused registrations:`.
+14. **Record.** Write the real timings and anything that surprised you into this page.
 
 ## 8. Things that are different from the SPEC and the other pages
 

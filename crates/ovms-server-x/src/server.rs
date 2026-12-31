@@ -583,6 +583,13 @@ impl ServerHandle
     crate::stores::sweep_deleted_content(&self.shared, now).await
     }
 
+  /// Test hook: one unused-registration pass, at the caller's clock. The
+  /// hourly retention task calls the same function (SPEC §33.13).
+  pub async fn sweep_unused_registrations(&self, now: i64) -> ovms_push::UnusedSweep
+    {
+    crate::stores::sweep_unused_registrations(&self.shared, now).await
+    }
+
   /// Run one auto-close pass now (tests). The hourly task calls the same
   /// function at startup and then every hour.
   #[cfg(feature = "support")]

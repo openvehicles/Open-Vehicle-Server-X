@@ -1064,6 +1064,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - Attachment files are not in the database. They live under `<server.data_dir>/files`, which must be backed up with the database (section 26.8).
 - **Stage 6 migrations (core, both engines).** Migration 0016: `discuss_post_revisions` (`id`, `post_id`, `body`, `edited_by`, `editor_name`, `edited_at`; index on `post_id`, `id`) and `deleted_at`, `deleted_by` on `discuss_posts` and `discuss_threads` (section 26.14). Migration 0017: `discuss_follows.seen_at`; `category_mail`, `digest_sent_at`, `category_mail_day` and `category_mail_count` on `discuss_user_settings`; and `discuss_category_queue` (section 26.14).
 - **Stage 7 migration (both engines; may be renumbered).** `users` gains `session_floor` (UTC ms, default 0; section 9.2, D16). Recovery codes keep their column and hold the HMAC form for new codes (D17).
+- **Core migration 0022 (both engines).** `push_registrations` gains the nullable column `reminded_at` (UTC ms; section 33.13).
 - **Core migration 0021 (both engines).** `push_registrations` gains the nullable columns `sid`, `api_key_id`, `types`, `name` and `via` (section 33.1).
 - **App settings migration (core, both engines).** Migration 0023: `user_appdata` (`user_id` references `users` with delete cascade, `key`, `version`, `data`, `updated_at`; primary key (`user_id`, `key`)), the store of section 33.9. Migrations 0021 and 0022 belong to other items of section 33.
 - **Stage 8 migrations (core, both engines).** Migration 0019: `grant_mail_days` (`grantee_id` references `users` with delete cascade, `day` the UTC day number (UTC ms / 86,400,000), `sent`; primary key (`grantee_id`, `day`)), the persisted grant-mail count of section 8.4. Migration 0020: `discuss_posts.purged_at` (UTC ms, nullable), set when the content purge of section 26.14 has emptied the post.
@@ -1081,6 +1082,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
 **Retention**
 
 - The audit keeps 90 days. Owner-facing reads of the audit and of history, notifications included, apply the vehicle's `created_at` floor (section 7.5, section 31, L13).
+- Unused phone registrations are reminded and removed by the hourly retention sweep (section 33.13).
 - Expired tokens are swept daily. The history expiry sweep runs hourly, in batches (section 7.5).
 - Persisted vehicle records (section 7.6) are kept until the vehicle is deleted.
 - `vehicle_access_log` keeps 90 days, like `command_audit`. Rows of a deleted vehicle are deleted with it.
@@ -1105,6 +1107,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - **Mail rate.** A confirmation mail is account mail: it uses the account queue and counts in `mail.max_per_minute` and in the 20 per recipient per minute, like a password reset. It is never evicted by notification mail.
   - **Import.** `import-perl` imports email targets as verified (`verified: true`): they were in use in Perl, and a mail to every owner at cut-over would be noise (section 18). Targets that an app or the `p` command registers with another type have no `verified` member.
 - **Expo message and receipts.** The Expo message has the notification id, the subtype, a priority and, for a registration made over HTTP v2, an Android channel. The server reads the Expo receipts and deletes a registration that Expo reports as `DeviceNotRegistered` (section 33.2).
+- **Unused registrations.** A registration that the app has not renewed for `[limits] push_reminder_days` gets one reminder, and one that is `push_remove_days` old and was reminded is removed (section 33.13).
 - **Delivery** runs off the hot path: a bounded queue of 10,000 messages, 8 workers, and a 15 s timeout per send.
 - **Live delivery is not yet proven.** The APNS and FCM senders are implemented against the documented APIs, but they have not been tried against Apple or Google. The owner deferred live push in stage 4.
 - **Mail.** Outgoing mail has a global rate, `mail.max_per_minute` (default 60), on top of the 20 per recipient per minute. The outbox is two bounded queues of 256 jobs each: account mail (password reset, email verification, confirmation of an email notification target) and notification mail. A notification mail never evicts an account mail; a full queue drops its own oldest job. Account mail is sent first. A third class, **bulk mail** (category mail and the digest, section 26.14), has its own queue of `[limits] bulk_mail_queue` jobs (default 20000) and its own send rate, `[limits] bulk_mails_per_minute` (default 60). It does not use the 256-job queues and takes no slot of `mail.max_per_minute`, so bulk mail never evicts or delays an alert, a ticket mail or an account mail (section 31, N4). The 20 per recipient per minute still applies to it. A full bulk queue drops its own oldest job and counts it. The plain-text part of a mail is sent as `8bit` when every line is at most 998 octets, and as `quoted-printable` otherwise. Links are never split across lines.
@@ -1167,6 +1170,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - `uploads_per_hour` 30, `attachment_max_bytes` 10 MiB (10485760), `attachment_quota_bytes` 200 MiB (209715200) (section 26.8);
   - `push_confirm_per_hour` 10 (`0` = no limit): confirmation mails for email push targets, per user (sections 11 and 14);
   - `broadcast_pushes_per_minute` 600 (`0` = no pacing; hot-reloads): the paced sender of admin broadcasts and unused-registration reminders (sections 14, 33.12 and 33.13);
+  - `push_reminder_days` 90 and `push_remove_days` 100 (`0` = no reminder, and never remove; remove must be above reminder when both are set; hot-reload): unused phone registrations (sections 14 and 33.13);
   - `push_registrations_per_minute_per_user` 60 (`0` = no limit; hot-reloads): Expo registrations over HTTP v2, per user (sections 14 and 33.1);
   - `api_keys_per_user` 50 (`0` = no limit): API keys and legacy v1 tokens of one user together; it hot-reloads (section 14);
   - `appdata_bytes` 65536 (the serialised data of one app settings document; 1 to 1,000,000, refused outside the range at load) and `appdata_keys` 32 (documents per user; at least 1, refused below at load); both hot-reload (section 33.9);
@@ -1389,6 +1393,8 @@ A discussion request over a limit answers `429` `rate_limited` with `Retry-After
 | Sign-in sessions per user | 50 | `sessions_per_user` | yes | E1 |
 | Connections per account | 32 per protocol | `connections_per_account` | yes (checked at each new connection; existing connections stay) | E2 |
 | Push registrations per MP session | 10 /min | `push_registrations_per_minute` | yes | E3 |
+| Days before an unused phone registration is reminded (`0` = no reminder) | 90 days | `push_reminder_days` |
+| Days before a reminded, unused phone registration is removed (`0` = never; above the reminder) | 100 days | `push_remove_days` |
 | Admin broadcast and reminder pushes (`0` = no pacing) | 600 /min | `broadcast_pushes_per_minute` |
 | Expo registrations over HTTP v2, per user (`0` = no limit) | 60 /min | `push_registrations_per_minute_per_user` |
 | Hashing permits | cores − 1, minimum 1 (0 or unset) | `hash_permits` | no (startup) | D27 |
@@ -3048,7 +3054,42 @@ An administrator sends one push notification to every registered phone. Two oper
 
 ### 33.13 Unused phone registrations
 
-To be written.
+A phone registration that the app no longer renews is first reminded, and then removed. This keeps tokens of dropped phones and of cars that the user no longer looks at out of the store.
+
+**What "unused" means.** The age of the registration is the time since `updated_at`. Every call that registers renews it: `vehicle.push.create` over HTTP v2, MP `p` and MQTT `client/<cid>/push` (sections 11 and 33.1). The Android and iOS apps register again when the user opens a car, for that car only. OVMS-X over MP registers on connecting. `last_used_at` is not used: it is the time of the last push, not of the last use.
+
+**Config.** Two keys under `[limits]`; both hot-reload:
+
+| Key | Default | Meaning |
+|:--|:--|:--|
+| `push_reminder_days` | 90 | Age at which the reminder is sent. `0` = no reminder |
+| `push_remove_days` | 100 | Age at which the registration may be removed. `0` = never remove |
+
+When both are not `0`, `push_remove_days` must be greater than `push_reminder_days`. Both are at most 36500. Otherwise the config is refused at load and at reload. In this section "the gap" is `push_remove_days` minus `push_reminder_days`, in days (10 by default). A day is 86,400 seconds.
+
+**Column.** Core migration 0022 (both engines) adds the nullable column `reminded_at` (UTC ms) to `push_registrations`. It is the time at which the push service accepted the reminder. Every upsert of a registration sets it to null, so renewing clears the reminder.
+
+**The job.** It runs with the hourly retention sweep, in two steps.
+
+1. **Remove.** Delete a registration when all of these are true:
+   - the age is at least `push_remove_days`, and `push_remove_days` is not `0`;
+   - its channel is configured (below);
+   - when `push_reminder_days` is not `0`: `reminded_at` is set and is at least the gap old. A row that was never reminded is not removed, even when it is older than `push_remove_days`. This is the case after the import from Perl, which keeps the old dates, and after a long stop of the server: the row gets its reminder first.
+   - when `push_reminder_days` is `0`: the age alone decides.
+   - A row with `active = 0` has no usable token and gets no reminder. Only its age decides: it is removed at `push_remove_days`.
+2. **Remind.** Take every registration whose age is at least `push_reminder_days` (when it is not `0`), whose `reminded_at` is null, which is `active` and whose channel is configured. Group them per phone, that is per (channel, token). Send one reminder to each phone, naming the cars that are concerned. Set `reminded_at` of those rows when the push service has accepted the reminder, and only where `updated_at` is unchanged, so a renewal wins. A reminder that failed, or that was still waiting when the server stopped, does not count: it is sent again in a later run, and the registration is not removed. While the reminders of one run are still being sent, the next run sends none.
+
+The removal step runs first, so a row that is reminded in a run is never removed in the same run.
+
+**Which registrations.** Types `apns`, `fcm`, `gcm` and `expo`, from HTTP v2, MP and MQTT alike. Mail targets are left alone, because no app renews them. The registrations of a disabled car or a disabled owner get no reminder. A registration on a channel that is not configured (no credentials) gets no reminder and is not removed.
+
+**The reminder.**
+
+- It is an `info` push to the phone. Like a broadcast it names one of the phone's cars as the vehicle id, the one renewed last (section 33.12).
+- Suggested text: "You have not viewed MYCAR in the OVMS app for 90 days. Open the app and view this car to keep its notifications. They stop on 10 April." For several cars the text says "these cars", lists the first three names and then "and N more". The car is named by its name, or by its id when it has none. The days are those since the latest renewal among the named cars. The date is the day on which the earliest of those registrations can be removed: the later of (`updated_at` + `push_remove_days`) and (now + the gap). With `push_remove_days` at `0` the second sentence of the text is left out.
+- It is sent by the paced sender of section 33.12, at `[limits] broadcast_pushes_per_minute`. It is not stored in any vehicle's history and is not sent to connected apps or modules.
+
+**Log.** A run that reminded or removed something writes one INFO line, component `push`, with the number of phones reminded and the number of registrations removed.
 
 ## Open questions for the owner
 

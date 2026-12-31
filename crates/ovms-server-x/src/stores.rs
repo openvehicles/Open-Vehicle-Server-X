@@ -166,6 +166,10 @@ pub(crate) fn retention(shared: &Arc<Shared>) -> JoinHandle<()>
       // discussion features deletes files from disk.
       #[cfg(any(feature = "forum", feature = "support"))]
       sweep_deleted_content(&shared, now).await;
+      // SPEC §33.13: the unused phone registrations are reminded once and
+      // then removed. The two ages are read live, so a reload applies to
+      // the next pass.
+      sweep_unused_registrations(&shared, now).await;
       tokio::select!
         {
         changed = shutdown.changed() =>
@@ -213,6 +217,43 @@ pub(crate) async fn sweep_unused_uploads(shared: &Arc<Shared>, now: i64)
   if !gone.is_empty()
     {
     ovms_discuss::files::remove_stored_blocking(&data_dir, &gone).await;
+    }
+  }
+
+/// SPEC §33.13: the unused-registration job. The push service runs it —
+/// the reminders go through the one shared paced sender — with the two
+/// `[limits]` ages taken live from the config. One INFO line per run
+/// that did something,
+/// component `push`, with the phones reminded and the rows removed.
+/// Returns the counts, for the test hook.
+pub(crate) async fn sweep_unused_registrations(shared: &Arc<Shared>, now: i64) -> ovms_push::UnusedSweep
+  {
+  let Some(push) = shared.push.load_full().as_ref().clone() else
+    {
+    return ovms_push::UnusedSweep::default();
+    };
+  let config = shared.config.load();
+  let limits = ovms_store::UnusedLimits
+    {
+    reminder_days: config.limits.push_reminder_days,
+    remove_days: config.limits.push_remove_days,
+    };
+  drop(config);
+  match push.unused_sweep(now, &limits).await
+    {
+    Ok(sweep) =>
+      {
+      if sweep != ovms_push::UnusedSweep::default()
+        {
+        tracing::info!(target: "push", "unused registrations: {} phone(s) to remind, {} removed", sweep.phones_reminded, sweep.removed);
+        }
+      sweep
+      }
+    Err(err) =>
+      {
+      tracing::error!(target: "push", "unused-registration sweep failed: {err}");
+      ovms_push::UnusedSweep::default()
+      }
     }
   }
 

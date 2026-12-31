@@ -148,6 +148,8 @@ pub struct Push
   paced: Arc<OnceLock<Arc<crate::paced::Paced>>>,
   /// The state of the admin broadcast (SPEC §33.12).
   pub(crate) broadcasts: Arc<Broadcasts>,
+  /// Held while the reminders of one pass are being sent (SPEC §33.13).
+  pub(crate) reminding: Arc<tokio::sync::Mutex<()>>,
   }
 
 struct Fairness
@@ -186,6 +188,7 @@ impl Push
       paced_slots: Arc::new(tokio::sync::Semaphore::new((workers / 2).max(1))),
       paced: Arc::new(OnceLock::new()),
       broadcasts: Arc::new(crate::broadcast::Broadcasts::new()),
+      reminding: Arc::new(tokio::sync::Mutex::new(())),
       };
     spawn_workers(workers, rx, push.clone());
     // SPEC §33.2: the one receipt task, with one timer.

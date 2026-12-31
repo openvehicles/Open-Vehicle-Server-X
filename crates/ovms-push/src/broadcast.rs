@@ -258,8 +258,9 @@ pub fn phones_of(rows: &[PushRegistration], settings: &PushSettings) -> (PhoneCo
 
 /// The delivery for one phone (SPEC §33.12): the message names the phone's
 /// car, carries no notification id, and is shortened to the payload cap on
-/// every channel, as §33.2 shortens the Expo body.
-fn delivery_of(kind: BroadcastKind, text: &str, phone: &Phone, sent: i64) -> Delivery
+/// every channel, as §33.2 shortens the Expo body. The unused-registration
+/// reminder (§33.13) builds its one message the same way.
+pub(crate) fn delivery_of(kind: BroadcastKind, text: &str, phone: &Phone, sent: i64) -> Delivery
   {
   let message = match phone.channel
     {

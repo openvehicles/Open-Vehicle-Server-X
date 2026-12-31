@@ -700,6 +700,17 @@ pub struct Limits
   /// without pacing. Hot-reloads (the sender reads it on every send).
   #[serde(default = "default_broadcast_pushes_per_minute")]
   pub broadcast_pushes_per_minute: u64,
+  /// SPEC §33.13: the age, in days, at which an unused phone registration
+  /// is reminded once. `0` = no reminder. Hot-reloads (read on each
+  /// hourly pass).
+  #[serde(default = "default_push_reminder_days")]
+  pub push_reminder_days: u64,
+  /// SPEC §33.13: the age, in days, at which a phone registration may be
+  /// removed. `0` = never remove. When both keys are set this must be
+  /// greater than `push_reminder_days`. Hot-reloads (read on each
+  /// hourly pass).
+  #[serde(default = "default_push_remove_days")]
+  pub push_remove_days: u64,
   /// SPEC §14: `vehicle.notify.send` per minute per vehicle.
   pub notification_sends_per_minute_per_vehicle: u64,
   /// SPEC §8.1, §30 E3: `p` push registrations per MP session per minute.
@@ -1081,6 +1092,18 @@ fn default_push_registrations_per_minute_per_user() -> u64
 fn default_broadcast_pushes_per_minute() -> u64
   {
   600
+  }
+
+/// SPEC §33.13: the reminder is due at 90 days of age.
+fn default_push_reminder_days() -> u64
+  {
+  90
+  }
+
+/// SPEC §33.13: the removal is allowed at 100 days of age.
+fn default_push_remove_days() -> u64
+  {
+  100
   }
 
 /// SPEC §8.1, decision D25: 50 inbound messages a second per session.
@@ -1671,6 +1694,8 @@ impl Default for Limits
       push_targets_per_delivery: 20,
       push_deliveries_per_minute: 60,
       broadcast_pushes_per_minute: default_broadcast_pushes_per_minute(),
+      push_reminder_days: default_push_reminder_days(),
+      push_remove_days: default_push_remove_days(),
       notification_sends_per_minute_per_vehicle: 20,
       push_registrations_per_minute: default_push_registrations_per_minute(),
       messages_per_second: default_messages_per_second(),
@@ -1851,6 +1876,20 @@ impl Config
     if self.limits.appdata_keys < 1
       {
       return Err("limits.appdata_keys must be at least 1".to_string());
+      }
+    // SPEC §33.13: 100 years at most, which also keeps the times in range.
+    if self.limits.push_reminder_days > 36_500 || self.limits.push_remove_days > 36_500
+      {
+      return Err("limits.push_reminder_days and limits.push_remove_days must be at most 36500; 0 turns them off".to_string());
+      }
+    // SPEC §33.13: when both ages are set, the removal age must leave the
+    // reminder and the gap between them. Refused at load, and a reload
+    // with such a value keeps the running config (SPEC §12).
+    if self.limits.push_reminder_days > 0
+      && self.limits.push_remove_days > 0
+      && self.limits.push_remove_days <= self.limits.push_reminder_days
+      {
+      return Err("limits.push_remove_days must be greater than limits.push_reminder_days".to_string());
       }
     // SPEC §32 M11: the action wait is bounded so it never runs past the
     // handler timeout (the clamp is `timeout - 2` at use time).
@@ -2881,6 +2920,43 @@ fn appdata_limits_are_checked_at_config_load()
   assert!(err.contains("limits.appdata_keys"), "{err}");
   config.limits.appdata_keys = 1;
   assert!(config.validate().is_ok(), "1 key is the floor");
+  }
+
+/// SPEC §33.13: when both ages are set, `push_remove_days` must be
+/// greater than `push_reminder_days` — otherwise the reminder could name
+/// a removal date its own gap has already passed. Refused at load and at
+/// reload; the zeros are always fine.
+#[test]
+fn push_remove_days_must_exceed_reminder_days()
+  {
+  let mut config = Config::default();
+  assert!(config.validate().is_ok(), "the defaults are in range");
+  assert_eq!((config.limits.push_reminder_days, config.limits.push_remove_days), (90, 100));
+  config.limits.push_remove_days = 90;
+  let err = config.validate().expect_err("equal ages");
+  assert!(err.contains("limits.push_remove_days"), "{err}");
+  config.limits.push_remove_days = 89;
+  let err = config.validate().expect_err("below the reminder");
+  assert!(err.contains("limits.push_remove_days"), "{err}");
+  config.limits.push_remove_days = 91;
+  assert!(config.validate().is_ok(), "one day of gap is enough");
+  config.limits.push_remove_days = 36_501;
+  assert!(config.validate().is_err(), "over the maximum");
+  config.limits.push_remove_days = 36_500;
+  assert!(config.validate().is_ok(), "the maximum");
+  // A zero never takes part in the check.
+  config.limits.push_remove_days = 0;
+  assert!(config.validate().is_ok(), "0 = never remove");
+  config.limits.push_reminder_days = 0;
+  config.limits.push_remove_days = 90;
+  assert!(config.validate().is_ok(), "0 = no reminder");
+  config.limits.push_reminder_days = 90;
+  config.limits.push_remove_days = 90;
+  let err = config.validate().expect_err("equal again");
+  assert!(err.contains("limits.push_remove_days"), "{err}");
+  config.limits.push_reminder_days = 0;
+  config.limits.push_remove_days = 0;
+  assert!(config.validate().is_ok(), "both off");
   }
 
   #[test]

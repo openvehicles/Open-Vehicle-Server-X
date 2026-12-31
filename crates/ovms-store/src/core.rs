@@ -116,7 +116,7 @@ const VEHICLE_SELECT: &str = "SELECT id, vehicle_id, owner_id, name, password_no
 /// The `admin.vehicles.list` filter. `online` is the in-memory connection
 /// state, passed in as the vehicle ids a module is connected to.
 const VEHICLE_WHERE: &str = r"(? IS NULL OR v.owner_id = ?) AND (? IS NULL OR LOWER(v.vehicle_id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(v.name, '')) LIKE ? ESCAPE '!' OR LOWER(v.phone) LIKE ? ESCAPE '!' OR LOWER(u.username) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.email, '')) LIKE ? ESCAPE '!') AND (? = 0 OR v.disabled <> 0) AND (? = 0 OR v.disabled = 0)";
-const PUSH_SELECT: &str = "SELECT p.id, p.user_id, v.vehicle_id, p.app_id, p.push_type, p.key_type, p.token, p.active, p.created_at, p.updated_at, p.last_used_at, p.last_error, p.verified, p.sid, p.api_key_id, p.types, p.name, p.via FROM push_registrations p JOIN vehicles v ON v.id = p.vehicle_id";
+const PUSH_SELECT: &str = "SELECT p.id, p.user_id, v.vehicle_id, p.app_id, p.push_type, p.key_type, p.token, p.active, p.created_at, p.updated_at, p.last_used_at, p.last_error, p.verified, p.sid, p.api_key_id, p.types, p.name, p.via, p.reminded_at FROM push_registrations p JOIN vehicles v ON v.id = p.vehicle_id";
 const GRANT_SELECT: &str = "SELECT id, vehicle_key, grantee_id, perms, created_by, created_at, expires_at, revoked_at, revoked_by, ticket_id, note FROM vehicle_grants";
 const SUMMARY_SELECT: &str = "SELECT id, vehicle_key, created_at, source, username, interface, output FROM vehicle_summaries";
 const ACCESS_SELECT: &str = "SELECT id, vehicle_key, actor_id, actor_name, actor_kind, grant_id, kind, started_at, last_at, detail, command_id FROM vehicle_access_log";
@@ -1992,10 +1992,11 @@ impl CoreStore
       let user_id = vehicle.i64("owner_id").map_err(map_db)?;
       // SPEC §33.1: a repeat call replaces the token, the name and the
       // types. MP `p` and MQTT write the HTTP fields as null.
-      let updated = sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ? WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
+      // SPEC §33.13: an upsert is a renewal, and clears the reminder.
+      let updated = sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ?, reminded_at = NULL WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
       if updated.rows_affected() == 0
         {
-        let inserted = sqlx::query("INSERT INTO push_registrations (user_id, vehicle_id, app_id, push_type, key_type, token, active, created_at, updated_at, verified, sid, api_key_id, types, name, via) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)").bind(user_id).bind(vehicle_row).bind(&push.app_id).bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).execute(pool).await;
+        let inserted = sqlx::query("INSERT INTO push_registrations (user_id, vehicle_id, app_id, push_type, key_type, token, active, created_at, updated_at, verified, sid, api_key_id, types, name, via, reminded_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL)").bind(user_id).bind(vehicle_row).bind(&push.app_id).bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).execute(pool).await;
         if let Err(err) = inserted
           {
           let err = map_db(err);
@@ -2003,7 +2004,7 @@ impl CoreStore
             {
             return Err(err);
             }
-          sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ? WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
+          sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ?, reminded_at = NULL WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
           }
         }
       let row = sqlx::query(&format!("{PUSH_SELECT} WHERE p.user_id = ? AND p.vehicle_id = ? AND p.app_id = ?")).bind(user_id).bind(vehicle_row).bind(&push.app_id).fetch_one(pool).await.map_err(map_db)?;
@@ -2032,6 +2033,67 @@ impl CoreStore
       let rows = sqlx::query(&format!("{PUSH_SELECT} JOIN users u ON u.id = v.owner_id WHERE p.active = 1 AND v.disabled = 0 AND u.disabled = 0 ORDER BY p.id")).fetch_all(pool).await.map_err(map_db)?;
       rows.iter().map(|row| push_from(row).map_err(map_db)).collect()
       })
+    }
+
+  /// SPEC §33.13: the unused-registration removal, with all of its
+  /// conditions in the `DELETE` itself, so a registration renewed after
+  /// the job read the store escapes it. Only the four app channels are
+  /// touched (mail targets are never removed), and only the channels the
+  /// caller names as configured. When reminders are on, a row goes only
+  /// once its reminder is at least the gap old — or when it is inactive,
+  /// which has no usable token and never gets a reminder; with reminders
+  /// off the age alone decides. Returns the rows deleted.
+  pub async fn remove_unused_pushes(&self, configured: &[&str], unused_before: i64, reminded_before: Option<i64>) -> Result<u64, StoreError>
+    {
+    if configured.is_empty()
+      {
+      return Ok(0);
+      }
+    let channels = configured.iter().map(|channel| format!("'{channel}'")).collect::<Vec<_>>().join(", ");
+    let sql = match reminded_before
+      {
+      Some(_) => format!("DELETE FROM push_registrations WHERE LOWER(push_type) IN ({channels}) AND updated_at <= ? AND (active = 0 OR (reminded_at IS NOT NULL AND reminded_at <= ?))"),
+      None => format!("DELETE FROM push_registrations WHERE LOWER(push_type) IN ({channels}) AND updated_at <= ?"),
+      };
+    on_pool!(&self.db, pool,
+      {
+      let mut query = sqlx::query(&sql).bind(unused_before);
+      if let Some(before) = reminded_before
+        {
+        query = query.bind(before);
+        }
+      Ok(query.execute(pool).await.map_err(map_db)?.rows_affected())
+      })
+    }
+
+  /// SPEC §33.13: the reminder candidates — every active registration of
+  /// the four app channels whose car and owner are not disabled, with the name of its car for the text. The
+  /// job applies the decision to these; the store states no age here.
+  pub async fn unused_reminder_candidates(&self) -> Result<Vec<UnusedRegistration>, StoreError>
+    {
+    on_pool!(&self.db, pool,
+      {
+      let rows = sqlx::query("SELECT p.id, p.user_id, v.vehicle_id, v.name AS vehicle_name, p.app_id, p.push_type, p.key_type, p.token, p.active, p.created_at, p.updated_at, p.last_used_at, p.last_error, p.verified, p.sid, p.api_key_id, p.types, p.name, p.via, p.reminded_at FROM push_registrations p JOIN vehicles v ON v.id = p.vehicle_id JOIN users u ON u.id = v.owner_id WHERE p.active = 1 AND v.disabled = 0 AND u.disabled = 0 AND LOWER(p.push_type) IN ('apns', 'fcm', 'gcm', 'expo') ORDER BY p.id").fetch_all(pool).await.map_err(map_db)?;
+      rows.iter().map(|row| unused_from(row).map_err(map_db)).collect()
+      })
+    }
+
+  /// SPEC §33.13: set `reminded_at` on the rows a reminder named, only
+  /// where `updated_at` has not changed since the job read them, so that
+  /// a renewal at the same moment wins. Each pair is (id, updated_at).
+  /// Returns the rows marked.
+  pub async fn set_push_reminded(&self, rows: &[(i64, i64)], at: i64) -> Result<u64, StoreError>
+    {
+    let mut marked = 0_u64;
+    for (id, updated_at) in rows
+      {
+      marked += on_pool!(&self.db, pool,
+        {
+        let result = sqlx::query("UPDATE push_registrations SET reminded_at = ? WHERE id = ? AND updated_at = ?").bind(at).bind(id).bind(updated_at).execute(pool).await.map_err(map_db)?;
+        Ok(result.rows_affected())
+        })?;
+      }
+    Ok(marked)
     }
 
   /// SPEC §25 decision 21: mark one email target verified. The row must
@@ -3251,6 +3313,17 @@ fn push_from(row: &impl ReadRow) -> Result<PushRegistration, sqlx::Error>
     types: row.opt_string("types")?,
     name: row.opt_string("name")?,
     via: row.opt_string("via")?,
+    reminded_at: row.opt_i64("reminded_at")?,
+    })
+  }
+
+/// Reads one reminder-candidate row into an [`UnusedRegistration`].
+fn unused_from(row: &impl ReadRow) -> Result<UnusedRegistration, sqlx::Error>
+  {
+  Ok(UnusedRegistration
+    {
+    registration: push_from(row)?,
+    vehicle_name: row.opt_string("vehicle_name")?,
     })
   }
 

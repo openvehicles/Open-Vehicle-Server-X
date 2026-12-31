@@ -20,6 +20,7 @@ mod receipt;
 mod send;
 mod settings;
 mod token;
+mod unused;
 
 pub use payload::
   {
@@ -60,6 +61,7 @@ pub use settings::
   FcmConfig,
   PushSettings,
   };
+pub use unused::UnusedSweep;
 
 use std::sync::Arc;
 

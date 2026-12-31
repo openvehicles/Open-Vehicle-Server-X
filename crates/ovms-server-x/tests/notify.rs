@@ -1192,6 +1192,68 @@ async fn push_registration_bounded()
   finish(world).await;
   }
 
+/// SPEC §33.13: renewing a registration clears its reminder. Every path
+/// that registers renews the row — HTTP v2 `vehicle.push.create`, MP `p`
+/// and MQTT `client/<cid>/push` alike. Each row is marked reminded the way
+/// the unused-registration job marks it, then the app registers again, and
+/// the renewal must have set `reminded_at` back to null.
+#[tokio::test]
+async fn renewing_a_registration_clears_the_reminder()
+  {
+  let world = world(false).await;
+  let store = world.server.handle.kernel().registry().store().clone();
+  let now = unix_ms();
+  // HTTP v2: the phone registers with a token session (SPEC §33.1), so the
+  // bearer is an access token of a sign-in, not a bare JWT.
+  let (status, body) = http_json(world.http, "POST", "/api/v2/auth/login", None, &json!({"username": "driver", "password": ACCOUNT_PW}).to_string()).await;
+  assert_eq!(status, 200, "{body}");
+  let login: Value = serde_json::from_str(&body).expect("login body");
+  let token = login["access_token"].as_str().expect("access").to_string();
+  let http_body = json!({"type": "expo", "value": "ExponentPushToken[renew-http]", "app_id": "phone-http"}).to_string();
+  let (status, body) = http_json(world.http, "POST", "/api/v2/vehicles/DEMO/push", Some(&token), &http_body).await;
+  assert_eq!(status, 201, "{body}");
+  let mut app = scheme0(world.mp, "MP-A").await;
+  app.burst().await;
+  app.say(b'p', b"phone-mp,fcm,simple,mp-token").await;
+  let mut module = Mqtt::login(world.mqtt, "mqtt-phone", "driver", ACCOUNT_PW, None, false).await;
+  module.publish("ovms/driver/DEMO/client/tablet-mqtt/push", "apns,sandbox,mqtt-token").await;
+  let deadline = Instant::now() + Duration::from_secs(2);
+  let marked = loop
+    {
+    let rows = world.server.handle.kernel().registry().list_push("DEMO").await.expect("push");
+    if rows.len() >= 3
+      {
+      break rows;
+      }
+    assert!(Instant::now() < deadline, "registrations {rows:?}");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    };
+  // The job's setter: each row carries a reminder to clear.
+  for row in &marked
+    {
+    let set = store.set_push_reminded(&[(row.id, row.updated_at)], now).await.expect("set");
+    assert_eq!(set, 1, "row {} marked", row.id);
+    }
+  // The apps renew: the same registration call on each path again. A
+  // repeat registration answers `200`, not the `201` of the first.
+  let (status, body) = http_json(world.http, "POST", "/api/v2/vehicles/DEMO/push", Some(&token), &http_body).await;
+  assert_eq!(status, 200, "{body}");
+  app.say(b'p', b"phone-mp,fcm,simple,mp-token").await;
+  module.publish("ovms/driver/DEMO/client/tablet-mqtt/push", "apns,sandbox,mqtt-token").await;
+  let deadline = Instant::now() + Duration::from_secs(2);
+  loop
+    {
+    let rows = world.server.handle.kernel().registry().list_push("DEMO").await.expect("push");
+    if rows.iter().all(|row| row.reminded_at.is_none())
+      {
+      break;
+      }
+    assert!(Instant::now() < deadline, "a renewal left a reminder: {rows:?}");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+  finish(world).await;
+  }
+
 #[tokio::test]
 async fn shutdown_closes_ws_and_mqtt_within_bound()
   {

@@ -554,6 +554,10 @@ pub struct PushRegistration
   /// SPEC §33.1: `http-v2` for a row made by `vehicle.push.create` with
   /// `type: expo`, else null.
   pub via: Option<String>,
+  /// SPEC §33.13: the time at which the unused-registration reminder was
+  /// handed to the sender. Every upsert sets it back to null, so renewing
+  /// clears the reminder.
+  pub reminded_at: Option<i64>,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -580,6 +584,100 @@ pub struct NewPush
   /// MP `p` and MQTT with the same `app_id` write null and clear the
   /// other HTTP fields.
   pub via: Option<String>,
+  }
+
+/// The two `[limits]` ages of the unused-registration job, in days
+/// (SPEC §33.13). A day is 86,400 seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnusedLimits
+  {
+  /// `push_reminder_days`: the age at which the reminder is sent.
+  /// `0` = no reminder.
+  pub reminder_days: u64,
+  /// `push_remove_days`: the age at which a registration may be removed.
+  /// `0` = never remove. When both are set this must be greater than
+  /// [`UnusedLimits::reminder_days`]; the config check refuses the rest.
+  pub remove_days: u64,
+  }
+
+impl UnusedLimits
+  {
+  /// The gap of SPEC §33.13: `push_remove_days` minus
+  /// `push_reminder_days`, in days. Only read when both are set.
+  pub fn gap(&self) -> u64
+    {
+    self.remove_days.saturating_sub(self.reminder_days)
+    }
+  }
+
+/// What the unused-registration job does with one registration
+/// (SPEC §33.13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnusedDecision
+  {
+  /// The registration is left alone.
+  Leave,
+  /// One reminder is due: the row is active, on a configured channel,
+  /// old enough, and never reminded.
+  Remind,
+  /// The registration is removed: old enough, on a configured channel,
+  /// and reminded at least the gap ago — unless it is inactive or
+  /// reminders are off, when the age alone decides.
+  Remove,
+  }
+
+/// One day, in milliseconds (SPEC §33.13).
+pub const DAY_MS: i64 = 86_400_000;
+
+/// The decision for one registration (SPEC §33.13), over the row, the
+/// config and the time. The store's removal `DELETE` carries the same
+/// conditions in SQL; this function is the reminder's filter and the
+/// readable statement of the rule.
+///
+/// A row that is far older than `remove_days` but was never reminded —
+/// after the Perl import, or a long stop of the server — is reminded
+/// first, and removed only once the reminder itself is the gap old.
+pub fn unused_registration_decision(row: &PushRegistration, channel_configured: bool, limits: &UnusedLimits, now: i64) -> UnusedDecision
+  {
+  if !channel_configured
+    {
+    return UnusedDecision::Leave;
+    }
+  let age = now.saturating_sub(row.updated_at);
+  // The removal: the age is at least `push_remove_days`, and — when
+  // reminders are on — the row was reminded and the reminder is at least
+  // the gap old. An inactive row has no usable token and gets no
+  // reminder, so its age alone decides.
+  if limits.remove_days > 0
+    && age >= limits.remove_days as i64 * DAY_MS
+    && (!row.active
+      || limits.reminder_days == 0
+      || row.reminded_at.is_some_and(|reminded| now.saturating_sub(reminded) >= limits.gap() as i64 * DAY_MS))
+    {
+    return UnusedDecision::Remove;
+    }
+  // The reminder: active, old enough, never reminded. Mail targets and
+  // other channels the server has no handler for never reach this
+  // function; the job reads only the four app channels.
+  if limits.reminder_days > 0
+    && row.active
+    && row.reminded_at.is_none()
+    && age >= limits.reminder_days as i64 * DAY_MS
+    {
+    return UnusedDecision::Remind;
+    }
+  UnusedDecision::Leave
+  }
+
+/// One registration the unused-registration job read (SPEC §33.13), with
+/// the name of its car for the reminder text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedRegistration
+  {
+  pub registration: PushRegistration,
+  /// The car's name, or `None` when it has none; the text then uses the
+  /// vehicle id.
+  pub vehicle_name: Option<String>,
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

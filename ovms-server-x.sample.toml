@@ -587,6 +587,17 @@ push_deliveries_per_minute = 60
 # SPEC §33.12. Hot-reloads: the sender reads it on every send.
 broadcast_pushes_per_minute = 600
 
+# Unused phone registrations (SPEC §33.13). A registration the app has not
+# renewed for this many days gets one reminder naming its cars. 0 = no
+# reminder. Hot-reloads: read on each hourly pass.
+push_reminder_days = 90
+
+# A registration not renewed for this many days is removed, but never before
+# its reminder had the days between the two values. With push_reminder_days = 0 it is removed
+# without a reminder. 0 = never remove. Both values: at most 36500. When both keys are set this must be
+# greater than push_reminder_days. Hot-reloads: read on each pass.
+push_remove_days = 100
+
 # Notification sends per minute per vehicle. SPEC §7.3, §14.
 notification_sends_per_minute_per_vehicle = 20
 
