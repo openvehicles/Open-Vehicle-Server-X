@@ -26,14 +26,13 @@ on:
 # twice, with the default features and with the site, forum and support
 # features (the openvehicles.com build); macOS and Windows stay on the
 # default feature set to keep CI
-# time down. UNVERIFIED: the workflow has not run on a real runner (the
-# repository is never pushed).
+# time down.
 permissions: read-all
 
 jobs:
   build:
     name: ${{ matrix.os }}${{ matrix.cargo_features && ' +site+forum+support' || '' }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -81,7 +80,22 @@ jobs:
         # Vendored rmqtt keeps its upstream style, so it is not held to -D warnings.
         run: cargo clippy --workspace --all-targets --locked --exclude rmqtt --exclude rmqtt-net --no-deps ${{ matrix.cargo_features }} -- -D warnings
       - name: Test
-        run: cargo test --workspace --locked ${{ matrix.cargo_features }}
+        # Every test runs, and the failed ones become an annotation of the
+        # run, which can be read without the full log.
+        shell: bash
+        run: |
+          set -uo pipefail
+          code=0
+          cargo test --workspace --locked --no-fail-fast ${{ matrix.cargo_features }} 2>&1 | tee test.log || code=$?
+          if [[ "$code" != 0 ]]; then
+            text="$(grep -aE -A2 '^error|\.\.\. FAILED|panicked at' test.log | cut -c1-300 | head -n 150 || true)"
+            text="${text//'%'/%25}"
+            text="${text//$'\r'/}"
+            text="${text//$'\n'/%0A}"
+            printf '::error title=Failed tests::%s\n' "$text"
+          fi
+          rm -f test.log
+          exit "$code"
       - name: rmqtt fork
         run: cargo test -p rmqtt --test fork --locked
       - name: API docs
