@@ -108,6 +108,9 @@ fn settings(apns: Option<ApnsConfig>, fcm: Option<FcmConfig>, expo: &str) -> Pus
     send_timeout: Duration::from_secs(15),
     targets_per_delivery: 20,
     deliveries_per_minute: 60,
+    // The paced sender's tests set their own rate; the production default
+    // is `limits.broadcast_pushes_per_minute` (SPEC §33.12).
+    broadcast_pushes_per_minute: 600,
     // The receipt tests shorten the tick; the production value is 60 s.
     receipt_tick: Duration::from_millis(50),
     }

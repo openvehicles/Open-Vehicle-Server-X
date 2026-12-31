@@ -81,6 +81,8 @@ it("admin sections are route-backed", () =>
   expect(parsePath("/admin/users")).toEqual({ name: "admin", section: "users" });
   expect(parsePath("/admin/vehicles")).toEqual({ name: "admin", section: "vehicles" });
   expect(parsePath("/admin/server")).toEqual({ name: "admin", section: "server" });
+  // SPEC §33.12: the broadcast section.
+  expect(parsePath("/admin/broadcast")).toEqual({ name: "admin", section: "broadcast" });
   expect(parsePath("/admin/users/bob")).toEqual({ name: "admin", section: "users", user: "bob" });
   // An unknown admin path falls back to the users section.
   expect(parsePath("/admin/nonsense")).toEqual({ name: "admin", section: "users" });
@@ -96,6 +98,7 @@ it("the admin search text rides in the URL", () =>
   expect(href({ name: "admin", section: "users", user: "bob" })).toBe("/admin/users/bob");
   expect(href({ name: "admin", section: "vehicles", q: "DEMO car" })).toBe("/admin/vehicles?q=DEMO%20car");
   expect(href({ name: "admin", section: "server" })).toBe("/admin/server");
+  expect(href({ name: "admin", section: "broadcast" })).toBe("/admin/broadcast");
   });
 
 it("the forum admin page is a forum view at /forum/admin", () =>

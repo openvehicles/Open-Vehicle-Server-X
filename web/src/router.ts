@@ -13,7 +13,7 @@ import { appUrl, uiPathOf } from "./lib/base";
 
 export type Tab = "status" | "metrics" | "shell" | "summaries" | "history" | "apps" | "notifications" | "access" | "settings";
 
-export type AdminSection = "users" | "vehicles" | "server";
+export type AdminSection = "users" | "vehicles" | "server" | "broadcast";
 
 export type AccountTab = "profile" | "security" | "sessions" | "keys";
 
@@ -138,6 +138,11 @@ function adminPlace(path: string, parts: string[]): { name: "admin"; section: Ad
   if (parts[1] === "server")
     {
     return { ...base, section: "server" };
+    }
+  // SPEC §33.12: the admin broadcast page.
+  if (parts[1] === "broadcast")
+    {
+    return { ...base, section: "broadcast" };
     }
   if (parts[1] === "users" && parts[2])
     {
@@ -640,6 +645,10 @@ function placePath(place: Place): string
     else if (place.section === "server")
       {
       path = "/admin/server";
+      }
+    else if (place.section === "broadcast")
+      {
+      path = "/admin/broadcast";
       }
     else if (place.user)
       {

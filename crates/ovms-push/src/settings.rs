@@ -66,6 +66,10 @@ pub struct PushSettings
   pub targets_per_delivery: usize,
   /// `limits.push_deliveries_per_minute`.
   pub deliveries_per_minute: u64,
+  /// `limits.broadcast_pushes_per_minute` (SPEC §33.12): the rate of the
+  /// one shared paced sender. `0` sends without pacing. Read live on each
+  /// send, so a reload applies at once.
+  pub broadcast_pushes_per_minute: u64,
   /// How often the one receipt task wakes (SPEC §33.2). Production: 60 s;
   /// a test points it at a short tick. Not a config key.
   pub receipt_tick: std::time::Duration,

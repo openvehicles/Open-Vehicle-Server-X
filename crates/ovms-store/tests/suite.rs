@@ -326,6 +326,156 @@ async fn exercise(core: &CoreStore, history: &HistoryStore)
   assert!(core.list_push("Car1").await.expect("no pushes").is_empty());
   assert!(matches!(core.delete_push(push.id).await, Err(StoreError::NotFound)));
 
+  // SPEC §33.12: the broadcast pool is one query — every active
+  // registration of an enabled vehicle with an enabled owner. The block
+  // cleans up after itself, so the rest of the suite sees no extra rows.
+  let off_car = core
+    .create_vehicle(&NewVehicle
+      {
+      vehicle_id: "OffCar".to_string(),
+      owner_id: alice.id,
+      name: None,
+      password_nonce: nonce(),
+      password_ciphertext: cipher(),
+      is_public: false,
+      disabled: true,
+      created_at: T0,
+      phone: String::new(),
+      })
+    .await
+    .expect("off car");
+  let off_user = core
+    .create_user(&NewUser
+      {
+        username: "OffUser".to_string(),
+        disabled: true,
+        ..user("OffUser", false)
+      })
+    .await
+    .expect("off user");
+  let off_owned = core
+    .create_vehicle(&NewVehicle
+      {
+      vehicle_id: "OffOwned".to_string(),
+      owner_id: off_user.id,
+      name: None,
+      password_nonce: nonce(),
+      password_ciphertext: cipher(),
+      is_public: false,
+      disabled: false,
+      created_at: T0,
+      phone: String::new(),
+      })
+    .await
+    .expect("off owned");
+  let keep = core
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "Car1".to_string(),
+      app_id: "keep".to_string(),
+      push_type: "expo".to_string(),
+      key_type: "production".to_string(),
+      token: "tok-keep".to_string(),
+      at: T0,
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
+      })
+    .await
+    .expect("keep");
+  let mail = core
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "Car1".to_string(),
+      app_id: "mail".to_string(),
+      push_type: "mail".to_string(),
+      key_type: "production".to_string(),
+      token: "mail@example.test".to_string(),
+      at: T0,
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
+      })
+    .await
+    .expect("mail");
+  let off_vehicle = core
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "OffCar".to_string(),
+      app_id: "app".to_string(),
+      push_type: "expo".to_string(),
+      key_type: "production".to_string(),
+      token: "tok-off-car".to_string(),
+      at: T0,
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
+      })
+    .await
+    .expect("off vehicle");
+  let off_owner = core
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "OffOwned".to_string(),
+      app_id: "app".to_string(),
+      push_type: "fcm".to_string(),
+      key_type: "production".to_string(),
+      token: "tok-off-owner".to_string(),
+      at: T0,
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
+      })
+    .await
+    .expect("off owner");
+  let inactive = core
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "Car1".to_string(),
+      app_id: "inactive".to_string(),
+      push_type: "expo".to_string(),
+      key_type: "production".to_string(),
+      token: "tok-inactive".to_string(),
+      at: T0,
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
+      })
+    .await
+    .expect("inactive");
+  core.set_push_active(inactive.id, false).await.expect("deactivate");
+  let pool = core.broadcast_registrations().await.expect("pool");
+  // The query filters vehicle and owner state and the active flag; the
+  // channel filter (mail is not reached) is the broadcast's own (SPEC
+  // §33.12), so the mail row comes along here.
+  assert_eq!(pool.len(), 2, "only reachable rows are in the pool: {pool:?}");
+  assert!(pool.iter().any(|row| row.id == keep.id));
+  assert!(pool.iter().any(|row| row.id == mail.id));
+  assert!(pool.iter().all(|row| row.id != off_vehicle.id && row.id != off_owner.id && row.id != inactive.id));
+  core.delete_push(keep.id).await.expect("delete keep");
+  core.delete_push(mail.id).await.expect("delete mail");
+  core.delete_push(off_vehicle.id).await.expect("delete off vehicle");
+  core.delete_push(off_owner.id).await.expect("delete off owner");
+  core.delete_push(inactive.id).await.ok();
+  core.delete_vehicle(&off_car.vehicle_id).await.expect("delete off car");
+  core.delete_vehicle(&off_owned.vehicle_id).await.expect("delete off owned");
+  core.delete_user(off_user.id).await.expect("delete off user");
+
   let session_hash = hash(1);
   let session = core.create_session(&NewSession
     {

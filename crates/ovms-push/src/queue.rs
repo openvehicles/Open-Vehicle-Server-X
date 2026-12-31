@@ -26,6 +26,7 @@ use std::sync::
   {
   atomic::{AtomicU64, Ordering},
   Arc,
+  OnceLock,
   };
 use std::time::
   {
@@ -43,6 +44,7 @@ use ovms_store::CoreStore;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+use crate::broadcast::Broadcasts;
 use crate::send::
   {
   Delivery,
@@ -90,6 +92,23 @@ struct Work
   {
   delivery: Box<Delivery>,
   tries: u32,
+  /// Where a paced delivery reports its one final result (SPEC §33.12).
+  /// Dropping it without a report counts as a failure at the receiver.
+  report: Option<mpsc::UnboundedSender<SendResult>>,
+  /// The slot of a paced delivery, free again when its last try is over
+  /// (SPEC §33.12).
+  _slot: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
+  }
+
+impl Work
+  {
+  fn report(&self, result: SendResult)
+    {
+    if let Some(report) = &self.report
+      {
+      let _ = report.send(result);
+      }
+    }
   }
 
 /// The running delivery service. Cloning shares the workers.
@@ -98,7 +117,8 @@ pub struct Push
   {
   settings: Arc<ArcSwap<PushSettings>>,
   sender: Arc<Sender>,
-  store: CoreStore,
+  /// The registry's store, read by the broadcast phone query (SPEC §33.12).
+  pub(crate) store: CoreStore,
   /// The one shared delivery queue. Workers pull; nothing pushes to a
   /// particular worker.
   work: mpsc::Sender<Job>,
@@ -122,6 +142,12 @@ pub struct Push
   /// row per registration, the latest attempt wins; the writer task of
   /// SPEC §7.6 flushes it with the persisted vehicle state.
   usage: Arc<Mutex<Usage>>,
+  /// The deliveries the paced sender may have under way.
+  paced_slots: Arc<tokio::sync::Semaphore>,
+  /// The one shared paced sender (SPEC §33.12), started once.
+  paced: Arc<OnceLock<Arc<crate::paced::Paced>>>,
+  /// The state of the admin broadcast (SPEC §33.12).
+  pub(crate) broadcasts: Arc<Broadcasts>,
   }
 
 struct Fairness
@@ -157,11 +183,18 @@ impl Push
       fairness: Arc::new(Mutex::new(Fairness { window: Instant::now(), counts: HashMap::new(), warned: HashMap::new() })),
       mail_recipients: Arc::new(Mutex::new(Fairness { window: Instant::now(), counts: HashMap::new(), warned: HashMap::new() })),
       usage: Arc::new(Mutex::new(HashMap::new())),
+      paced_slots: Arc::new(tokio::sync::Semaphore::new((workers / 2).max(1))),
+      paced: Arc::new(OnceLock::new()),
+      broadcasts: Arc::new(crate::broadcast::Broadcasts::new()),
       };
     spawn_workers(workers, rx, push.clone());
     // SPEC §33.2: the one receipt task, with one timer.
     crate::receipt::spawn(store.clone(), push.clone(), receipts);
     spawn_fanout(store, inbox, push.clone());
+    // SPEC §33.12: the one shared paced sender, started once. The set
+    // cannot fail: nothing read it yet.
+    let paced = Arc::new(crate::paced::Paced::start(push.clone()));
+    let _ = push.paced.set(paced);
     Ok(push)
     }
 
@@ -188,7 +221,20 @@ impl Push
   /// full: the delivery was refused, counted, and logged once per burst.
   pub fn submit(&self, delivery: Delivery) -> bool
     {
-    self.enqueue(Work { delivery: Box::new(delivery), tries: 0 })
+    self.enqueue(Work { delivery: Box::new(delivery), tries: 0, report: None, _slot: None })
+    }
+
+  /// Submit one delivery of the paced sender (SPEC §33.12). At most half of
+  /// the workers may be busy with paced deliveries, so a push service that
+  /// does not answer cannot hold up the alerts of vehicles.
+  pub(crate) async fn submit_paced(&self, delivery: Delivery, report: Option<mpsc::UnboundedSender<SendResult>>)
+    {
+    let Ok(slot) = self.paced_slots.clone().acquire_owned().await
+      else
+      {
+      return;
+      };
+    self.enqueue(Work { delivery: Box::new(delivery), tries: 0, report, _slot: Some(Arc::new(slot)) });
     }
 
   /// Submit a delivery that came from a vehicle's own fan-out. The
@@ -365,6 +411,7 @@ impl Push
         self.dropped.fetch_add(1, Ordering::Relaxed);
         // SPEC §11 (decision 19): the timeout was an attempt, too.
         self.note_usage(work.delivery.registration_id, Some("timeout"));
+        work.report(SendResult::Transient);
         return;
         }
       };
@@ -373,11 +420,13 @@ impl Push
       SendResult::Accepted | SendResult::NotConfigured | SendResult::Skipped =>
         {
         self.note_usage(work.delivery.registration_id, None);
+        work.report(result);
         }
       SendResult::Permanent =>
         {
         self.note_usage(work.delivery.registration_id, Some("permanent"));
         self.forget(&work.delivery).await;
+        work.report(result);
         }
       SendResult::Transient =>
         {
@@ -386,6 +435,7 @@ impl Push
           {
           tracing::warn!(target: "push", "push dropped after retries for {}", work.delivery.vehicle_id);
           self.dropped.fetch_add(1, Ordering::Relaxed);
+          work.report(result);
           return;
           }
         // A retry is a delayed re-enqueue, not an inline sleep: the worker
@@ -471,7 +521,9 @@ impl Push
       {
       return;
       };
-    match self.store.delete_push(id).await
+    // A paced delivery can wait for minutes. A phone that registered again
+    // with a new token in the meantime keeps its registration.
+    match self.store.delete_push_token(id, &delivery.token).await
       {
       Ok(()) =>
         {
@@ -479,6 +531,16 @@ impl Push
         self.deleted.fetch_add(1, Ordering::Relaxed);
         }
       Err(err) => tracing::info!(target: "push", "push registration {id} delete failed: {err}"),
+      }
+    }
+
+  /// Hand one delivery to the one shared paced sender (SPEC §33.12). Its
+  /// final result goes to `report`, once.
+  pub(crate) fn pace(&self, delivery: Delivery, report: Option<mpsc::UnboundedSender<SendResult>>)
+    {
+    if let Some(paced) = self.paced.get()
+      {
+      paced.send(delivery, report);
       }
     }
   }

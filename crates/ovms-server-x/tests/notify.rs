@@ -7,6 +7,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::
   {
   AtomicU64,
@@ -66,6 +67,7 @@ use ovms_store::
   {
   unix_ms,
   HistoryFilter,
+  NewPush,
   NewUser,
   NewVehicle,
   };
@@ -1411,5 +1413,218 @@ async fn limit_notification_days()
   tokio::time::sleep(Duration::from_millis(300)).await;
   let rows = notification_rows(&world, 1).await;
   assert_eq!(rows.len(), 1, "0 writes nothing: {rows:?}");
+  finish(world).await;
+  }
+
+/// The Expo answer for the broadcast: one accepted ticket.
+const BROADCAST_OK: &str = "{\"data\":[{\"status\":\"ok\",\"id\":\"ticket-1\"}]}";
+
+/// A local Expo endpoint that counts the sends and keeps the bodies.
+struct ExpoMock
+  {
+  url: String,
+  hits: std::sync::Arc<AtomicU64>,
+  bodies: Arc<std::sync::Mutex<Vec<String>>>,
+  }
+
+impl ExpoMock
+  {
+  async fn start() -> Self
+    {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let hits = Arc::new(AtomicU64::new(0));
+    let bodies: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hits2 = hits.clone();
+    let bodies2 = bodies.clone();
+    tokio::spawn(async move
+      {
+      loop
+        {
+        let Ok((mut socket, _)) = listener.accept().await
+          else
+          {
+          return;
+          };
+        let hits = hits2.clone();
+        let bodies = bodies2.clone();
+        tokio::spawn(async move
+          {
+          let mut buf = vec![0u8; 8192];
+          let mut got = Vec::new();
+          loop
+            {
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            if n == 0
+              {
+              break;
+              }
+            got.extend_from_slice(&buf[..n]);
+            if got.windows(4).any(|window| window == b"\r\n\r\n")
+              {
+              break;
+              }
+            }
+          hits.fetch_add(1, Ordering::Relaxed);
+          bodies.lock().unwrap().push(String::from_utf8_lossy(&got).to_string());
+          let answer = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{BROADCAST_OK}", BROADCAST_OK.len());
+          let _ = socket.write_all(answer.as_bytes()).await;
+          });
+        }
+      });
+    Self
+      {
+      url: format!("http://127.0.0.1:{port}"),
+      hits,
+      bodies,
+      }
+    }
+
+  fn seen(&self) -> u64
+    {
+    self.hits.load(Ordering::Relaxed)
+    }
+
+  fn sent(&self) -> Vec<String>
+    {
+    self.bodies.lock().unwrap().clone()
+    }
+  }
+
+/// One HTTP call with a JSON body; the status code and the body text.
+async fn http_json(addr: SocketAddr, method: &str, path: &str, token: Option<&str>, body: &str) -> (u16, String)
+  {
+  let mut stream = TcpStream::connect(addr).await.expect("connect");
+  let auth = token.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
+  let head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", addr.port(), body.len());
+  stream.write_all(head.as_bytes()).await.expect("write");
+  stream.write_all(body.as_bytes()).await.expect("write");
+  let mut raw = Vec::new();
+  stream.read_to_end(&mut raw).await.expect("read");
+  let text = String::from_utf8_lossy(&raw).to_string();
+  let (head, body) = text.split_once("\r\n\r\n").unwrap_or(("", ""));
+  let status = head.split(' ').nth(1).unwrap_or("0").parse().unwrap_or(0);
+  (status, body.to_string())
+  }
+
+/// SPEC §33.12: the broadcast reaches the phone through the paced sender,
+/// and nothing else of the notification path is used: no history record,
+/// no live message to the WebSocket subscriber, none to the MP app.
+#[tokio::test]
+async fn broadcast_leaves_no_history_and_no_live_message()
+  {
+  let expo = ExpoMock::start().await;
+  // The standard world with the history backend on, pointed at the mock.
+  let dir = scratch("broadcast");
+  let mut cfg = config(&dir, true);
+  cfg.push_remote.expo_endpoint = expo.url.clone();
+  let server = test_start(cfg).await.expect("start");
+  // The standard world's account and public vehicle.
+  let user = server.handle.kernel().registry().create_user(&NewUser
+    {
+    username: "driver".to_string(),
+    email: None,
+    email_verified: false,
+    password_hash: None,
+    must_change_password: false,
+    disabled: false,
+    is_admin: false,
+    self_registered: false,
+    registration_address: None,
+    created_at: unix_ms(),
+    }).await.expect("user");
+  server.handle.auth().set_password(&user, ACCOUNT_PW, None, 0).await.expect("password");
+  let (nonce, ciphertext) = server.handle.auth().seal_vehicle_password("DEMO", VEHICLE_PW).expect("seal");
+  server.handle.kernel().registry().create_vehicle(&NewVehicle
+    {
+    vehicle_id: "DEMO".to_string(),
+    owner_id: user.id,
+    name: None,
+    password_nonce: nonce.to_vec(),
+    password_ciphertext: ciphertext,
+    is_public: true,
+    disabled: false,
+    created_at: unix_ms(),
+    phone: String::new(),
+    }).await.expect("vehicle");
+  let token = server.handle.auth().issue_jwt("driver", "read").expect("jwt").expose().to_string();
+  let world = World
+    {
+    http: server.bound.http.expect("http"),
+    mp: server.bound.mp.expect("mp"),
+    mqtt: server.bound.mqtt.expect("mqtt"),
+    server,
+    dir,
+    token,
+    };
+  // The normal path first: the phone is registered and gets the message.
+  let store = world.server.handle.kernel().registry().store().clone();
+  store
+    .upsert_push(&NewPush
+      {
+      vehicle_id: "DEMO".to_string(),
+      app_id: "phone".to_string(),
+      push_type: "expo".to_string(),
+      key_type: "production".to_string(),
+      token: "ExponentPushToken[broadcast]".to_string(),
+      at: unix_ms(),
+      verified: true,
+      sid: None,
+      api_key_id: None,
+      types: None,
+      name: None,
+      via: None,
+      })
+    .await
+    .expect("push");
+  // An administrator with a password, signed in over HTTP v2.
+  let admin = world.server.handle.kernel().registry().create_user(&NewUser
+    {
+    username: "boss".to_string(),
+    email: None,
+    email_verified: true,
+    password_hash: None,
+    must_change_password: false,
+    disabled: false,
+    is_admin: true,
+    self_registered: false,
+    registration_address: None,
+    created_at: unix_ms(),
+    }).await.expect("admin");
+  world.server.handle.auth().set_password(&admin, "boss-pass-01", None, 0).await.expect("password");
+  let (status, body) = http_json(world.http, "POST", "/api/v2/auth/login", None, &json!({"username": "boss", "password": "boss-pass-01"}).to_string()).await;
+  assert_eq!(status, 200, "{body}");
+  let login: Value = serde_json::from_str(&body).expect("login body");
+  let admin_token = login["access_token"].as_str().expect("access").to_string();
+  // The connected clients the broadcast must not reach.
+  let mut app = scheme0(world.mp, "MP-A").await;
+  app.burst().await;
+  let mut ws = subscribe_notes(world.http, &world.token).await;
+  // The normal path: the create answers its state and the phone is sent.
+  let (status, body) = http_json(world.http, "POST", "/api/v2/admin/push/broadcast", Some(&admin_token), &json!({"type": "info", "text": "planned maintenance"}).to_string()).await;
+  assert_eq!(status, 202, "{body}");
+  let created: Value = serde_json::from_str(&body).expect("body");
+  assert_eq!(created["phones"]["total"], 1, "{created}");
+  assert_eq!(created["last"]["finished_at"], Value::Null);
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop
+    {
+    let (_, state) = http_json(world.http, "GET", "/api/v2/admin/push/broadcast", Some(&admin_token), "").await;
+    let state: Value = serde_json::from_str(&state).expect("state");
+    if state["last"]["finished_at"].is_string()
+      {
+      assert_eq!(state["last"]["sent"], 1, "{state}");
+      assert_eq!(state["last"]["failed"], 0, "{state}");
+      break;
+      }
+    assert!(Instant::now() < deadline, "the broadcast did not finish: {state}");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+  assert_eq!(expo.seen(), 1, "the phone got the message: {:?}", expo.sent());
+  // Nothing of the vehicle's notification path was used.
+  assert!(history_rows(&world).await.is_empty(), "no history record");
+  assert!(notes(&world).is_empty(), "no live fan-out: {:?}", notes(&world));
+  assert!(!see_text(&mut ws, "maintenance").await, "the WebSocket subscriber saw nothing");
+  assert!(app.frame().await.is_none(), "the MP app saw nothing");
   finish(world).await;
   }

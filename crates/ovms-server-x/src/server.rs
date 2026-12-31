@@ -1675,6 +1675,9 @@ fn push_settings(config: &Config) -> Result<ovms_push::PushSettings, String>
     send_timeout: timeout,
     targets_per_delivery: usize::try_from(config.limits.push_targets_per_delivery).unwrap_or(20).max(1),
     deliveries_per_minute: config.limits.push_deliveries_per_minute,
+    // SPEC §33.12: the paced sender's rate, read live on each send, so a
+    // reload applies without a restart.
+    broadcast_pushes_per_minute: config.limits.broadcast_pushes_per_minute,
     // How often the one receipt task wakes. Not a config key.
     receipt_tick: std::time::Duration::from_secs(60),
     })

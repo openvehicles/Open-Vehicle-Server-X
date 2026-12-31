@@ -10,9 +10,11 @@
 //! Delivery runs off the hot path: the core's bounded queue of 10,000, then
 //! 8 workers with a 15 s timeout per send.
 
+mod broadcast;
 mod classify;
 mod confirm;
 mod payload;
+mod paced;
 mod queue;
 mod receipt;
 mod send;
@@ -41,6 +43,15 @@ pub use confirm::
   ConfirmError,
   };
 pub use queue::Push;
+pub use broadcast::
+  {
+  BroadcastError,
+  BroadcastKind,
+  Broadcasts,
+  PhoneCounts,
+  Progress,
+  TEXT_MAX_CHARS,
+  };
 pub use send::Delivery;
 pub use settings::
   {

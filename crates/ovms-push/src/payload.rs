@@ -104,6 +104,23 @@ pub const EXPO_BYTES_MAX: usize = 4096 - 256;
 /// The ellipsis a shortened `body` ends in (SPEC §33.2).
 const ELLIPSIS: char = '\u{2026}';
 
+/// SPEC §33.2, applied to every channel by §33.12: shorten `message` at a
+/// character boundary, ending in the ellipsis, until the serialised size
+/// the `size` closure measures fits `max`.
+pub fn shortened(message: &str, max: usize, size: impl Fn(&str) -> usize) -> String
+  {
+  if size(message) <= max
+    {
+    return message.to_string();
+    }
+  // The JSON escaping makes the size of a character vary, so the longest
+  // prefix that fits is searched for on the built message.
+  let cuts: Vec<usize> = message.char_indices().map(|(at, _)| at).collect();
+  let attempt = |cut: usize| format!("{}{ELLIPSIS}", &message[..cut]);
+  let fitting = cuts.partition_point(|cut| size(&attempt(*cut)) <= max);
+  attempt(cuts.get(fitting.saturating_sub(1)).copied().unwrap_or(0))
+  }
+
 /// What an Expo message carries (SPEC §33.2). The kept members are for
 /// older OVMS-X builds.
 #[derive(Debug, Clone, Copy)]
@@ -135,18 +152,8 @@ pub struct ExpoMessage<'a>
 /// other channels (SPEC §33.2).
 pub fn expo_message(input: &ExpoMessage) -> Value
   {
-  let fits = |value: &Value| serde_json::to_vec(value).map_or(0, |bytes| bytes.len()) <= EXPO_BYTES_MAX;
-  let whole = expo_value(input, input.message);
-  if fits(&whole)
-    {
-    return whole;
-    }
-  // The JSON escaping makes the size of a character vary, so the longest
-  // prefix that fits is searched for on the built message.
-  let cuts: Vec<usize> = input.message.char_indices().map(|(at, _)| at).collect();
-  let shortened = |cut: usize| expo_value(input, &format!("{}{ELLIPSIS}", &input.message[..cut]));
-  let fitting = cuts.partition_point(|cut| fits(&shortened(*cut)));
-  shortened(cuts.get(fitting.saturating_sub(1)).copied().unwrap_or(0))
+  let size = |body: &str| serde_json::to_vec(&expo_value(input, body)).map_or(0, |bytes| bytes.len());
+  expo_value(input, &shortened(input.message, EXPO_BYTES_MAX, size))
   }
 
 fn expo_value(input: &ExpoMessage, body: &str) -> Value

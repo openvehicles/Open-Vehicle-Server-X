@@ -43,7 +43,7 @@ export function ConfirmDialog({ open, title, body, confirmLabel = "Confirm", des
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{body}</DialogDescription>
+          <DialogDescription className="max-h-[50vh] overflow-y-auto whitespace-pre-line break-words">{body}</DialogDescription>
         </DialogHeader>
         {typeToConfirm === undefined ? null : (
           <Input

@@ -139,6 +139,10 @@ pub static OPERATIONS: &[Op] = &[
   op("user.update", Method::PATCH, "/api/v2/users/{username}", true, false, "write", Authn::Required),
   op("user.delete", Method::DELETE, "/api/v2/users/{username}", true, false, "write", Authn::Required),
   op("admin.vehicles.list", Method::GET, "/api/v2/admin/vehicles", true, false, "read", Authn::Required),
+  // SPEC §33.12: the admin broadcast. Both operations take the WebSocket
+  // method names; neither is subscribable.
+  op("admin.push.broadcast.create", Method::POST, "/api/v2/admin/push/broadcast", true, false, "write", Authn::Required),
+  op("admin.push.broadcast.get", Method::GET, "/api/v2/admin/push/broadcast", true, false, "read", Authn::Required),
   op("user.keys.list", Method::GET, "/api/v2/users/{username}/keys", true, false, "read", Authn::Required),
   op("user.keys.delete", Method::DELETE, "/api/v2/users/{username}/keys/{key_id}", true, false, "write", Authn::Required),
   // SPEC §25 decision 19 (G7): the admin's account actions, audited.

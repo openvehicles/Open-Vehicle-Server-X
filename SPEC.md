@@ -713,7 +713,7 @@ The contracts are `docs/api/http-v2.openapi.yaml` and `docs/api/ws-v2.asyncapi.y
 | MCP (REST only; section 32) | `mcp.post` (`POST /api/v2/mcp`: one JSON-RPC 2.0 message of the Model Context Protocol; API key with `read`; the action tools need `command` too). Not callable over WebSocket and not subscribable |
 | History | `vehicle.history.summary`, `vehicle.history.list` (`type`, `from`, `to`, cursor), `vehicle.metrics.history` (`GET /api/v2/vehicles/{vehicle_id}/metrics/history`: `names`, `from`, `to`, `max_points`; series of `[time, value]` per metric, section 33.6; `api.get` reports the member `metric_history` of its `app` object) |
 | Push | `vehicle.push.list` (rows carry `last_used_at` and `last_error`, section 11), `vehicle.push.create` (email: the vehicle's user and admin, the new target is unverified until confirmed, section 11; Expo: the owner only, with a token session or a `push` key, section 33.1), `vehicle.push.resend` (`POST …/push/{push_id}/resend`: sends the confirmation mail again), `push.email.verify` (REST only, no credential: `POST /api/v2/push/email/verify`, body `{token}`, answers `204`), `vehicle.push.delete` (a target of any type; the vehicle's user and admin), `vehicle.notify.send` |
-| Admin | `users.list` (returns each user's `moderator` and `support` flags), `users.create` (may include `password_hash`, a `$S$` hash, for an import; may set the flags `moderator` and `support`), `user.get` (returns the flags), `user.update` (may set the flags; only an admin changes them, section 9.1), `user.delete` (full cascade, section 9.1), `admin.vehicles.list`, `user.keys.list`, `user.keys.delete`, `user.sessions.list`, `user.sessions.delete` (admin; the revocation of `me.sessions.delete`, section 9.2), `user.totp.reset` (`DELETE /api/v2/users/{username}/totp`: clears a user's TOTP, section 9.2). `users.list` takes `q` (case-insensitive substring over username, email and the ids and names of the user's vehicles) and `admin.vehicles.list` takes `q` (over vehicle id, name, phone, and the owner's username and email); both answer `total`, the number of rows that match `q` and the filters, over all pages and independent of the page. Both are paged on the server (owner, 2026-12-19): `limit` (1–1000, default 100, unchanged), `cursor`, and `offset` (integer, 0 or more) so the UI can jump to page N. `offset` and `cursor` together are `400` `validation`. `users.list` also takes `filter` (`admin`, `disabled`, `no_email`; absent = all), `sort` (`username` default, `email`, `created`, `last_login`) and `order` (`asc` default, `desc`). `admin.vehicles.list` also takes `username` (that user's vehicles), `status` (`online`, `offline`, `disabled`; absent = all), `sort` (`id` default, `name`, `owner`, `last_seen`) and `order`. Sort and filter run on the server, and ties break on username or vehicle id. `me.keys.create` answers `409` `limit_reached` at the API key limit (section 14) |
+| Admin | `users.list` (returns each user's `moderator` and `support` flags), `users.create` (may include `password_hash`, a `$S$` hash, for an import; may set the flags `moderator` and `support`), `user.get` (returns the flags), `user.update` (may set the flags; only an admin changes them, section 9.1), `user.delete` (full cascade, section 9.1), `admin.vehicles.list`, `admin.push.broadcast.create` (`POST /api/v2/admin/push/broadcast`, body `{type, text}`, answers `202`; section 33.12), `admin.push.broadcast.get` (`GET` the same path: phones that a broadcast would reach, and the progress of the last one; section 33.12), `user.keys.list`, `user.keys.delete`, `user.sessions.list`, `user.sessions.delete` (admin; the revocation of `me.sessions.delete`, section 9.2), `user.totp.reset` (`DELETE /api/v2/users/{username}/totp`: clears a user's TOTP, section 9.2). `users.list` takes `q` (case-insensitive substring over username, email and the ids and names of the user's vehicles) and `admin.vehicles.list` takes `q` (over vehicle id, name, phone, and the owner's username and email); both answer `total`, the number of rows that match `q` and the filters, over all pages and independent of the page. Both are paged on the server (owner, 2026-12-19): `limit` (1–1000, default 100, unchanged), `cursor`, and `offset` (integer, 0 or more) so the UI can jump to page N. `offset` and `cursor` together are `400` `validation`. `users.list` also takes `filter` (`admin`, `disabled`, `no_email`; absent = all), `sort` (`username` default, `email`, `created`, `last_login`) and `order` (`asc` default, `desc`). `admin.vehicles.list` also takes `username` (that user's vehicles), `status` (`online`, `offline`, `disabled`; absent = all), `sort` (`id` default, `name`, `owner`, `last_seen`) and `order`. Sort and filter run on the server, and ties break on username or vehicle id. `me.keys.create` answers `409` `limit_reached` at the API key limit (section 14) |
 
 **Authorization.**
 
@@ -1166,6 +1166,7 @@ The server keeps the newest module summaries of each vehicle, so the owner, admi
   - `bulk_mail_queue` 20000 (read once at startup, not reloadable) and `bulk_mails_per_minute` 60 (hot-reloads): the bulk mail class of section 11 (section 31, N4);
   - `uploads_per_hour` 30, `attachment_max_bytes` 10 MiB (10485760), `attachment_quota_bytes` 200 MiB (209715200) (section 26.8);
   - `push_confirm_per_hour` 10 (`0` = no limit): confirmation mails for email push targets, per user (sections 11 and 14);
+  - `broadcast_pushes_per_minute` 600 (`0` = no pacing; hot-reloads): the paced sender of admin broadcasts and unused-registration reminders (sections 14, 33.12 and 33.13);
   - `push_registrations_per_minute_per_user` 60 (`0` = no limit; hot-reloads): Expo registrations over HTTP v2, per user (sections 14 and 33.1);
   - `api_keys_per_user` 50 (`0` = no limit): API keys and legacy v1 tokens of one user together; it hot-reloads (section 14);
   - `appdata_bytes` 65536 (the serialised data of one app settings document; 1 to 1,000,000, refused outside the range at load) and `appdata_keys` 32 (documents per user; at least 1, refused below at load); both hot-reload (section 33.9);
@@ -1388,6 +1389,7 @@ A discussion request over a limit answers `429` `rate_limited` with `Retry-After
 | Sign-in sessions per user | 50 | `sessions_per_user` | yes | E1 |
 | Connections per account | 32 per protocol | `connections_per_account` | yes (checked at each new connection; existing connections stay) | E2 |
 | Push registrations per MP session | 10 /min | `push_registrations_per_minute` | yes | E3 |
+| Admin broadcast and reminder pushes (`0` = no pacing) | 600 /min | `broadcast_pushes_per_minute` |
 | Expo registrations over HTTP v2, per user (`0` = no limit) | 60 /min | `push_registrations_per_minute_per_user` |
 | Hashing permits | cores − 1, minimum 1 (0 or unset) | `hash_permits` | no (startup) | D27 |
 | `[forum]` nesting depth, then plain text | 20 | `forum.max_nesting` | yes | D29 |
@@ -1491,7 +1493,7 @@ They apply to MP `H`/`h`, MQTT aged records, notification records and imported h
 
 - **Grantee view.** On a granted vehicle the grantee sees the Status, Metrics and History tabs. The Shell tab and the command buttons appear only with the `command` permission. There is no Vehicle, Notify, Apps or Access tab (section 8.4).
 - **Account:** profile, password, passkeys, linked identities, TOTP, API keys, sessions, delete. The TOTP setup screen says that TOTP protects the web account and HTTP v2, not legacy app logins (MQTT, `MP-A 1`, HTTP v1), which keep accepting the account password, and that an API key with `mqtt` or `v2` permission can replace the password in such an app (section 9.2; section 30, D7). Post authors show the avatar the server serves at `<ui_path>avatar/{user_id}` (section 26.12), and initials when there is no `author_avatar`. The Sessions card lists the sessions (`me.sessions.list`), has Sign out on each row, and a "Sign out all other sessions" button (`me.sessions.deleteOthers`) that asks for confirmation, then reloads the list, which shows only the current session. The button is disabled when there is no other session. (Section 25 decision 21.)
-- **Admin:** Server, Users, Vehicles. The Users page edits the `moderator` and `support` flags (section 9.1).
+- **Admin:** Server, Users, Vehicles, Broadcast (section 33.12). The Users page edits the `moderator` and `support` flags (section 9.1).
   - **Paged lists** (owner, 2026-12-19). The imported data has 6,200 users and 3,200 vehicles, and loading every page was slow. The Users and Vehicles lists are paged on the server (`users.list`, `admin.vehicles.list`; section 8.4). The page size follows the available screen height: the UI computes it, and there is no config. The UI shows a shadcn/ui Pagination control (Previous, page numbers with an ellipsis, Next) and "Showing X–Y of N", where N is `total`. Search, filters and sort are done on the server, and the UI reloads the list when they change. The Users page has the filters All, Admin, Disabled and No email, and sorts by username, email, created or last login (newest first for the last two). The Vehicles page has the filters All, Online, Offline and Disabled, and sorts by id, name, owner or last seen.
   - **Admin user page.** It has its own tabs: Profile, Vehicles, Sessions, API keys and Security. It no longer shows the admin-level Users, Vehicles and Server tabs. Its Vehicles tab lists that user's vehicles with `admin.vehicles.list?username=`, paged the same way. Every signed-in user can register a vehicle in the web UI (the user's own vehicle list, above). The admin Vehicles page also adds a vehicle for another user and can change a vehicle's owner (`vehicle.update` with `username`). The Change owner confirmation says: "The module is disconnected and reconnects by itself. The car's data stays." (Section 9.1.) After a vehicle is created, the web UI shows its password once. Opening a vehicle from Admin shows the owner's tabs.
 - **Web UI connection.** The web UI opens its WebSocket as `/api/v2/ws?client=web` (section 7.2). The server treats it as an app connection, so the module sends updates while a browser is open, but every listing labels it as a browser and not as an app. (Section 25 decision 20.)
@@ -3008,7 +3010,41 @@ Hosting work outside this repository. The server has no artwork routes.
 
 ### 33.12 Admin broadcast
 
-To be written.
+An administrator sends one push notification to every registered phone. Two operations do it, and the web UI has a page for it. Nothing else of a vehicle's notification path is used: no history record, no live fan-out, no mail.
+
+**Operations** (`/api/v2/admin/push/broadcast`; administrators only; API key permission `admin`; REST and WebSocket)
+
+- `admin.push.broadcast.create` is `POST`. The body is `{type, text}`. `type` is `info` or `alert`. `text` is 1 to 1,000 characters, not only white space, and may have several lines. It answers `202` with the same body as `admin.push.broadcast.get`, taken at the start. The broadcast then runs in the background.
+  - `400` `validation` for a bad body.
+  - `409` `broadcast_running` when a broadcast is still running.
+  - `409` `broadcast_empty` when no phone would be reached.
+- `admin.push.broadcast.get` is `GET`. It answers `{phones, last}`:
+  - `phones` is `{total, apns, fcm, expo, not_configured}`, the phones that a broadcast would reach now. `gcm` registrations count as `fcm`. `not_configured` is the number of phones on a channel that has no credentials; they are skipped and are not in the other counts. `total` is `apns` + `fcm` + `expo`.
+  - `last` is `null` before the first broadcast of this process, and otherwise `{type, total, sent, failed, started_at, finished_at, by}`. `by` is the username of the administrator. `finished_at` is `null` while the broadcast runs.
+- Neither operation is subscribable. A key needs the `admin` permission.
+
+**Who is reached.**
+
+- Every active registration of type `apns`, `fcm`, `gcm` or `expo`, on an enabled vehicle with an enabled owner. Mail targets are not reached.
+- A phone is one (channel, token) pair. Registrations with the same channel and token count and receive once, even when they are on several vehicles.
+- The message names one car of that phone, the one whose registration was renewed last (`updated_at`), because the present apps expect a vehicle id.
+
+**Delivery.**
+
+- The message is not stored in any vehicle's history, and it is not sent to connected apps, WebSocket subscribers, MQTT or modules.
+- `sent` counts the phones whose message the channel accepted. `failed` counts every other phone, a dead token included. Both rise while the broadcast runs. It ends when every phone has a result. A dead token is removed as for any other push (sections 11 and 33.2).
+- The text is shortened on every channel as in section 33.2: at a character boundary, ending in `…`, so that the serialised message stays at most 4096 bytes minus a 256-byte reserve.
+- The Expo message of a broadcast has no notification id, because no notification is made.
+
+**Pacing.**
+
+- `[limits] broadcast_pushes_per_minute` (default 600; `0` = no pacing; hot-reloads) is the rate of the one shared paced sender. Section 33.13 uses the same sender.
+- The sender has at most half of the push workers busy, so a push service that does not answer cannot hold up vehicle alerts. It never displaces a vehicle alert and does not use the per-vehicle notification budget.
+- Progress is held in memory. A restart ends a running broadcast and it is not resumed, so that nobody gets it twice.
+
+**Audit.** One INFO line is written when a broadcast starts: the administrator, the type, the number of phones and the text.
+
+**Web UI.** The Admin pages gain a section **Broadcast**, after Users, Vehicles and Server (section 15). It has the type, the message with a character count, the number of phones that it will reach, and Send. A confirmation repeats the message and the number. The page then shows the progress.
 
 ### 33.13 Unused phone registrations
 

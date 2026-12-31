@@ -582,6 +582,11 @@ push_targets_per_delivery = 20
 # Push-hub deliveries per minute per key. SPEC §8.5.
 push_deliveries_per_minute = 60
 
+# Push messages the one shared paced sender (the admin broadcast, the
+# unused-registration reminders) sends per minute. 0 sends without pacing.
+# SPEC §33.12. Hot-reloads: the sender reads it on every send.
+broadcast_pushes_per_minute = 600
+
 # Notification sends per minute per vehicle. SPEC §7.3, §14.
 notification_sends_per_minute_per_vehicle = 20
 

@@ -695,6 +695,11 @@ pub struct Limits
   pub push_send_timeout_seconds: u64,
   pub push_targets_per_delivery: u64,
   pub push_deliveries_per_minute: u64,
+  /// SPEC §33.12: push messages the one shared paced sender (admin
+  /// broadcast, unused-registration reminders) sends per minute. `0` sends
+  /// without pacing. Hot-reloads (the sender reads it on every send).
+  #[serde(default = "default_broadcast_pushes_per_minute")]
+  pub broadcast_pushes_per_minute: u64,
   /// SPEC §14: `vehicle.notify.send` per minute per vehicle.
   pub notification_sends_per_minute_per_vehicle: u64,
   /// SPEC §8.1, §30 E3: `p` push registrations per MP session per minute.
@@ -1070,6 +1075,12 @@ fn default_push_registrations_per_minute() -> u64
 fn default_push_registrations_per_minute_per_user() -> u64
   {
   60
+  }
+
+/// SPEC §33.12: 600 paced-sender pushes per minute.
+fn default_broadcast_pushes_per_minute() -> u64
+  {
+  600
   }
 
 /// SPEC §8.1, decision D25: 50 inbound messages a second per session.
@@ -1659,6 +1670,7 @@ impl Default for Limits
       push_send_timeout_seconds: 15,
       push_targets_per_delivery: 20,
       push_deliveries_per_minute: 60,
+      broadcast_pushes_per_minute: default_broadcast_pushes_per_minute(),
       notification_sends_per_minute_per_vehicle: 20,
       push_registrations_per_minute: default_push_registrations_per_minute(),
       messages_per_second: default_messages_per_second(),
@@ -2614,6 +2626,9 @@ mod tests
     // SPEC §33.1: Expo registrations over HTTP v2, per user.
     assert_eq!(config.limits.push_registrations_per_minute_per_user, 60);
     assert_eq!(Config::default().limits.push_registrations_per_minute_per_user, 60);
+    // SPEC §33.12: the paced sender's rate.
+    assert_eq!(config.limits.broadcast_pushes_per_minute, 600);
+    assert_eq!(Config::default().limits.broadcast_pushes_per_minute, 600);
     // SPEC §30, stage 7 round x3: the authentication keys.
     assert!(config.mqtt.allow_password_on_plaintext);
     assert_eq!(config.auth.captcha_cost, 1000);

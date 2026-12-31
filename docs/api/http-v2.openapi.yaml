@@ -3750,6 +3750,88 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/v2/admin/push/broadcast:
+    post:
+      operationId: admin.push.broadcast.create
+      tags: [admin]
+      summary: "Send a push notification to every registered phone"
+      description: |
+        Starts a broadcast to every active `apns`, `fcm`, `gcm` and `expo` registration of an enabled vehicle with an enabled owner (SPEC §33.12). Mail targets are not reached. A phone (one channel and token) receives once, with the id of its most recently renewed car. The message is not stored in any history and is not sent to connected apps or modules. It is sent at `limits.broadcast_pushes_per_minute` (default 600, `0` = no pacing), so vehicle alerts are not held up. The answer is `202` and the broadcast runs in the background; read its progress with `admin.push.broadcast.get`. A restart ends a running broadcast and does not resume it.
+
+        `text` is 1 to 1,000 characters and may have several lines. It is shortened on each channel to fit the payload limit (SPEC §33.2).
+
+        Problem codes: `400` `validation`, `409` `broadcast_running` (a broadcast is still running), `409` `broadcast_empty` (no phone would be reached).
+
+        One INFO audit line is written: the administrator, the type, the number of phones and the text.
+
+        **Who:** an admin. **API key permission:** `admin`. Over WebSocket the method name is `admin.push.broadcast.create` (SPEC §8.4).
+      x-websocket: true
+      x-access: write
+      requestBody:
+        required: true
+        description: "Request body, schema `PushBroadcastCreate`."
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushBroadcastCreate"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "202":
+          description: "Accepted. The broadcast has started."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushBroadcastState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    get:
+      operationId: admin.push.broadcast.get
+      tags: [admin]
+      summary: "Get the broadcast state"
+      description: |
+        Returns the number of phones that a broadcast would reach now, by channel, the number on a channel that is not configured, and the progress of the latest broadcast of this process (SPEC §33.12). `last` is `null` until a broadcast has run. Progress is held in memory.
+
+        **Who:** an admin. **API key permission:** `admin`. Over WebSocket the method name is `admin.push.broadcast.get` (SPEC §8.4).
+      x-websocket: true
+      x-access: read
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "Broadcast state."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushBroadcastState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v2/users/{username}/keys:
     get:
       operationId: user.keys.list
@@ -7057,6 +7139,8 @@ components:
         | `vehicle_offline` | 409 | The vehicle has no module uplink, so a command cannot be sent |
         | `command_ref_conflict` | 409 | `vehicle.commands.create`: the same user used this `client_ref` for this vehicle with a different body within `limits.command_ref_minutes` (SPEC §33.4) |
         | `reload_refused` | 409 | The reload changes a listen address or database, or the file is invalid |
+        | `broadcast_running` | 409 | `admin.push.broadcast.create`: a broadcast is still running (SPEC §33.12) |
+        | `broadcast_empty` | 409 | `admin.push.broadcast.create`: no phone would be reached (SPEC §33.12) |
         | `payload_too_large` | 413 | Body over the limit |
         | `request_timeout` | 408 | The body was not read within 30 s; the connection is closed |
         | `unsupported_media_type` | 415 | Wrong `Content-Type` |
@@ -7119,6 +7203,8 @@ components:
         - vehicle_offline
         - command_ref_conflict
         - reload_refused
+        - broadcast_running
+        - broadcast_empty
         - payload_too_large
         - request_timeout
         - unsupported_media_type
@@ -7381,7 +7467,7 @@ components:
           description: True when `vehicles.list` takes `metrics`, `vehicle.metrics.list` takes `names`, and `Vehicle` carries `vin` and `vehicle_type` (SPEC §33.5).
         metric_history:
           type: boolean
-          description: True while the metric sampler of SPEC §33.6 is on — `history.sample_minutes` above 0, a non-empty `history.sample_metrics`, and a history backend. It follows a reload. The operation `vehicle.metrics.history` exists either way; with the sampler off every requested name has an empty series.
+          description: True when `vehicle.metrics.history` exists (SPEC §33.6). It is true when the operation is built in, also when `history.sample_minutes` is 0 or the history backend is `none`; the series are then empty.
         named_commands:
           type: boolean
           description: True when `vehicle.commands.create` accepts the named form `{name, args}` (SPEC §33.8).
@@ -9367,6 +9453,105 @@ components:
           app_id: 4c8e1f5a-2b7d-4a0e-9d34-6f1b2c3d4e5f
           name: "My phone"
           types: [alert, error]
+    PushBroadcastCreate:
+      type: object
+      description: Body of `admin.push.broadcast.create` (SPEC §33.12).
+      required: [type, text]
+      properties:
+        type:
+          type: string
+          enum: [info, alert]
+          description: Notification type of the message.
+        text:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: The message. It may have several lines.
+      additionalProperties: false
+      examples:
+        - type: info
+          text: "Planned maintenance on Sunday 10:00 UTC. Notifications may be delayed."
+    PushBroadcastState:
+      type: object
+      description: The phones that a broadcast would reach now, and the latest broadcast (SPEC §33.12).
+      required: [phones, last]
+      properties:
+        phones:
+          type: object
+          description: Phones, counted once per channel and token. `gcm` counts as `fcm`.
+          required: [total, apns, fcm, expo, not_configured]
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: The phones that a broadcast would reach (`apns` + `fcm` + `expo`).
+            apns:
+              type: integer
+              minimum: 0
+              description: Phones on `apns`.
+            fcm:
+              type: integer
+              minimum: 0
+              description: Phones on `fcm` and `gcm`.
+            expo:
+              type: integer
+              minimum: 0
+              description: Phones on `expo`.
+            not_configured:
+              type: integer
+              minimum: 0
+              description: Phones on a channel that has no credentials. They are skipped and are not in the other counts.
+        last:
+          description: The latest broadcast of this process, or `null` when there was none.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [type, total, sent, failed, started_at, finished_at, by]
+              properties:
+                type:
+                  type: string
+                  enum: [info, alert]
+                  description: Type of the message.
+                total:
+                  type: integer
+                  minimum: 0
+                  description: Phones that the broadcast had to reach.
+                sent:
+                  type: integer
+                  minimum: 0
+                  description: Phones whose message the channel accepted.
+                failed:
+                  type: integer
+                  minimum: 0
+                  description: Phones that did not get it, dead tokens included.
+                started_at:
+                  type: string
+                  format: date-time
+                  description: When it started.
+                finished_at:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+                  description: When it ended, or `null` while it runs.
+                by:
+                  type: string
+                  description: The username of the administrator.
+      examples:
+        - phones:
+            total: 41
+            apns: 12
+            fcm: 20
+            expo: 9
+            not_configured: 0
+          last:
+            type: info
+            total: 40
+            sent: 38
+            failed: 2
+            started_at: "2026-12-31T09:00:00Z"
+            finished_at: "2026-12-31T09:00:04Z"
+            by: admin
     PushDeliverTarget:
       type: object
       description: One target of a push-hub delivery (prototype `push.rs:1461-1497`).

@@ -6,7 +6,7 @@
 // SPEC §15 admin screens. The page frame (breadcrumb, title, tab strip)
 // lives here, below the top bar; the sections are route-backed (W1):
 // `/admin/users`, `/admin/users/:username`, `/admin/vehicles`,
-// `/admin/server`. The user detail page (round ui6, item 10) has its own
+// `/admin/server`, `/admin/broadcast`. The user detail page has its own
 // tabs — Profile, Vehicles, Sessions, API keys, Security — under the
 // Admin > Users > name breadcrumb, so the admin section tabs (Users,
 // Vehicles, Server) no longer sit above one user's details. The Users and
@@ -21,6 +21,7 @@ import type { AdminSection, Place } from "../router";
 import { crumbsFor, titleFor } from "../shell";
 import { formatCount } from "./api";
 import { AdminServer } from "./admin-server";
+import { AdminBroadcast } from "./admin-broadcast";
 import { AdminUserDetail } from "./admin-user-detail";
 import { AdminUsers } from "./admin-users";
 import { AdminVehicles } from "./admin-vehicles";
@@ -72,6 +73,8 @@ export function Admin({ go, section = "users", user, q, description }: {
         { value: "users", label: usersTotal === null ? "Users" : `Users · ${formatCount(usersTotal)}` },
         { value: "vehicles", label: vehiclesTotal === null ? "Vehicles" : `Vehicles · ${formatCount(vehiclesTotal)}` },
         { value: "server", label: "Server" },
+        // SPEC §33.12: the broadcast section, after Users, Vehicles and Server.
+        { value: "broadcast", label: "Broadcast" },
         ]}
     >
       <TabsContent value="users">
@@ -82,6 +85,9 @@ export function Admin({ go, section = "users", user, q, description }: {
       </TabsContent>
       <TabsContent value="server">
         <AdminServer />
+      </TabsContent>
+      <TabsContent value="broadcast">
+        <AdminBroadcast />
       </TabsContent>
     </PageTabs>
     );

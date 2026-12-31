@@ -354,6 +354,23 @@ impl CoreStore
       })
     }
 
+  /// The import of a Perl export writes `active = 0` (SPEC §18); a test
+  /// that needs an inactive registration has no other way to make one.
+  #[doc(hidden)]
+  pub async fn set_push_active(&self, id: i64, active: bool) -> Result<(), StoreError>
+    {
+    on_pool!(&self.db, pool,
+      {
+      sqlx::query("UPDATE push_registrations SET active = ? WHERE id = ?")
+        .bind(bit(active))
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(map_db)?;
+      Ok(())
+      })
+    }
+
   /// Creates an account (SPEC §9.1): the username and email rules are
   /// checked here, and the email is stored lower-cased.
   pub async fn create_user(&self, user: &NewUser) -> Result<User, StoreError>
@@ -2001,6 +2018,18 @@ impl CoreStore
     on_pool!(&self.db, pool,
       {
       let rows = sqlx::query(&format!("{PUSH_SELECT} WHERE v.vehicle_key = ? ORDER BY p.id")).bind(&key).fetch_all(pool).await.map_err(map_db)?;
+      rows.iter().map(|row| push_from(row).map_err(map_db)).collect()
+      })
+    }
+
+  /// SPEC §33.12: every active registration on an enabled vehicle with an
+  /// enabled owner, in one query — the pool a broadcast reaches. Mail
+  /// targets and other channels come along; the caller filters by type.
+  pub async fn broadcast_registrations(&self) -> Result<Vec<PushRegistration>, StoreError>
+    {
+    on_pool!(&self.db, pool,
+      {
+      let rows = sqlx::query(&format!("{PUSH_SELECT} JOIN users u ON u.id = v.owner_id WHERE p.active = 1 AND v.disabled = 0 AND u.disabled = 0 ORDER BY p.id")).fetch_all(pool).await.map_err(map_db)?;
       rows.iter().map(|row| push_from(row).map_err(map_db)).collect()
       })
     }

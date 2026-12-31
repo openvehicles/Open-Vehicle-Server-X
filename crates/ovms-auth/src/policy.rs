@@ -165,6 +165,8 @@ pub fn permission_for(operation: &str) -> Option<&'static str>
   Some(match operation
     {
     "server.get" | "server.reload" | "users.list" | "users.create" | "user.get" | "user.update" | "user.delete" | "admin.vehicles.list" | "user.keys.list" | "user.keys.delete" | "user.sessions.list" | "user.sessions.delete" | "user.totp.reset" => "admin",
+    // SPEC §33.12: the admin broadcast is an administrator's operation.
+    "admin.push.broadcast.create" | "admin.push.broadcast.get" => "admin",
     "vehicles.create" | "vehicle.update" | "vehicle.delete" | "vehicle.password.reveal" | "vehicle.password.regenerate" | "vehicle.password.set" => "vehicle",
     "vehicle.commands.create" => "command",
     // SPEC §32 M3: the MCP endpoint itself needs `read`; the action tools

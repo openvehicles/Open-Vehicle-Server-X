@@ -117,7 +117,7 @@ export function crumbsFor(place: Place, go: (place: Place) => void): ReactNode[]
     }
   if (place.name === "admin")
     {
-    const sectionLabel = place.section === "vehicles" ? "Vehicles" : place.section === "server" ? "Server" : "Users";
+    const sectionLabel = place.section === "vehicles" ? "Vehicles" : place.section === "server" ? "Server" : place.section === "broadcast" ? "Broadcast" : "Users";
     const crumbs = [crumb(go, { name: "admin", section: "users" }, "Admin")];
     if (place.user)
       {
@@ -158,6 +158,10 @@ function adminDescription(place: Place): string | undefined
     {
     return "This server's build, process start, connection counts and registry sizes.";
     }
+  if (place.section === "broadcast")
+    {
+    return "One push message to every phone that is registered for notifications.";
+    }
   return "Accounts on this server. Disabling a user revokes their credentials and closes their live sessions.";
   }
 
@@ -174,7 +178,7 @@ export function titleFor(place: Place): string
       {
       return place.user;
       }
-    return place.section === "vehicles" ? "Vehicles" : place.section === "server" ? "Server" : "Users";
+    return place.section === "vehicles" ? "Vehicles" : place.section === "server" ? "Server" : place.section === "broadcast" ? "Broadcast" : "Users";
     }
   if (place.name === "account")
     {

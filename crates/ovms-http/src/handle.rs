@@ -312,6 +312,8 @@ pub async fn invoke(ctx: &Ctx<'_>, principal: Option<&Caller>, operation_id: &st
     "user.update" => user_update(ctx, params, body).await,
     "user.delete" => user_delete(ctx, need(principal)?, params).await,
     "admin.vehicles.list" => admin_vehicles(ctx, need(principal)?, params).await,
+    "admin.push.broadcast.create" => broadcast_create(ctx, need(principal)?, body).await,
+    "admin.push.broadcast.get" => broadcast_get(ctx).await,
     "user.keys.list" => user_keys_list(ctx, params).await,
     "user.keys.delete" => user_keys_delete(ctx, params).await,
     "user.sessions.list" => user_sessions_list(ctx, params).await,
@@ -4723,6 +4725,89 @@ async fn user_delete(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result<A
   let by = username_of(caller)?.to_string();
   ctx.services.auth.delete_user(user.id, &by).await.map_err(auth_problem)?;
   Ok(no_content())
+  }
+
+/// The push delivery service, or `unavailable` when the server has not
+/// started it.
+fn running_push(ctx: &Ctx<'_>) -> Result<ovms_push::Push, Problem>
+  {
+  ctx.services.push.load_full().as_ref().clone().ok_or_else(|| unavailable("Push delivery is not running."))
+  }
+
+/// The `phones` object of the broadcast state (SPEC §33.12, contract
+/// `PushBroadcastState.phones`).
+fn phones_json(counts: ovms_push::PhoneCounts) -> Value
+  {
+  json!
+    ({
+    "total": counts.total,
+    "apns": counts.apns,
+    "fcm": counts.fcm,
+    "expo": counts.expo,
+    "not_configured": counts.not_configured,
+    })
+  }
+
+/// The `last` object of the broadcast state (SPEC §33.12).
+fn progress_json(progress: ovms_push::Progress) -> Value
+  {
+  json!
+    ({
+    "type": progress.kind,
+    "total": progress.total,
+    "sent": progress.sent,
+    "failed": progress.failed,
+    "started_at": rfc3339(progress.started_at),
+    "finished_at": progress.finished_at.map(rfc3339),
+    "by": progress.by,
+    })
+  }
+
+/// The refusal codes of a broadcast that did not start (SPEC §33.12).
+fn broadcast_problem(error: ovms_push::BroadcastError) -> Problem
+  {
+  match error
+    {
+    ovms_push::BroadcastError::Running => conflict("broadcast_running", "A broadcast is still running."),
+    ovms_push::BroadcastError::Empty => conflict("broadcast_empty", "No phone would be reached."),
+    ovms_push::BroadcastError::Store(err) => store_problem(err),
+    }
+  }
+
+/// `admin.push.broadcast.create` (admin): start one broadcast (SPEC §33.12).
+/// The answer is the state taken at the start; the message then runs in the
+/// background.
+async fn broadcast_create(ctx: &Ctx<'_>, caller: &Caller, body: &Value) -> Result<Answer, Problem>
+  {
+  let map = object(body, &["type", "text"])?;
+  let kind = ovms_push::BroadcastKind::of(req_string(map, "type")?)
+    .ok_or_else(|| validation("/type", "The type is not one of info, alert."))?;
+  let text = req_string(map, "text")?;
+  // SPEC §33.12: 1 to 1,000 characters, several lines allowed.
+  let chars = text.chars().count();
+  if text.trim().is_empty() || chars > ovms_push::TEXT_MAX_CHARS
+    {
+    return Err(validation("/text", format!("The text is 1 to {} characters.", ovms_push::TEXT_MAX_CHARS)));
+    }
+  let by = username_of(caller)?.to_string();
+  let push = running_push(ctx)?;
+  let (phones, last) = push.broadcast_start(kind, text.to_string(), &by).await.map_err(broadcast_problem)?;
+  Ok(Answer
+    {
+    status: 202,
+    body: json!({"phones": phones_json(phones), "last": progress_json(last)}),
+    location: None,
+    cookie: None,
+    })
+  }
+
+/// `admin.push.broadcast.get` (admin): the broadcast state (SPEC §33.12).
+async fn broadcast_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
+  {
+  let push = running_push(ctx)?;
+  let phones = push.broadcast_phones().await.map_err(store_problem)?;
+  let last = push.broadcast_last().map(progress_json).unwrap_or(Value::Null);
+  Ok(ok(json!({"phones": phones_json(phones), "last": last})))
   }
 
 /// `admin.vehicles.list` (admin): every vehicle, filtered, sorted and
