@@ -1130,6 +1130,7 @@ struct HistoryCounts
   skipped_unknown_vehicle: u64,
   skipped_invalid_vehicle: u64,
   skipped_before_vehicle: u64,
+  skipped_location: u64,
   }
 
 struct Skip
@@ -2218,6 +2219,14 @@ impl RunState
       self.history.skipped_unknown_vehicle += 1;
       return Ok(None);
       }
+    // SPEC §18, §33.6: a Perl history row of type `L` is skipped; the
+    // server keeps no location history. Only counted: a live database has
+    // very many of them, so the skip list would grow without bound.
+    if row.h_recordtype == "L"
+      {
+      self.history.skipped_location += 1;
+      return Ok(None);
+      }
     let timestamp = perl_ms(&row.h_timestamp);
     // §31 N2 B: `--history-only` accepts a row only when its timestamp is
     // at or after the store vehicle's `created_at`. A vehicle an earlier
@@ -2406,7 +2415,7 @@ impl RunState
       // skip list for history rows, not the core entities it never wrote.
       if self.history_store.is_some()
         {
-        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle);
+        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={} skipped_location={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle, self.history.skipped_location);
         }
       }
     else
@@ -2418,7 +2427,7 @@ impl RunState
       let _ = writeln!(out, "records: created={} kept={} skipped={}", self.records.created, self.records.kept, self.records.skipped);
       if self.history_store.is_some()
         {
-        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle);
+        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={} skipped_location={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle, self.history.skipped_location);
         }
       }
     if !self.skips.is_empty()

@@ -2338,6 +2338,49 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/v2/vehicles/{vehicle_id}/metrics/history:
+    get:
+      operationId: vehicle.metrics.history
+      tags: [history]
+      summary: "History of selected metrics"
+      description: |
+        Returns the recorded history of up to 8 metrics as one series of `[time, value]` per name (SPEC §33.6). The server records a short list of slow metrics (`history.sample_metrics`, default state of charge, state of health, estimated range, battery temperature, 12 V voltage and odometer) every `history.sample_minutes` (default 15), as `*-OVM-Metrics` history records, and writes a metric only when its value changed. A series therefore has a point where the value changed; the client draws steps and holds the last value to the right edge of the chart. The values carry no unit; the unit of a metric is in `docs/api/metrics.json`, the file a client copies at build time (SPEC §33.10). The first point is not carried forward from before `from`. A name that was never recorded, any name when `history.backend = "none"`, and a name with no point in the range give an empty series. There is no location history: a position metric is never recorded.
+
+        `names` is 1 to 8 exact metric names in ONE comma-separated string. `from` is inclusive and `to` exclusive; `to` defaults to now and `from` to 7 days before `to`. `max_points` (2 to 5000, default 500) is the most points of one series. A longer series is thinned on the server: the range is cut into `max_points` ÷ 2 buckets, and each bucket keeps its smallest and largest numeric value (its first and last point when the values are not numbers), so peaks survive. Points are in ascending time order, `time` is RFC 3339 UTC, and `value` is a JSON number when the stored value is a finite number and a string otherwise. Rows created before the `created_at` of the current vehicle row are not read (SPEC §7.5, §31 L13). A read by a grantee writes a `view` entry with detail `history` in the owner's access log. Allowed for the vehicle's user, any admin and a grantee with `read`; also for any signed-in user when the vehicle is the demo car and `democar.public = true` (SPEC §16). Not subscribable.
+
+        **Who:** the vehicle's user, an admin or a grantee. **API key permission:** `read`. Over WebSocket the method name is `vehicle.metrics.history` (SPEC §8.4).
+      x-websocket: true
+      x-access: read
+      parameters:
+        - $ref: "#/components/parameters/VehicleId"
+        - $ref: "#/components/parameters/HistoryMetricNames"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/MaxPoints"
+      responses:
+        default:
+          $ref: "#/components/responses/Default"
+        "200":
+          description: "Metric history."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricHistory"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/v2/vehicles/{vehicle_id}/apps:
     get:
       operationId: vehicle.apps.list
@@ -6489,6 +6532,24 @@ components:
       schema:
         type: string
         pattern: '^[A-Za-z0-9_.,-]*$'
+    HistoryMetricNames:
+      name: names
+      in: query
+      required: true
+      description: |
+        Only for `vehicle.metrics.history`. 1 to 8 exact metric names in ONE comma-separated string, on REST and over WebSocket alike. An empty name, a name of the wrong form, a name that starts with `v2.`, no name or more than 8 names is `400` `validation` (pointer `/params/names`). A repeated name counts once. SPEC §33.6.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_.,-]*$'
+    MaxPoints:
+      name: max_points
+      in: query
+      description: Only for `vehicle.metrics.history`. The most points of one series; a longer series is thinned (SPEC §33.6). Another value is `400` `validation` (pointer `/params/max_points`).
+      schema:
+        type: integer
+        minimum: 2
+        maximum: 5000
+        default: 500
     HistoryType:
       name: type
       in: query
@@ -7128,6 +7189,7 @@ components:
             sign_in_url: https://ovms.example.org/app-sign-in
             command_ref: true
             list_metrics: true
+            metric_history: true
           ws_path: /api/v2/ws
           websocket:
             path: /api/v2/ws
@@ -7168,10 +7230,14 @@ components:
         list_metrics:
           type: boolean
           description: True when `vehicles.list` takes `metrics`, `vehicle.metrics.list` takes `names`, and `Vehicle` carries `vin` and `vehicle_type` (SPEC §33.5).
+        metric_history:
+          type: boolean
+          description: True when `vehicle.metrics.history` exists (SPEC §33.6). It is true when the operation is built in, also when `history.sample_minutes` is 0 or the history backend is `none`; the series are then empty.
       examples:
         - sign_in_url: https://ovms.example.org/app-sign-in
           command_ref: true
           list_metrics: true
+          metric_history: true
     ServerInfo:
       type: object
       description: Server information, `server.get` (admin). A subscribable document.
@@ -9114,6 +9180,51 @@ components:
       examples:
         - items: []
           next_cursor: null
+    MetricHistory:
+      type: object
+      description: Answer of `vehicle.metrics.history` (SPEC §33.6). One series for each requested name, in the order asked.
+      required: [series]
+      properties:
+        series:
+          type: array
+          description: The series.
+          items:
+            $ref: "#/components/schemas/MetricSeries"
+      examples:
+        - series:
+            - name: v.b.soc
+              points:
+                - ["2026-12-12T06:15:00Z", 92.5]
+                - ["2026-12-12T07:30:00Z", 86.5]
+            - name: v.b.12v.voltage
+              points: []
+    MetricSeries:
+      type: object
+      description: The history of one metric.
+      required: [name, points]
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
+          description: The metric name, as asked.
+        points:
+          type: array
+          description: At most `max_points` points in ascending time order. Empty when nothing was recorded in the range.
+          items:
+            type: array
+            description: One point, `[time, value]`. `time` is the timestamp of the history record (RFC 3339, UTC). `value` is a number when the stored value is a finite number, otherwise the string.
+            minItems: 2
+            maxItems: 2
+            prefixItems:
+              - type: string
+                format: date-time
+              - oneOf:
+                  - type: number
+                  - type: string
+      examples:
+        - name: v.b.soc
+          points:
+            - ["2026-12-12T06:15:00Z", 92.5]
     MetricList:
       type: object
       description: |

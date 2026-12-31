@@ -2034,6 +2034,13 @@ fn store_record(shared: &Shared, live: &Live, code: u8, body: &str)
 /// same bounded `H` queue.
 fn queue_log_record(shared: &Shared, live: &Live, code: u8, body: &str)
   {
+  // SPEC §7.5, §33.6: the message log writes no `L` row, so the server
+  // keeps no location history. The last known position still updates
+  // through `store_record`.
+  if code == b'L'
+    {
+    return;
+    }
   let seconds = i64::try_from(shared.config.load().history.log_records_seconds).unwrap_or(0);
   if seconds == 0
     {

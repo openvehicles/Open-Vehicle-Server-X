@@ -75,7 +75,7 @@ Other differences that SPEC names:
 | Email notification targets | Usable at once | Need a confirmation link. **Imported ones are verified** | Owner decision 2026-12-17. Unverified targets are deleted after 7 days. |
 | Changing a vehicle's owner | Done in Drupal | Keeps the car: metrics, records, history, push registrations and MQTT retained state move. The module's sessions close and it reconnects by itself | Decision 22. |
 | History default | Stored by default | Off when `[history] backend` is absent. **The sample config sets `sqlite`**, so a first install has history | Decision 22. Check your own config. |
-| Module record log | Every record, 24 h | `history.log_records_seconds` = 86400 (same default) | G-LOGHIST. |
+| Module record log | Every record, 24 h | `history.log_records_seconds` = 86400 (same default), but the location record `L` is not logged: no location history | G-LOGHIST, SPEC §33.6. |
 | Utilisation rows | Expire at the next UTC midnight | Kept 90 days | Owner decision. |
 | History limits | None | Lifetime 365 days and 1,000,000 rows per vehicle by default (`0` = off) | Owner decision. |
 

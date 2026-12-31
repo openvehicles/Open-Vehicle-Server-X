@@ -8,6 +8,7 @@
 mod apiv2;
 mod config;
 mod democar;
+mod sample;
 pub mod import_perl;
 #[cfg(feature = "forum")]
 pub mod import_drupal_forum;
@@ -32,6 +33,11 @@ pub use config::
   MailTransport,
   mock_endpoint_warnings,
   SmtpTls,
+  };
+pub use sample::
+  {
+  vehicle_slot,
+  METRICS_TYPE,
   };
 pub use server::
   {

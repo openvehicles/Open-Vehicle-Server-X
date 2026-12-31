@@ -310,7 +310,7 @@ fn expected(op: &str) -> &'static str
   {
   match op
     {
-    "vehicle.get" | "vehicle.metrics.list" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.summaries.list" | "vehicle.summary.get" => "read",
+    "vehicle.get" | "vehicle.metrics.list" | "vehicle.metrics.history" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.summaries.list" | "vehicle.summary.get" => "read",
     "vehicle.commands.create" => "command",
     "vehicle.grant.delete" => "own",
     // The access log is the owner's and an admin's view; a grantee, a
@@ -334,6 +334,7 @@ fn request_of(op: &str, vehicle: &str, grant_id: &str) -> (&'static str, String,
     "vehicle.password.reveal" => ("POST", format!("/api/v2/vehicles/{vehicle}/password/reveal"), None),
     "vehicle.password.regenerate" => ("POST", format!("/api/v2/vehicles/{vehicle}/password/regenerate"), None),
     "vehicle.metrics.list" => ("GET", format!("/api/v2/vehicles/{vehicle}/metrics"), None),
+    "vehicle.metrics.history" => ("GET", format!("/api/v2/vehicles/{vehicle}/metrics/history?names=v.b.soc"), None),
     "vehicle.apps.list" => ("GET", format!("/api/v2/vehicles/{vehicle}/apps"), None),
     "vehicle.notifications.list" => ("GET", format!("/api/v2/vehicles/{vehicle}/notifications"), None),
     "vehicle.notify.send" => ("POST", format!("/api/v2/vehicles/{vehicle}/notifications"), Some(r#"{"text":"hi"}"#.to_string())),

@@ -212,6 +212,11 @@ pub struct HttpSnapshot
   /// SPEC §33.5: the most names one `vehicle.metrics.list` `names` parameter
   /// takes. Read per request, so a reload applies at once.
   pub metric_names_max: u64,
+  /// SPEC §33.6: whether the metric sampler is running — `sample_minutes`
+  /// above 0, a non-empty `sample_metrics` and a history backend. It decides
+  /// the `app.metric_history` flag of `api.get`. Read per request, so a
+  /// reload applies at once.
+  pub metric_history: bool,
   }
 
 pub trait HttpSettings: Send + Sync

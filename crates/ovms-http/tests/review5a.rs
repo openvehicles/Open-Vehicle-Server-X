@@ -118,6 +118,7 @@ fn snapshot(body_seconds: u64) -> HttpSnapshot
     api_keys_per_user: 50,
     list_metrics_max: 16,
     metric_names_max: 64,
+    metric_history: false,
     registration_per_hour: 100,
     password_reset_per_hour: 5,
     totp_per_minute: 5,

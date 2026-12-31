@@ -2476,3 +2476,45 @@ async fn seed_live_store_at(dir: &Path, username: &str, vehicle_id: &str, create
     }).await.expect("vehicle");
   core.close().await;
   }
+
+/// SPEC §18, §33.6: Perl history rows of type `L` are skipped and counted
+/// as `skipped_location`. A `D` row of the same vehicle is imported, which
+/// is the normal path.
+#[tokio::test]
+async fn import_skips_location_records()
+  {
+  let seed = vec![
+  owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
+  car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
+  hmsg(1, "VEH1", "D", 5, "data-one", CHANGED, H_EXPIRES),
+  hmsg(1, "VEH1", "L", 0, "1.2,3.4", CHANGED, H_EXPIRES),
+  ];
+  let Some((source, args)) = setup_history_source("hloc", &seed, 365).await
+    else
+    {
+    if mysql_required()
+      {
+      panic!("OVMS_TEST_MYSQL_REQUIRED=1 but no MariaDB target");
+      }
+    eprintln!("import-perl: MariaDB tests skipped (no config/local-mariadb.toml and no OVMS_TEST_MYSQL_URL)");
+    return;
+    };
+  let dir = args.config.parent().expect("config dir").to_path_buf();
+  let history_args = ImportArgs
+    {
+    history: true,
+    ..args.clone()
+    };
+  let (code, text) = run_import(&history_args).await;
+  assert_eq!(code, 0, "{text}");
+  let report = report(&text);
+  assert_eq!(history_count(&report, "imported"), 1, "{text}");
+  assert_eq!(history_count(&report, "skipped_location"), 1, "{text}");
+  assert!(!text.contains("history VEH1 location"), "the rows are counted, not listed: {text}");
+  let history = open_history(&dir).await;
+  let rows = history_rows(&history, "VEH1").await;
+  assert_eq!(rows.len(), 1, "{:?}", rows);
+  assert_eq!(rows[0].record_type, "D");
+  drop(history);
+  source.drop_db().await;
+  }

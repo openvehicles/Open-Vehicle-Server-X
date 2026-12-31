@@ -155,7 +155,7 @@ max_lifetime_days = 365
 # Rows per vehicle in the history store; the periodic sweep deletes the oldest rows over this, so the cap is approximate between sweeps. 0 means no cap. SPEC §7.5, §14. Hot-reloads (SPEC §12).
 max_rows_per_vehicle = 1000000
 
-# The per-message log history, the Perl [log] history key: every stored module record is also a history row (type = the record code, number 0), so C32,<code> reads it. 0 turns the log off. SPEC §7.5. Hot-reloads (SPEC §12).
+# The per-message log history, the Perl [log] history key: every stored module record is also a history row (type = the record code, number 0), so C32,<code> reads it. The location record L is not logged: the server keeps no location history (SPEC §33.6). 0 turns the log off. SPEC §7.5. Hot-reloads (SPEC §12).
 log_records_seconds = 86400
 
 # The lifetime of the *-Log-Notification records, in days (the Perl [push] history key). 0 means notifications are not written to history; rows already stored stay until they expire. SPEC §7.5, §26.14. Hot-reloads and applies to the next notification (SPEC §12).
@@ -178,6 +178,15 @@ expiry_batch_rows = 5000
 
 # Pause between two batches of the expiry sweep, in milliseconds. Hot-reloads. SPEC §7.5, decision D30.
 expiry_batch_pause_ms = 100
+
+# The metrics the sampler records as *-OVM-Metrics history. Default the six names below. At most 32 names. A position metric (v.p.latitude, v.p.longitude, v.p.altitude, v.p.direction, v.p.location, v.p.gps*, v.p.valet.*), a v2. name or an invalid name is a config error that names the metric. SPEC §33.6. Hot-reloads (SPEC §12).
+sample_metrics = ["v.b.soc", "v.b.soh", "v.b.range.est", "v.b.temp", "v.b.12v.voltage", "v.p.odometer"]
+
+# The sampling interval in minutes. 0 turns sampling off. Default 15. SPEC §33.6. Hot-reloads (SPEC §12).
+sample_minutes = 15
+
+# How long a *-OVM-Metrics record is kept, in days. At least 1. Default 90. SPEC §33.6. Hot-reloads (SPEC §12).
+sample_days = 90
 
 [auth]
 

@@ -517,6 +517,7 @@ fn snapshot() -> HttpSnapshot
     api_keys_per_user: 50,
     list_metrics_max: 16,
     metric_names_max: 64,
+    metric_history: false,
     }
   }
 
@@ -874,6 +875,7 @@ async fn implemented_operations_match_the_contract()
       ("vehicle.notifications.list", "/api/v2/vehicles/CAR1/notifications"),
       ("vehicle.history.summary", "/api/v2/vehicles/CAR1/history/summary"),
       ("vehicle.history.list", "/api/v2/vehicles/CAR1/history"),
+      ("vehicle.metrics.history", "/api/v2/vehicles/CAR1/metrics/history?names=v.b.soc"),
     ]
     {
     let hit = send(&app, Call::get(path).bearer(&token)).await;

@@ -103,6 +103,7 @@ pub static OPERATIONS: &[Op] = &[
   op("vehicle.password.regenerate", Method::POST, "/api/v2/vehicles/{vehicle_id}/password/regenerate", true, false, "write", Authn::Required),
   op("vehicle.password.set", Method::PUT, "/api/v2/vehicles/{vehicle_id}/password", true, false, "write", Authn::Required),
   op("vehicle.metrics.list", Method::GET, "/api/v2/vehicles/{vehicle_id}/metrics", true, true, "read", Authn::Required),
+  op("vehicle.metrics.history", Method::GET, "/api/v2/vehicles/{vehicle_id}/metrics/history", true, false, "read", Authn::Required),
   op("vehicle.apps.list", Method::GET, "/api/v2/vehicles/{vehicle_id}/apps", true, true, "read", Authn::Required),
   op("vehicle.notifications.list", Method::GET, "/api/v2/vehicles/{vehicle_id}/notifications", true, true, "read", Authn::Required),
   op("vehicle.notify.send", Method::POST, "/api/v2/vehicles/{vehicle_id}/notifications", true, false, "write", Authn::Required),

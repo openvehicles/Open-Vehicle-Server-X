@@ -166,7 +166,7 @@ pub fn permission_for(operation: &str) -> Option<&'static str>
     // it offers need `command` as well.
     "mcp.post" => "read",
     "vehicle.notify.send" | "vehicle.push.create" | "vehicle.push.delete" | "vehicle.push.resend" | "push.deliver" => "push",
-    "me.get" | "me.totp.get" | "me.passkeys.list" | "me.identities.list" | "me.keys.list" | "me.sessions.list" | "vehicles.list" | "vehicle.get" | "vehicle.metrics.list" | "vehicle.apps.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.push.list" | "vehicle.grants.list" | "vehicle.summaries.list" | "vehicle.summary.get" | "vehicle.access.list" => "read",
+    "me.get" | "me.totp.get" | "me.passkeys.list" | "me.identities.list" | "me.keys.list" | "me.sessions.list" | "vehicles.list" | "vehicle.get" | "vehicle.metrics.list" | "vehicle.metrics.history" | "vehicle.apps.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.push.list" | "vehicle.grants.list" | "vehicle.summaries.list" | "vehicle.summary.get" | "vehicle.access.list" => "read",
     // `vehicle.grant.delete` is `vehicle` for an API key (the contract: an
     // API key acts as the owner or an admin, never as a grantee). The
     // summary upload and delete are `vehicle` too (SPEC §30 D5).

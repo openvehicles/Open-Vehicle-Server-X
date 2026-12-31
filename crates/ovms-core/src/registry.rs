@@ -396,6 +396,14 @@ impl Registry
     (cache.users.len(), cache.vehicles.len())
     }
 
+  /// The cached vehicles that `keep` accepts. The metric sampler asks for
+  /// the vehicles of one sampling slot (SPEC §33.6), so only those are
+  /// cloned.
+  pub fn vehicles_where(&self, keep: impl Fn(&CachedVehicle) -> bool) -> Vec<CachedVehicle>
+    {
+    self.cache.read().vehicles.values().filter(|vehicle| keep(vehicle)).cloned().collect()
+    }
+
   /// SPEC §9.2 (decision 19 G5): one successful sign-in. The time is held
   /// per account until the writer task's next flush, so a burst of sign-ins
   /// writes once. A crash loses at most one flush interval.

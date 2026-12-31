@@ -151,6 +151,8 @@ pub(crate) struct Shared
   /// task map, so a test can prove each costs one map operation.
   #[cfg(test)]
   task_ops: AtomicU64,
+  /// SPEC §33.6: last-written metric values of the sampler.
+  pub(crate) samples: crate::sample::SampleState,
   }
 
 /// The HTTP services handle, for the discussion routes' grant panel (SPEC
@@ -426,6 +428,11 @@ impl HttpSettings for LiveHttp
       // hot-reloadable.
       list_metrics_max: config.limits.list_metrics_max,
       metric_names_max: config.limits.metric_names_max,
+      // SPEC §33.6: the `app.metric_history` flag — the sampler runs when
+      // the interval is on, the list holds names and a backend stores.
+      metric_history: config.history.sample_minutes > 0
+        && !config.history.sample_metrics.is_empty()
+        && config.history.backend != crate::config::HistoryBackend::None,
       v1_rate_burst: config.limits.v1_rate_burst,
       v1_rate_per_minute: config.limits.v1_rate_per_minute,
       v1_rate_max: config.limits.v1_rate_max,
@@ -533,6 +540,13 @@ impl ServerHandle
   pub fn kernel(&self) -> ovms_core::Core
     {
     self.shared.kernel.clone()
+    }
+
+  /// Test hook: one metric-sampler step at `now_ms` (SPEC §33.6). The
+  /// background task calls the same function.
+  pub fn sample_metrics_step(&self, now_ms: i64)
+    {
+    crate::sample::step(&self.shared, now_ms);
     }
 
   /// A handle to the auth service.
@@ -1229,6 +1243,7 @@ async fn build(config: Config, path: Option<PathBuf>, shutdown_tx: watch::Sender
       },
     #[cfg(test)]
     task_ops: AtomicU64::new(0),
+    samples: crate::sample::SampleState::new(),
     });
   let weak = Arc::downgrade(&shared);
   reload.install(move ||
@@ -1260,6 +1275,8 @@ async fn build(config: Config, path: Option<PathBuf>, shutdown_tx: watch::Sender
     }
   track_shared(&shared, stores::forget(&shared));
   track_shared(&shared, stores::utilisation(&shared));
+  // SPEC §33.6: one sampler task for the server.
+  track_shared(&shared, crate::sample::run(&shared));
   track_shared(&shared, stores::persist(&shared));
   track_shared(&shared, stores::access_log_flusher(&shared));
   crate::democar::apply(crate::democar::Hooks

@@ -234,6 +234,19 @@ pub struct History
   /// at startup, with the queue it drains.
   #[serde(default = "default_drain_seconds")]
   pub drain_seconds: u64,
+  /// SPEC §33.6: the metrics the sampler records. At most 32 names. A
+  /// position metric, a `v2.` name or an invalid name is a config error.
+  /// Hot-reloads (SPEC §12).
+  #[serde(default = "default_sample_metrics")]
+  pub sample_metrics: Vec<String>,
+  /// SPEC §33.6: the sampling interval in minutes. `0` turns sampling off.
+  /// Hot-reloads (SPEC §12).
+  #[serde(default = "default_sample_minutes")]
+  pub sample_minutes: u64,
+  /// SPEC §33.6: how long a `*-OVM-Metrics` record is kept, in days. At
+  /// least 1. Hot-reloads (SPEC §12).
+  #[serde(default = "default_sample_days")]
+  pub sample_days: u32,
   }
 
 /// SPEC §7.5: one day of per-message log history by default.
@@ -310,6 +323,31 @@ fn default_queue_bytes() -> u64
 fn default_queue_records_per_vehicle() -> u64
   {
   256
+  }
+
+/// SPEC §33.6: the default slow metrics the sampler records.
+fn default_sample_metrics() -> Vec<String>
+  {
+  ["v.b.soc", "v.b.soh", "v.b.range.est", "v.b.temp", "v.b.12v.voltage", "v.p.odometer"].into_iter().map(str::to_string).collect()
+  }
+
+/// SPEC §33.6: sample every 15 minutes.
+fn default_sample_minutes() -> u64
+  {
+  15
+  }
+
+/// SPEC §33.6: keep a sample for 90 days.
+fn default_sample_days() -> u32
+  {
+  90
+  }
+
+/// SPEC §33.6: a position metric is never recorded. The names and the two
+/// prefixes below are refused in `sample_metrics`.
+pub fn sample_metric_refused(name: &str) -> bool
+  {
+  matches!(name, "v.p.latitude" | "v.p.longitude" | "v.p.altitude" | "v.p.direction" | "v.p.location") || name.starts_with("v.p.gps") || name.starts_with("v.p.valet.")
   }
 
 /// Round A15: 30 s. The measured 10k MariaDB soak drained the writer well
@@ -1409,6 +1447,9 @@ impl Default for History
       queue_bytes: default_queue_bytes(),
       queue_records_per_vehicle: default_queue_records_per_vehicle(),
       drain_seconds: 30,
+      sample_metrics: default_sample_metrics(),
+      sample_minutes: default_sample_minutes(),
+      sample_days: default_sample_days(),
       }
     }
   }
@@ -1756,6 +1797,45 @@ impl Config
       if !app_redirect_ok(entry)
         {
         return Err(format!("auth.app_redirects: '{entry}' must have a scheme that contains a period, or be an https address"));
+        }
+      }
+    // SPEC §12, §33.3: a one-time code lives 10 to 600 seconds.
+    if !(10..=600).contains(&self.auth.app_code_seconds)
+      {
+      return Err(format!("auth.app_code_seconds must be 10 to 600, is {}", self.auth.app_code_seconds));
+      }
+    self.check_sample_metrics()?;
+    Ok(())
+    }
+
+  /// SPEC §33.6: `sample_metrics` holds at most 32 names; a name of the
+  /// wrong form, a `v2.` name or a position metric is refused with a
+  /// message that names the metric. `sample_days` of 0 is refused the
+  /// same way. Startup does not start, and a reload keeps the running
+  /// config (SPEC §12).
+  fn check_sample_metrics(&self) -> Result<(), String>
+    {
+    if self.history.sample_days == 0
+      {
+      return Err("history.sample_days must be at least 1".to_string());
+      }
+    if self.history.sample_metrics.len() > 32
+      {
+      return Err("history.sample_metrics holds at most 32 names".to_string());
+      }
+    for name in &self.history.sample_metrics
+      {
+      if ovms_core::metric_name_to_path(name).is_none()
+        {
+        return Err(format!("history.sample_metrics: invalid metric name {name}"));
+        }
+      if name == "v2" || name.starts_with("v2.")
+        {
+        return Err(format!("history.sample_metrics: {name} is an internal metric"));
+        }
+      if sample_metric_refused(name)
+        {
+        return Err(format!("history.sample_metrics: {name} is a position metric, and the server keeps no location history"));
         }
       }
     Ok(())
@@ -3073,6 +3153,46 @@ fn mcp_command_wait_seconds_range_is_refused()
     reloaded.limits.list_metrics_max = 9;
     reloaded.limits.metric_names_max = 33;
     assert!(refused_keys(&parsed, &reloaded).is_empty(), "{:?}", refused_keys(&parsed, &reloaded));
+    }
+
+  /// SPEC §33.6: every refused position name and pattern, a `v2.` name and
+  /// an invalid name fail config load with a message that names the metric.
+  /// The default list loads, which is the normal path.
+  #[test]
+  fn sample_metrics_refuses_location()
+    {
+    let parsed = Config::parse_with("[history]\nsample_metrics = [\"v.b.soc\"]\n", false).expect("a listed metric loads");
+    assert_eq!(parsed.history.sample_metrics, vec!["v.b.soc".to_string()]);
+    assert_eq!(Config::default().history.sample_metrics, vec!["v.b.soc".to_string(), "v.b.soh".to_string(), "v.b.range.est".to_string(), "v.b.temp".to_string(), "v.b.12v.voltage".to_string(), "v.p.odometer".to_string()]);
+    assert_eq!(Config::default().history.sample_minutes, 15);
+    assert_eq!(Config::default().history.sample_days, 90);
+    let refused = [
+      "v.p.latitude",
+      "v.p.longitude",
+      "v.p.altitude",
+      "v.p.direction",
+      "v.p.location",
+      "v.p.gpslock",
+      "v.p.gpsmode",
+      "v.p.valet.latitude",
+      "v.p.valet.",
+      "v2.S.1",
+      "v2",
+      "not a name",
+      "v..soc",
+      ];
+    for name in refused
+      {
+      let text = format!("[history]\nsample_metrics = [\"{name}\"]\n");
+      let err = Config::parse_with(&text, false).expect_err(name);
+      assert!(err.contains(name), "{name}: {err}");
+      }
+    let days = Config::parse_with("[history]\nsample_days = 0\n", false).expect_err("sample_days 0");
+    assert!(days.contains("sample_days"), "{days}");
+    let many: Vec<String> = (0..33).map(|n| format!("v.x.n{n}")).collect();
+    let list = many.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
+    let over = Config::parse_with(&format!("[history]\nsample_metrics = [{list}]\n"), false).expect_err("33 names");
+    assert!(over.contains("32"), "{over}");
     }
 
   }

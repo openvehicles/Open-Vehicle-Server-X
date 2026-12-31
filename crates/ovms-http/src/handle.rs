@@ -277,6 +277,7 @@ pub async fn invoke(ctx: &Ctx<'_>, principal: Option<&Caller>, operation_id: &st
     "vehicle.password.regenerate" => vehicle_password(ctx, need(principal)?, params, true).await,
     "vehicle.password.set" => vehicle_password_set(ctx, need(principal)?, params, body).await,
     "vehicle.metrics.list" => vehicle_metrics(ctx, need(principal)?, params).await,
+    "vehicle.metrics.history" => vehicle_metrics_history(ctx, need(principal)?, params).await,
     "vehicle.apps.list" => vehicle_apps(ctx, need(principal)?, params).await,
     "vehicle.notifications.list" => vehicle_notes(ctx, need(principal)?, params).await,
     "vehicle.commands.create" => vehicle_command_create(ctx, need(principal)?, params, body).await,
@@ -387,6 +388,12 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
       "command_ref": true,
       "list_metrics": true,
       "sign_in_url": app_sign_in_url(ctx),
+      // SPEC §33.6: true only while the sampler is on — `sample_minutes`
+      // above 0, a non-empty `sample_metrics` and a history backend. With
+      // the sampler off the series of every name are empty, so the member
+      // reports the sampler, not the operation.
+      "metric_history": ctx.snap.metric_history,
+      "metric_history": true,
       },
     })))
   }
@@ -2545,7 +2552,7 @@ async fn vehicles_list(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result
   let user = self_user(ctx, caller).await?;
   // SPEC §33.5: the asked metrics, one comma-separated string, read per row
   // straight from the live store.
-  let metrics = metric_names_of(params, "metrics", ctx.snap.list_metrics_max)?;
+  let metrics = metric_names_of(params, "metrics", 0, ctx.snap.list_metrics_max)?;
   let rows = ctx.services.store.list_vehicles_by_owner(user.id).await.map_err(store_problem)?;
   let mut listed = Vec::new();
   for row in rows
@@ -2900,7 +2907,7 @@ async fn vehicle_metrics(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Resu
   let prefix = prefix_of(params)?;
   // SPEC §33.5: `names` is the exact-name alternative to `prefix`; both
   // together are refused.
-  let names = metric_names_of(params, "names", ctx.snap.metric_names_max)?;
+  let names = metric_names_of(params, "names", 0, ctx.snap.metric_names_max)?;
   if prefix.is_some() && names.is_some()
     {
     return Err(validation("/params/names", "Use prefix or names, not both."));
@@ -3482,6 +3489,183 @@ async fn vehicle_history_list(ctx: &Ctx<'_>, caller: &Caller, params: &Value) ->
     "data": record.data,
     })).collect();
   Ok(ok(json!({"items": items, "next_cursor": next})))
+  }
+
+/// `vehicle.metrics.history`: series of recorded metric values (SPEC §33.6).
+async fn vehicle_metrics_history(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result<Answer, Problem>
+  {
+  let row = granted_vehicle(ctx, caller, param(params, "vehicle_id")?, "vehicle.metrics.history").await?.0;
+  let names = history_metric_names(params)?;
+  let to = time_param(params, "to")?.unwrap_or_else(unix_ms);
+  let from = match time_param(params, "from")?
+    {
+    Some(from) => from,
+    None => to.saturating_sub(7 * 86_400_000),
+    };
+  if from >= to
+    {
+    return Err(validation("/params/from", "from must be before to."));
+    }
+  let max_points = max_points_of(params)?;
+  // SPEC §7.5, §33.6: `to` is exclusive. The store filter is inclusive, so
+  // the query asks for `to - 1`.
+  let to_inclusive = to.saturating_sub(1);
+  let mut points: Vec<Vec<(i64, Value)>> = vec![Vec::new(); names.len()];
+  let mut after = None;
+  loop
+    {
+    let filter = HistoryFilter
+      {
+      vehicle_id: row.vehicle_id.clone(),
+      record_type: Some("*-OVM-Metrics".to_string()),
+      from: Some(from),
+      to: Some(to_inclusive),
+      now: unix_ms(),
+      limit: 10_000,
+      after,
+      data_contains: None,
+      data_letter: None,
+      // SPEC §7.5, §31 L13: the history starts at the current vehicle row's
+      // `created_at`.
+      since: Some(row.created_at),
+      };
+    let page = ctx.services.history.query(&filter).await.map_err(store_problem)?;
+    let last = page.last().map(|record| (record.timestamp, record.record_number, record.id));
+    let done = page.len() < 10_000;
+    for record in &page
+      {
+      let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&record.data)
+      else
+        {
+        continue;
+        };
+      for (index, name) in names.iter().enumerate()
+        {
+        if let Some(raw) = map.get(name).and_then(Value::as_str)
+          {
+          points[index].push((record.timestamp, metric_history_value(raw)));
+          }
+        }
+      }
+    if done
+      {
+      break;
+      }
+    after = last;
+    }
+  let mut series = Vec::new();
+  for (name, points) in names.iter().zip(points)
+    {
+    let thinned = thin_series(&points, from, to, max_points);
+    series.push(json!(
+      {
+      "name": name,
+      "points": thinned.into_iter().map(|(time, value)| json!([rfc3339(time), value])).collect::<Vec<_>>(),
+      }));
+    }
+  Ok(ok(json!({"series": series})))
+  }
+
+/// `names` of `vehicle.metrics.history`: 1 to 8 exact names, one
+/// comma-separated string (SPEC §33.6, §33.5).
+fn history_metric_names(params: &Value) -> Result<Vec<String>, Problem>
+  {
+  Ok(metric_names_of(params, "names", 1, 8)?.unwrap_or_default())
+  }
+
+/// `max_points`: 2 to 5000, default 500 (SPEC §33.6).
+fn max_points_of(params: &Value) -> Result<usize, Problem>
+  {
+  let value = match params.get("max_points")
+    {
+    None | Some(Value::Null) => return Ok(500),
+    Some(Value::String(text)) => text.parse::<u64>().map_err(|_| validation("/params/max_points", "max_points must be an integer from 2 to 5000."))?,
+    Some(Value::Number(number)) => number.as_u64().ok_or_else(|| validation("/params/max_points", "max_points must be an integer from 2 to 5000."))?,
+    _ => return Err(validation("/params/max_points", "max_points must be an integer from 2 to 5000.")),
+    };
+  if (2..=5000).contains(&value)
+    {
+    Ok(value as usize)
+    }
+  else
+    {
+    Err(validation("/params/max_points", "max_points must be an integer from 2 to 5000."))
+    }
+  }
+
+/// A stored metric value as a JSON number when it is a finite number, else
+/// the string (SPEC §33.6). `NaN` and infinities stay strings.
+fn metric_history_value(text: &str) -> Value
+  {
+  if let Ok(number) = text.parse::<f64>()
+    && number.is_finite()
+    && let Some(json) = serde_json::Number::from_f64(number)
+    {
+    return Value::Number(json);
+    }
+  Value::String(text.to_string())
+  }
+
+/// Thin one series so peaks survive (SPEC §33.6). At most `max_points`
+/// points: the range is cut into `max_points / 2` buckets, and each bucket
+/// keeps its smallest and largest numeric value, or its first and last
+/// point when the values are not numbers. `points` is in time order.
+fn thin_series(points: &[(i64, Value)], from: i64, to: i64, max_points: usize) -> Vec<(i64, Value)>
+  {
+  if points.len() <= max_points
+    {
+    return points.to_vec();
+    }
+  let buckets = (max_points / 2).max(1) as i64;
+  let span = to.saturating_sub(from).max(1);
+  let mut kept: Vec<(i64, Value)> = Vec::new();
+  let mut rest = points;
+  for bucket in 1..=buckets
+    {
+    // The points are in time order, so each bucket is the head of the rest.
+    let end = if bucket == buckets { i64::MAX } else { from.saturating_add(span.saturating_mul(bucket) / buckets) };
+    let (slice, later) = rest.split_at(rest.partition_point(|(time, _)| *time < end));
+    rest = later;
+    if slice.is_empty()
+      {
+      continue;
+      }
+    if slice.len() == 1
+      {
+      kept.push(slice[0].clone());
+      continue;
+      }
+    let numeric: Option<Vec<f64>> = slice.iter().map(|(_, value)| value.as_f64()).collect();
+    if let Some(numbers) = numeric
+      {
+      let mut min_at = 0;
+      let mut max_at = 0;
+      for (index, number) in numbers.iter().enumerate()
+        {
+        if *number < numbers[min_at]
+          {
+          min_at = index;
+          }
+        if *number > numbers[max_at]
+          {
+          max_at = index;
+          }
+        }
+      kept.push(slice[min_at].clone());
+      if max_at != min_at
+        {
+        kept.push(slice[max_at].clone());
+        }
+      }
+    else
+      {
+      kept.push(slice[0].clone());
+      kept.push(slice[slice.len() - 1].clone());
+      }
+    }
+  kept.sort_by_key(|(time, _)| *time);
+  kept.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
+  kept
   }
 
 /// `vehicle.push.list`. Tokens are masked (contract `PushTarget.value`).
@@ -5281,21 +5465,35 @@ fn prefix_of(params: &Value) -> Result<Option<String>, Problem>
     }
   }
 
-/// The exact metric names of the `metrics` parameter of `vehicles.list` or
-/// the `names` parameter of `vehicle.metrics.list`: ONE comma-separated
-/// string (SPEC §33.5). The order asked is kept; a name asked twice counts
-/// once, at its first place. An empty name, a name of another form, a `v2.*`
-/// name and more names than `limit` are `400` `validation` with the
-/// parameter's pointer.
-fn metric_names_of(params: &Value, param: &str, limit: u64) -> Result<Option<Vec<String>>, Problem>
+/// The exact metric names of a list parameter: ONE comma-separated string
+/// (SPEC §33.5, §33.6). The order asked is kept; a name asked twice counts
+/// once, at its first place. An empty name, a name of another form, a
+/// `v2.*` name and a count outside `min` to `max` are `400` `validation`
+/// with the parameter's pointer. With `min` 0 the parameter is optional
+/// and an absent one answers `None`.
+fn metric_names_of(params: &Value, param: &str, min: u64, max: u64) -> Result<Option<Vec<String>>, Problem>
   {
   let pointer = format!("/params/{param}");
   let text = match params.get(param)
     {
-    None | Some(Value::Null) => return Ok(None),
+    None | Some(Value::Null) =>
+      {
+      return if min == 0
+        {
+        Ok(None)
+        }
+      else
+        {
+        Err(validation(&pointer, "Required."))
+        };
+      }
     Some(Value::String(text)) => text,
     Some(_) => return Err(validation(&pointer, "Expected one comma-separated string of metric names.")),
     };
+  if text.is_empty()
+    {
+    return Err(validation(&pointer, "At least one name is required."));
+    }
   let mut names: Vec<String> = Vec::new();
   for part in text.split(',')
     {
@@ -5308,7 +5506,12 @@ fn metric_names_of(params: &Value, param: &str, limit: u64) -> Result<Option<Vec
       names.push(part.to_string());
       }
     }
-  if names.len() as u64 > limit
+  if (names.len() as u64) < min
+    {
+    let message = format!("{param} holds {min} to {max} metric names.");
+    return Err(validation(&pointer, &message));
+    }
+  if (names.len() as u64) > max
     {
     return Err(validation(&pointer, "Too many metric names."));
     }
@@ -5591,7 +5794,7 @@ fn grant_allows(operation: &str, perms: &str) -> bool
   let command = perms.split(',').any(|item| item.trim() == "command");
   match operation
     {
-    "vehicle.get" | "vehicle.metrics.list" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.grant.delete" | "vehicle.summaries.list" | "vehicle.summary.get" => true,
+    "vehicle.get" | "vehicle.metrics.list" | "vehicle.metrics.history" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.notifications.list" | "vehicle.commands.list" | "vehicle.command.get" | "vehicle.grant.delete" | "vehicle.summaries.list" | "vehicle.summary.get" => true,
     "vehicle.commands.create" => command,
     _ => false,
     }
@@ -5656,7 +5859,7 @@ async fn record_view(ctx: &Ctx<'_>, caller: &Caller, access: &Access, operation:
     // SPEC §33.5: a grantee's `vehicles.list` that carries `metrics` is a
     // metrics read of each granted vehicle, so the detail is `metrics`.
     "vehicles.list" => "metrics",
-    "vehicle.history.summary" | "vehicle.history.list" => "history",
+    "vehicle.history.summary" | "vehicle.history.list" | "vehicle.metrics.history" => "history",
     "vehicle.notifications.list" => "notifications",
     "vehicle.commands.list" | "vehicle.command.get" => "commands",
     _ => return,
@@ -5690,7 +5893,7 @@ async fn record_view(ctx: &Ctx<'_>, caller: &Caller, access: &Access, operation:
 /// owner's push registrations, apps or settings.
 fn public_demo(ctx: &Ctx<'_>, caller: &Caller, vehicle_id: &str, operation: &str) -> bool
   {
-  if !(ctx.snap.democar_public && vehicle_id.eq_ignore_ascii_case(DEMO_VEHICLE) && matches!(caller.principal, Principal::User { .. }) && matches!(operation, "vehicle.get" | "vehicle.metrics.list" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.notifications.list"))
+  if !(ctx.snap.democar_public && vehicle_id.eq_ignore_ascii_case(DEMO_VEHICLE) && matches!(caller.principal, Principal::User { .. }) && matches!(operation, "vehicle.get" | "vehicle.metrics.list" | "vehicle.metrics.history" | "vehicle.history.summary" | "vehicle.history.list" | "vehicle.notifications.list"))
     {
     return false;
     }

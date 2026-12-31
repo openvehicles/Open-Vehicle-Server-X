@@ -104,7 +104,7 @@ MariaDB connections use TLS by default. For a database on the same machine with 
 | :-- | :-- | :-- |
 | `backend` | `none` | The built-in default, when the key is absent, is `none`: it keeps no history. The sample config sets `sqlite` (file `<data_dir>/history.db`, as Perl kept history), so a first install has a History tab, utilisation and the message log. Set `mysql` for a server database. |
 | `url`, `password_file` | `""` | As for `[core_db]`. |
-| `log_records_seconds` | `86400` | How long the message log is kept: every record a module sends is also written as a history row, so the Android 12 V battery screen has data (`C32,D`). `0` turns it off. It only works when `backend` is not `none`. It is high volume while a car drives. `max_rows_per_vehicle` still caps it. Reloads. |
+| `log_records_seconds` | `86400` | How long the message log is kept: every record a module sends is also written as a history row, so the Android 12 V battery screen has data (`C32,D`). The location record `L` is not logged; the server keeps no location history (SPEC §33.6). `0` turns it off. It only works when `backend` is not `none`. It is high volume while a car drives. `max_rows_per_vehicle` still caps it. Reloads. |
 | `queue_records` | `8192` | How many unacknowledged `H` records the write queue holds. A full queue drops the record and counts it in `records_dropped`. Startup only: a reload that changes it is refused. |
 | `drain_seconds` | `30` | How long the history writer drains its queue at shutdown. What is left is counted and logged as lost. Startup only: a reload that changes it is refused. |
 

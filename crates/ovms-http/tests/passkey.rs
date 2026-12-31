@@ -150,6 +150,7 @@ fn snapshot(public_url: &str) -> HttpSnapshot
     api_keys_per_user: 50,
     list_metrics_max: 16,
     metric_names_max: 64,
+    metric_history: false,
     }
   }
 
