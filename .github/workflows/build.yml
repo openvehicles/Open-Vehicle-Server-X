@@ -13,7 +13,9 @@ on:
   # passed on the same ref.
   workflow_call:
 
-# SPEC §14: permissions read-all. Linux and macOS run cargo audit, cargo deny,
+# SPEC §14: the jobs only read the code. release.yml calls this workflow, and
+# GitHub refuses a called workflow that asks for more than its caller has.
+# Linux and macOS run cargo audit, cargo deny,
 # clippy -D warnings, and npm audit --omit=dev. Windows builds and runs the
 # unit and integration tests, including ovms-mqtt, the rmqtt fork tests, and
 # the ovms-server-x router and limit tests. Two MQTT stall assertions
@@ -27,7 +29,8 @@ on:
 # features (the openvehicles.com build); macOS and Windows stay on the
 # default feature set to keep CI
 # time down.
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   build:

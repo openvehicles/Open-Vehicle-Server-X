@@ -44,8 +44,8 @@ on:
       - 'v*'
   workflow_dispatch:
 
-# Read is enough for the build jobs; the nested workflow_call needs actions:
-# read. The publish job narrows its own grants below.
+# Read is enough for the build jobs. build.yml, called by the gate job, may not
+# ask for more than this. The publish job narrows its own grants below.
 permissions:
   contents: read
   actions: read
