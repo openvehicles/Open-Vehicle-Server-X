@@ -92,7 +92,7 @@ The accounts and vehicles.
 
 | Key | Default | What to do |
 | :-- | :-- | :-- |
-| `backend` | `sqlite` | `sqlite` is right for a few cars. `mysql` means MariaDB 10.6 or newer. |
+| `backend` | `sqlite` | `sqlite` is right for a few cars. `mysql` means MariaDB 10.6 or newer, or MySQL 8.0 or newer. |
 | `url` | `""` | Empty means `<data_dir>/ovms.db`. For MariaDB: `mysql://USER@HOST/ovms`, with no password in the URL. |
 | `password_file` | `""` | For MariaDB, the path of a file that holds the password. |
 

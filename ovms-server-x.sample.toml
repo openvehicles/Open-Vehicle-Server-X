@@ -418,8 +418,9 @@ pre_auth_per_listener = 512
 # SPEC §14. Hot-reloads.
 pre_auth_per_source = 16
 
-# TLS handshake, inside the connection task. SPEC §14.
-tls_handshake_seconds = 10
+# TLS handshake, inside the connection task. A car module needs about 11 s to
+# check the certificate chain, so keep this well above that. SPEC §14.
+tls_handshake_seconds = 60
 
 # MP first line. SPEC §8.1, §14.
 mp_first_line_seconds = 15

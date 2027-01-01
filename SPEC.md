@@ -1296,7 +1296,7 @@ Every limit is configurable under `[limits]`, with the key names of the sample, 
 
 | What | Timeout |
 | :-- | :-- |
-| TLS handshake (inside the connection task, never in the accept loop) | 10 s |
+| TLS handshake (inside the connection task, never in the accept loop) | 60 s. A v3 module takes about 11 s to check an ECDSA chain (measured in production, 2027-01-01) |
 | MP first line | 15 s; 5 s while the listener's pre-authentication pool is more than half full (`mp_first_line_seconds_busy`, section 30, D28) |
 | MQTT CONNECT | 10 s; the busy deadline applies (D28) |
 | WS hello | 10 s (`ws_hello_seconds`). Not busy-aware: the busy deadline of D28 does not apply to it |

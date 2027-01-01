@@ -1637,7 +1637,7 @@ impl Default for Limits
       per_address_per_second: 20,
       pre_auth_per_listener: 512,
       pre_auth_per_source: 16,
-      tls_handshake_seconds: 10,
+      tls_handshake_seconds: 60,
       mp_first_line_seconds: 15,
       mp_first_line_seconds_busy: default_mp_first_line_seconds_busy(),
       handler_timeout_seconds: default_handler_timeout_seconds(),

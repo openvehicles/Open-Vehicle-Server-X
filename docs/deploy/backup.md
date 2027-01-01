@@ -70,7 +70,7 @@ The listing must show `-rw-------`. The tarball holds the TLS private key, so ke
 
 ## MariaDB
 
-The server connects to MariaDB 10.6 or newer. MySQL 8.0 is not supported yet.
+The server connects to MariaDB 10.6 or newer, or MySQL 8.0 or newer. MySQL 8.4 is tested and runs openvehicles.com. On MySQL, use `mysqldump` and `mysql` for the commands below.
 
 ```sh
 ( umask 077; sudo install -d -m 0700 /root/ovms-backup
