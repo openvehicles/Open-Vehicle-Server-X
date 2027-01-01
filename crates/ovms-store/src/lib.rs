@@ -76,6 +76,7 @@ pub use model::
   AccessLogRow,
   ApiKey,
   ApiKeyUpdate,
+  Appearance,
   AuditRecord,
   AddData,
   DeletedUser,

@@ -94,13 +94,13 @@ fn set_test_urls(public_url: &str, urls: Vec<SitemapUrl>)
   all.push((public_url.to_string(), urls));
   }
 
-/// The landing URLs the build itself adds to every sitemap: five with
+/// The landing URLs the build itself adds to every sitemap: six with
 /// `site`, none without it.
 fn landing_url_count() -> usize
   {
   if cfg!(feature = "site")
     {
-    5
+    6
     }
   else
     {
@@ -239,7 +239,7 @@ async fn request(lab: &Lab, method: &str, path: &str) -> (u16, String, String, S
   (status, content_type, cache_control, String::from_utf8_lossy(&bytes).into_owned())
   }
 
-/// SPEC §26.14: in a `site` build the sitemap lists the five landing
+/// SPEC §26.14: in a `site` build the sitemap lists the six landing
 /// pages and nothing else; the document is not an index, so no part file
 /// exists. Without `site` there is no landing URL at all
 /// (`sitemap_has_no_landing_urls_without_site`).
@@ -254,7 +254,7 @@ async fn sitemap_lists_landing_pages_default_build()
   assert_eq!(cache_control, "public, max-age=300", "{cache_control}");
   assert!(body.starts_with("<?xml"), "{body}");
   assert!(body.contains("<urlset"), "{body}");
-  for path in ["/", "/aboutus", "/buy", "/developers", "/users"]
+  for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
     {
     assert!(body.contains(&format!("<loc>http://site-landing.test{path}</loc>")), "{path}: {body}");
     }
@@ -280,7 +280,7 @@ async fn sitemap_has_no_landing_urls_without_site()
   assert_eq!(content_type, "application/xml", "{content_type}");
   assert!(body.starts_with("<?xml"), "{body}");
   assert!(body.contains("<urlset"), "{body}");
-  for path in ["/", "/aboutus", "/buy", "/developers", "/users"]
+  for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
     {
     assert!(!body.contains(&format!("<loc>http://site-nolanding.test{path}</loc>")), "{path}: {body}");
     }
@@ -336,7 +336,7 @@ async fn landing_pages_serve_under_subpath_ui_path()
   // The sitemap's landing entries follow the same prefix.
   let (status, _, _, body) = request(&lab, "GET", "/sitemap.xml").await;
   assert_eq!(status, 200, "{body}");
-  for path in ["/app/", "/app/aboutus", "/app/buy", "/app/developers", "/app/users"]
+  for path in ["/app/", "/app/aboutus", "/app/buy", "/app/developers", "/app/privacypolicy", "/app/users"]
     {
     assert!(body.contains(&format!("<loc>http://site-subpath.test{path}</loc>")), "{path}: {body}");
     }
@@ -390,7 +390,7 @@ async fn sitemap_part_above_limit()
   {
   install_test_source();
   // 50,001 URLs in all: the provider's threads plus the landing pages —
-  // five of them with `site`, none without it. The index has two parts,
+  // six of them with `site`, none without it. The index has two parts,
   // the second holding one URL.
   let mut urls = Vec::new();
   for n in 0..50_001 - landing_url_count()
@@ -423,7 +423,7 @@ async fn sitemap_out_of_range_no_scan()
   {
   install_test_source();
   // 50,001 URLs in all: the provider's threads plus the landing pages —
-  // five of them with `site`, none without it. The sitemap is an index
+  // six of them with `site`, none without it. The sitemap is an index
   // with two parts, the second holding one URL.
   let mut urls = Vec::new();
   for n in 0..50_001 - landing_url_count()

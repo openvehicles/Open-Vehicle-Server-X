@@ -150,6 +150,7 @@ fn snapshot(registration: bool, public_url: &str) -> HttpSnapshot
     push_allowed_users: Vec::new(),
     connect: Default::default(),
     map_tile_url: String::new(),
+    catalogue_url: String::new(),
     map_attribution: String::new(),
     ui_path: "/".to_string(),
     api_keys_per_user: 50,

@@ -11,7 +11,7 @@ The file you start from is `ovms-server-x.sample.toml` in the tarball. It lists 
 
 ## Features of the build
 
-The server has three Cargo features, all off by default: `site` (the home page `/` and the landing pages `/aboutus`, `/users`, `/developers` and `/buy`), `forum` and `support`. A feature that is built is on; there is no config key that switches it. The openvehicles.com build is `cargo build --release --locked --features ovms-server-x/site,ovms-server-x/forum,ovms-server-x/support`, or `FEATURES=site,forum,support tools/package.sh`. A build without `site` has no landing pages: `/`, `/home` and unknown paths go to `/forum` (a build with `forum`) or to My OVMS, and `/sitemap.xml` lists no landing page. `ovms-server-x --version` and `GET /api/v2` (`features`) show what was built (SPEC sections 15.1, 18 and 26.1).
+The server has three Cargo features, all off by default: `site` (the home page `/` and the landing pages `/aboutus`, `/users`, `/developers`, `/buy` and `/privacypolicy`), `forum` and `support`. A feature that is built is on; there is no config key that switches it. The openvehicles.com build is `cargo build --release --locked --features ovms-server-x/site,ovms-server-x/forum,ovms-server-x/support`, or `FEATURES=site,forum,support tools/package.sh`. A build without `site` has no landing pages: `/`, `/home` and unknown paths go to `/forum` (a build with `forum`) or to My OVMS, and `/sitemap.xml` lists no landing page. `ovms-server-x --version` and `GET /api/v2` (`features`) show what was built (SPEC sections 15.1, 18 and 26.1).
 
 ## Reload or restart
 
@@ -76,6 +76,7 @@ One address serves the web UI, HTTP v1, HTTP v2, `/api/v2/ws` and `/mqtt`.
 | `v1_session_seconds` | `300` | Leave it. Reloads. |
 | `map_tile_url` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Raster tile URL for the map on the vehicle Status tab. An empty string turns the map off. The tile server's origin is added to the `img-src` of the Content-Security-Policy. OpenStreetMap's public tile server is for low volume and expects a valid `User-Agent` or `Referer`; with many users, run or rent your own tile server. Reloads. |
 | `map_attribution` | `© OpenStreetMap contributors` | Attribution text. The web UI shows it collapsed behind a small (i) control that opens on click. Keep it correct for your tile provider. Reloads. |
+| `catalogue_url` | `https://catalogue.openvehicles.com/catalogue.json` | The list of vehicle pictures. The browser of each user loads the list and the pictures from that site, so its origin is added to `img-src` and `connect-src` of the Content-Security-Policy. An empty string turns the pictures off; the choices of the owners stay stored. To use your own copy, host the OVMS-X-catalogue repository on a site that sends `Access-Control-Allow-Origin`. Reloads. |
 
 ### `[tls]`
 

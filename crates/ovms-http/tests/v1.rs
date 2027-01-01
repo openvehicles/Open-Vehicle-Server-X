@@ -133,6 +133,7 @@ fn snapshot() -> HttpSnapshot
     push_allowed_users: Vec::new(),
     connect: Default::default(),
     map_tile_url: String::new(),
+    catalogue_url: String::new(),
     map_attribution: String::new(),
     ui_path: "/".to_string(),
     api_keys_per_user: 50,
@@ -1806,6 +1807,7 @@ async fn v1_refuses_disabled_vehicle()
     disabled: true,
     updated_at: unix_ms(),
     phone: row.phone,
+    appearance: Default::default(),
     }).await.expect("disable");
   lab.core.registry().reload().await.expect("reload");
   let hit = send(&lab.app, "GET", "/api/vehicle/DEMO", Some(&cookie), "1.2.3.4").await;

@@ -19,6 +19,7 @@ use ovms_store::
   AccessCursor,
   AccessLogRow,
   ApiKeyUpdate,
+  Appearance,
   AuditRecord,
   CoreStore,
   EmailPurpose,
@@ -50,6 +51,7 @@ use ovms_store::
   UnusedDecision,
   UnusedLimits,
   VehicleFlush,
+  VehicleQuery,
   VehicleUpdate,
   AUDIT_RETENTION_MS,
   HASH_LEN,
@@ -261,6 +263,7 @@ async fn exercise(core: &CoreStore, history: &HistoryStore)
     disabled: true,
     updated_at: T0 + 2,
     phone: String::new(),
+    appearance: Default::default(),
     }).await.expect("move");
   assert_eq!(moved.owner_id, bob.id);
   assert!(moved.disabled);
@@ -275,7 +278,32 @@ async fn exercise(core: &CoreStore, history: &HistoryStore)
     disabled: false,
     updated_at: T0 + 3,
     phone: String::new(),
+    appearance: Appearance { model: Some("nissan-leaf".to_string()), paint: Some("#1f5fd0".to_string()), wheels: Some("black".to_string()) },
     }).await.expect("move back");
+  // SPEC §33.14 (migration 0024): the appearance is stored with the row, the
+  // admin page's own select carries it, and a bad value is refused.
+  let drawn = core.get_vehicle("Car1").await.expect("drawn");
+  assert_eq!(drawn.appearance.model.as_deref(), Some("nissan-leaf"));
+  assert_eq!(drawn.appearance.paint.as_deref(), Some("#1f5fd0"));
+  assert_eq!(drawn.appearance.wheels.as_deref(), Some("black"));
+  let paged = core.search_vehicles(&VehicleQuery { limit: 100, ..Default::default() }).await.expect("page");
+  assert!(paged.items.iter().any(|vehicle| vehicle.vehicle_id == "Car1" && vehicle.appearance == drawn.appearance));
+  for (model, paint) in [(Some("Nissan Leaf"), None), (Some("-leaf"), None), (Some(""), None), (None, Some("#1F5FD0")), (None, Some("red"))]
+    {
+    let refused = core.update_vehicle("Car1", &VehicleUpdate
+      {
+      owner_id: alice.id,
+      name: Some("Family".to_string()),
+      password_nonce: nonce(),
+      password_ciphertext: cipher(),
+      is_public: true,
+      disabled: false,
+      updated_at: T0 + 3,
+      phone: String::new(),
+      appearance: Appearance { model: model.map(str::to_string), paint: paint.map(str::to_string), wheels: None },
+      }).await;
+    assert!(matches!(refused, Err(StoreError::Invalid(_))), "{model:?} {paint:?}");
+    }
 
   let extra = core.create_vehicle(&NewVehicle
     {
@@ -1891,7 +1919,7 @@ async fn shared_sqlite(path: &std::path::Path)
   let url = sqlite_url(path);
   shared_stores(Engine::Sqlite, &url, "").await;
   let versions = sqlite_versions(path).await;
-  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 1001, 1002]);
+  assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 1001, 1002]);
   let tables = sqlite_tables(path).await;
   assert!(tables.iter().any(|name| name == "users"));
   assert!(tables.iter().any(|name| name == "history_records"));
@@ -1944,7 +1972,7 @@ async fn assert_mysql_layout(pool: &sqlx::MySqlPool, core: &str, history: &str, 
   assert!(!history_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "users"));
   assert!(shared_tables.iter().any(|name| name == "history_records"));
-  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 1001, 1002]);
+  assert_eq!(mysql_versions(pool, shared).await, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 1001, 1002]);
   }
 
 /// The table names of one MariaDB schema, sorted.
@@ -2720,6 +2748,7 @@ async fn update_vehicle_survives_a_concurrent_record_flush()
       disabled: false,
       updated_at: T0,
       phone: "+1 555".to_string(),
+      appearance: Default::default(),
       }
     }
 
@@ -2835,6 +2864,7 @@ async fn update_vehicle_survives_a_concurrent_chunk_flush()
       disabled: false,
       updated_at: T0,
       phone: "+1 555".to_string(),
+      appearance: Default::default(),
       }
     }
 
@@ -2892,6 +2922,7 @@ async fn vehicle_delete_removes_persisted_state()
       disabled: false,
       updated_at: T0 + 1,
       phone: "+1234".to_string(),
+      appearance: Default::default(),
       }).await.expect("move");
     let loaded = core.load_vehicle_records().await.expect("load");
     assert_eq!(loaded.len(), 1, "the move kept the rows");
@@ -3189,6 +3220,7 @@ async fn owner_change_drops_old_owner_push_registrations()
       disabled: false,
       updated_at: T0 + 1,
       phone: String::new(),
+      appearance: Default::default(),
       };
     core.update_vehicle(&car.vehicle_id, &same).await.expect("same owner");
     let rows = core.list_push(&car.vehicle_id).await.expect("rows");

@@ -419,6 +419,7 @@ impl HttpSettings for LiveHttp
       v1_session_seconds: config.http.v1_session_seconds,
       // SPEC §15, §25 decision 20: the location map, both hot-reloadable.
       map_tile_url: config.http.map_tile_url.clone(),
+      catalogue_url: config.http.catalogue_url.clone(),
       map_attribution: config.http.map_attribution.clone(),
       // SPEC §12, §15: the UI base path, hot-reloadable.
       ui_path: config.http.ui_path.clone(),

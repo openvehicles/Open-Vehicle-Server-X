@@ -532,7 +532,7 @@ One certificate covers both names. Apache uses it on 443 and 6869. The server us
 
 ## Step 6: no static site
 
-There is nothing to build here. The website is the web UI inside the server binary (SPEC 27.1): the five landing pages (`/`, `/aboutus`, `/buy`, `/users`, `/developers`) are React pages of the `site` feature, and their images are in the binary. A build without `site` has no landing pages. There is no Zola site, no `openvehicles-www` repository, no document root for `WWW_HOST` and no `/app/` path. Go to step 7.
+There is nothing to build here. The website is the web UI inside the server binary (SPEC 27.1): the landing pages (`/`, `/aboutus`, `/buy`, `/users`, `/developers`, `/privacypolicy`) are React pages of the `site` feature, and their images are in the binary. A build without `site` has no landing pages. There is no Zola site, no `openvehicles-www` repository, no document root for `WWW_HOST` and no `/app/` path. Go to step 7.
 
 Check that the build has the real UI and not the placeholder. In the source folder:
 

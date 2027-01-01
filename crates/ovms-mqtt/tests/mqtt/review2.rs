@@ -572,6 +572,7 @@ async fn seat_filters_ignore_refused_subscribes()
     disabled: row.disabled,
     updated_at: ovms_store::unix_ms(),
       phone: String::new(),
+      appearance: Default::default(),
     }).await.expect("move");
   lab.core.close_vehicle("CAR1");
   let mut seen = Got::Wait;

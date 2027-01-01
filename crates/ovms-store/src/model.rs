@@ -163,6 +163,49 @@ pub struct Vehicle
   /// `None` while connected and for a vehicle that never connected. Kept
   /// with the persisted vehicle state, so it survives a restart.
   pub disconnected_at: Option<i64>,
+  /// SPEC §33.14: how the owner wants the vehicle drawn.
+  pub appearance: Appearance,
+  }
+
+/// SPEC §33.14: the owner's choices for the picture of a vehicle. The ids
+/// belong to the public catalogue; the server checks only their form, so a
+/// new car in the catalogue needs no server update. `None` is not chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Appearance
+  {
+  pub model: Option<String>,
+  pub paint: Option<String>,
+  pub wheels: Option<String>,
+  }
+
+impl Appearance
+  {
+  /// The member that breaks its rule, if any.
+  pub fn invalid(&self) -> Option<&'static str>
+    {
+    let bad = |value: &Option<String>, rule: fn(&str) -> bool| value.as_deref().is_some_and(|text| !rule(text));
+    if bad(&self.model, catalogue_id_ok)
+      {
+      return Some("model");
+      }
+    if bad(&self.paint, paint_ok)
+      {
+      return Some("paint");
+      }
+    bad(&self.wheels, catalogue_id_ok).then_some("wheels")
+    }
+  }
+
+/// SPEC §33.14: an id of the catalogue, `^[a-z0-9][a-z0-9-]{0,63}$`.
+fn catalogue_id_ok(value: &str) -> bool
+  {
+  value.len() <= 64 && !value.starts_with('-') && !value.is_empty() && value.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+  }
+
+/// SPEC §33.14: a paint, `^#[0-9a-f]{6}$`.
+fn paint_ok(value: &str) -> bool
+  {
+  value.len() == 7 && value.starts_with('#') && value.bytes().skip(1).all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
   }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +233,7 @@ pub struct VehicleUpdate
   pub disabled: bool,
   pub updated_at: i64,
   pub phone: String,
+  pub appearance: Appearance,
   }
 
 /// One record of the persisted vehicle state (SPEC §7.6): what the writer

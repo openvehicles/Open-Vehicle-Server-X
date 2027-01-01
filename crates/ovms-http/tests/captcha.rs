@@ -165,6 +165,7 @@ fn snapshot(captcha: bool) -> HttpSnapshot
     push_allowed_users: vec!["hub".to_string()],
     connect: Default::default(),
     map_tile_url: String::new(),
+    catalogue_url: String::new(),
     map_attribution: String::new(),
     }
   }

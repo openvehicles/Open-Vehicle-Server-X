@@ -1168,6 +1168,7 @@ impl Auth
       disabled: row.disabled,
       updated_at: unix_ms(),
       phone: row.phone,
+      appearance: row.appearance,
       }).await?;
     self.inner.devices.invalidate(&format!("vehicle:{}", current.vehicle_id));
     self.inner.kernel.close_vehicle(&current.vehicle_id);
@@ -1196,6 +1197,7 @@ impl Auth
       disabled: row.disabled,
       updated_at: unix_ms(),
       phone: row.phone,
+      appearance: row.appearance,
       }).await?;
     self.inner.devices.invalidate(&format!("vehicle:{}", current.vehicle_id));
     self.inner.kernel.close_vehicle(&current.vehicle_id);

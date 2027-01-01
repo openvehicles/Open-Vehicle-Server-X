@@ -19,9 +19,11 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { EmptyState } from "@/components/empty-state";
+import { CarPicture } from "@/components/car-picture";
 import { CardGrid } from "@/components/card-grid";
 import { RelativeTime } from "@/components/relative-time";
 import { absoluteTime } from "../../lib/time";
+import { NO_APPEARANCE, useCatalogue, type Appearance } from "../../lib/catalogue";
 import { readMetrics } from "../../lib/metrics";
 import { readConnection, widgetNames, type WidgetName } from "../../lib/status-model";
 import type { Row } from "../../rpc";
@@ -48,13 +50,17 @@ export type StatusTabProps =
   owner: string | null;
   allowed: boolean;
   notes: SubState;
+  // How the owner wants the car drawn, and its type code (SPEC §33.14).
+  appearance?: Appearance;
+  type?: string | null;
   };
 
 // The Status tab body: the connect empty state, the offline alert, and the
 // metric widget grid with the command row.
-export function StatusTab({ id, rows, connection, allowed, notes }: StatusTabProps)
+export function StatusTab({ id, rows, connection, allowed, notes, appearance = NO_APPEARANCE, type = null }: StatusTabProps)
   {
-  const { go } = useSession();
+  const { go, catalogueUrl } = useSession();
+  const catalogue = useCatalogue(catalogueUrl);
   const m = readMetrics(rows);
   const conn = readConnection(connection);
   const names = widgetNames(m);
@@ -77,6 +83,9 @@ export function StatusTab({ id, rows, connection, allowed, notes }: StatusTabPro
     }
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
+      <CarPicture catalogue={catalogue} appearance={appearance} type={type} view="hero" label={`Picture of ${id}`} className="w-full max-w-sm shrink-0 self-center md:w-80" />
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
       {offline ? (
         <Alert data-as-of>
           <WifiOff />
@@ -91,6 +100,8 @@ export function StatusTab({ id, rows, connection, allowed, notes }: StatusTabPro
         </Alert>
         ) : null}
       {allowed ? <SummaryCommands id={id} m={m} offline={offline} /> : null}
+      </div>
+      </div>
       {/* The panels hold the last values the car sent; muted while the car
           is offline so they never read as live (round ui6, item 4). */}
       <div className={cn(offline && "opacity-60")} data-offline-values={offline || undefined}>

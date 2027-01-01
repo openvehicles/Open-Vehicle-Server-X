@@ -104,6 +104,9 @@ map_tile_url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 # Attribution text, shown behind a small (i) control that opens on click.
 map_attribution = "© OpenStreetMap contributors"
 
+# List of the vehicle pictures. The browser reads it and the pictures from this site. Empty turns the pictures off. SPEC §33.14. Hot-reloads (SPEC §12).
+catalogue_url = "https://catalogue.openvehicles.com/catalogue.json"
+
 # Path under which the web UI, its assets and its routes are served. "/" serves the UI at the root. Behind Apache on openvehicles.com it is "/app/". SPEC §15, §27. Hot-reloads (SPEC §12).
 ui_path = "/"
 

@@ -151,6 +151,7 @@ fn snapshot(ui_path: &str) -> HttpSnapshot
     push_allowed_users: Vec::new(),
     connect: Default::default(),
     map_tile_url: String::new(),
+    catalogue_url: String::new(),
     map_attribution: String::new(),
     ui_path: ui_path.to_string(),
     api_keys_per_user: 50,
@@ -366,7 +367,7 @@ async fn ui_path_app_serves_index_and_client_routes()
       };
     assert!(body.contains(marker), "{path}: {body}");
     // The `Content-Security-Policy` rides the UI as before (SPEC §14).
-    assert_eq!(csp.as_deref(), Some(ovms_http::content_security_policy("").as_str()), "{path}");
+    assert_eq!(csp.as_deref(), Some(ovms_http::content_security_policy("", "").as_str()), "{path}");
     }
   // A missing hashed asset under the base is 404, not the index page.
   let (status, content_type, _, body) = get(&lab.app, "/app/assets/index-Ab12cd34.js").await;

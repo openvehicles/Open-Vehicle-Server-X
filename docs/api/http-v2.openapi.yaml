@@ -2209,7 +2209,7 @@ paths:
       tags: [vehicles]
       summary: "Update a vehicle"
       description: |
-        Merge patch (RFC 7396). The vehicle ID is immutable. `username` (admin only) moves the vehicle to another user and keeps the car: live metrics and records, persisted records and state (`ptoken`, `last_update`, `phone`, `disconnected_at`), history rows and the new owner's push registrations stay, and the MQTT retained state moves from `ovms/<old>/<v>/` to `ovms/<new>/<v>/`. The module's MP and MQTT sessions are closed and the module reconnects by itself; the old owner's app sessions for that vehicle are closed (SPEC §9.1, §25 decision 22); the target user's `limits.vehicles_per_user` applies when it is above 0. `phone` is the module's SIM number; `""` or `null` clears it. `username` equal to `democar.owner` answers `409` `owner_reserved` for any vehicle other than `DEMO` (SPEC §16). `disabled` is admin only. When an admin changes another user's vehicle (an owner change included) the access log of the vehicle gets a row of kind `admin` with `vehicle.update` in `detail`. An owner change also deletes the push registrations of every user other than the new owner, in the same transaction (the old owner's phones and mail targets are not the car's), and revokes every active grant on the vehicle, writing one `grant.revoked` access-log row each (SPEC §9.1, security review sec0, SEC0-6; pending owner confirmation). A grantee gets `404`.
+        Merge patch (RFC 7396). The vehicle ID is immutable. `username` (admin only) moves the vehicle to another user and keeps the car: live metrics and records, persisted records and state (`ptoken`, `last_update`, `phone`, `disconnected_at`), history rows and the new owner's push registrations stay, and the MQTT retained state moves from `ovms/<old>/<v>/` to `ovms/<new>/<v>/`. The module's MP and MQTT sessions are closed and the module reconnects by itself; the old owner's app sessions for that vehicle are closed (SPEC §9.1, §25 decision 22); the target user's `limits.vehicles_per_user` applies when it is above 0. `phone` is the module's SIM number; `""` or `null` clears it. `appearance` sets how the vehicle is drawn and is itself a merge patch (SPEC §33.14); open `vehicles.list` and `vehicle.get` subscriptions of the owner get it at once. `username` equal to `democar.owner` answers `409` `owner_reserved` for any vehicle other than `DEMO` (SPEC §16). `disabled` is admin only. When an admin changes another user's vehicle (an owner change included) the access log of the vehicle gets a row of kind `admin` with `vehicle.update` in `detail`. An owner change also deletes the push registrations of every user other than the new owner, in the same transaction (the old owner's phones and mail targets are not the car's), and revokes every active grant on the vehicle, writing one `grant.revoked` access-log row each (SPEC §9.1, security review sec0, SEC0-6; pending owner confirmation). A grantee gets `404`.
 
         **Who:** the vehicle's user or an admin. **API key permission:** `vehicle`. Over WebSocket the method name is `vehicle.update` (SPEC §8.4).
       x-websocket: true
@@ -6201,7 +6201,7 @@ paths:
       tags: [meta]
       summary: "Sitemap of the site"
       description: |
-        The sitemap (`Content-Type: application/xml`): in a `site` build the landing pages `/`, `/aboutus`, `/buy`, `/developers` and `/users` (a build without `site` lists none of them), and in a forum build `/forum`, every category and every visible thread (`lastmod` = `last_post_at`, W3C datetime in UTC; a hidden thread, a deleted thread and a ticket are never listed). With more than 50,000 URLs the document is a sitemap index that points to `/sitemap-{n}.xml` files of at most 50,000 URLs each. Absolute URLs use `[http] public_url`; without it the route is `404`. The server caches it for 5 minutes and answers `Cache-Control: public, max-age=300`.
+        The sitemap (`Content-Type: application/xml`): in a `site` build the landing pages `/`, `/aboutus`, `/buy`, `/developers`, `/privacypolicy` and `/users` (a build without `site` lists none of them), and in a forum build `/forum`, every category and every visible thread (`lastmod` = `last_post_at`, W3C datetime in UTC; a hidden thread, a deleted thread and a ticket are never listed). With more than 50,000 URLs the document is a sitemap index that points to `/sitemap-{n}.xml` files of at most 50,000 URLs each. Absolute URLs use `[http] public_url`; without it the route is `404`. The server caches it for 5 minutes and answers `Cache-Control: public, max-age=300`.
 
         Route outside `/api/v2` (SPEC §26.14). It answers `GET` and `HEAD`, needs no credential and ignores `Authorization` and the session cookie. It is built in every build and is not callable over WebSocket.
       x-websocket: false
@@ -7351,6 +7351,13 @@ components:
                 attribution:
                   type: string
                   description: Attribution text (`http.map_attribution`). The web UI shows it collapsed behind a small (i) control that expands on click.
+        catalogue_url:
+          type:
+            - string
+            - "null"
+          description: The address of `catalogue.json`, the list of vehicle pictures that `Vehicle.appearance` refers to (`http.catalogue_url`, SPEC §33.14). `null` when the operator turned the pictures off. Absent from a server that predates the member.
+          examples:
+            - https://catalogue.openvehicles.com/catalogue.json
         ws_path:
           type: string
           const: /api/v2/ws
@@ -8760,6 +8767,8 @@ components:
             - string
             - "null"
           description: The vehicle type code, the value of the metric `v.type`; `null` when there is none. Absent from a server that predates the member (SPEC §33.5).
+        appearance:
+          $ref: "#/components/schemas/Appearance"
         metrics:
           type: array
           description: Only in the rows of `vehicles.list` when the parameter `metrics` is given. The named metrics that the vehicle has, in the order asked, each `{name, value, updated, stale}` as in `vehicle.metrics.list` (`source` is never present). An empty array when the vehicle has none of them (SPEC §33.5).
@@ -8782,6 +8791,10 @@ components:
           created_at: "2026-11-30T09:00:00Z"
           vin: VF1AAAAA555555555
           vehicle_type: NL
+          appearance:
+            model: nissan-leaf-2018
+            paint: "#1f5fd0"
+            wheels: null
           metrics:
             - name: v.b.soc
               value: "86.5"
@@ -8795,6 +8808,61 @@ components:
               last_message_at: "2026-12-12T08:29:55Z"
               address: 203.0.113.7
             app_count: 1
+    Appearance:
+      type: object
+      description: |
+        How the vehicle is drawn, as its owner chose it (SPEC §33.14). The ids belong to the public catalogue (`ApiRoot.catalogue_url`); the server checks only their form. `null` means not chosen. Everyone who can read the vehicle sees it. Absent from a server that predates the member.
+      required: [model, paint, wheels]
+      properties:
+        model:
+          type:
+            - string
+            - "null"
+          pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
+          description: The catalogue id of the picture. Without one, a client takes the car that matches `vehicle_type`, by the rule of the catalogue.
+        paint:
+          type:
+            - string
+            - "null"
+          pattern: "^#[0-9a-f]{6}$"
+          description: The colour of the paint. Without one, a client uses its own default.
+        wheels:
+          type:
+            - string
+            - "null"
+          pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
+          description: The wheel finish, one of the `wheels` of the car in the catalogue. Without one, or with one that the car does not have, the wheels are as pictured.
+      examples:
+        - model: nissan-leaf-2018
+          paint: "#1f5fd0"
+          wheels: null
+    AppearancePatch:
+      type:
+        - object
+        - "null"
+      description: Merge patch for the appearance (SPEC §33.14). A member that is left out stays, `null` clears it, and `null` in place of the object clears all three.
+      properties:
+        model:
+          type:
+            - string
+            - "null"
+          pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
+          description: A catalogue id, or `null` to follow `vehicle_type`.
+        paint:
+          type:
+            - string
+            - "null"
+          pattern: "^#[0-9a-f]{6}$"
+          description: A colour, or `null`.
+        wheels:
+          type:
+            - string
+            - "null"
+          pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
+          description: A wheel finish of the catalogue, or `null` for the wheels as pictured.
+      additionalProperties: false
+      examples:
+        - paint: "#1f5fd0"
     VehicleGrant:
       type: object
       description: The caller's grant on a vehicle, in `Vehicle.grant` when `access` is `grant`.
@@ -8907,10 +8975,14 @@ components:
         disabled:
           type: boolean
           description: Admin only. Disable or enable the vehicle.
+        appearance:
+          $ref: "#/components/schemas/AppearancePatch"
       additionalProperties: false
       minProperties: 1
       examples:
         - name: Family car
+        - appearance:
+            paint: "#1f5fd0"
     VehiclePasswordReveal:
       type: object
       description: |

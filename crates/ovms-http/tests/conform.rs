@@ -512,6 +512,7 @@ fn snapshot() -> HttpSnapshot
     push_allowed_users: Vec::new(),
     connect: Default::default(),
     map_tile_url: String::new(),
+    catalogue_url: String::new(),
     map_attribution: String::new(),
     ui_path: "/".to_string(),
     api_keys_per_user: 50,
@@ -1081,6 +1082,62 @@ async fn vehicle_phone_round_trip()
   assert_eq!(set.body["phone"], "(852) 5555-0100");
   let listed = send(&app, Call::get("/api/v2/vehicles").bearer(&token)).await;
   assert!(listed.body["items"].as_array().is_some_and(|items| items.iter().any(|item| item["id"] == "PHONE1" && item["phone"] == "(852) 5555-0100")), "{}", listed.body);
+  drop(temp);
+  }
+
+/// SPEC §33.14: the appearance is a merge patch inside the merge patch. A
+/// member that is left out stays, `null` clears, a bad value is refused
+/// with its pointer and changes nothing.
+#[tokio::test]
+async fn vehicle_appearance_round_trip()
+  {
+  let (temp, app, _core, _auth) = lab().await;
+  let password = std::fs::read_to_string(temp.0.join("initial-admin-password")).expect("password file");
+  let password = password.trim();
+  let login = send(&app, Call::post("/api/v2/auth/login").json(&json!({"username": "admin", "password": password}).to_string())).await;
+  let token = login.body["access_token"].as_str().expect("access").to_string();
+  // The bootstrap admin must change its password before it may call.
+  let changed = send(&app, Call::put("/api/v2/me/password").bearer(&token).json(&json!({"current_password": password, "new_password": "admin-pass-2"}).to_string())).await;
+  // SPEC §30 D16: the JWT caller gets a fresh pair.
+  assert_eq!(changed.status, 200, "{}", changed.body);
+  let login = send(&app, Call::post("/api/v2/auth/login").json(&json!({"username": "admin", "password": "admin-pass-2"}).to_string())).await;
+  let token = login.body["access_token"].as_str().expect("access").to_string();
+
+  let contract = contract_lab();
+  let none = json!({"model": null, "paint": null, "wheels": null});
+  let created = send(&app, Call::post("/api/v2/vehicles").bearer(&token).json(&json!({"id": "LOOK1"}).to_string())).await;
+  assert_eq!(created.body["appearance"], none, "{}", created.body);
+  let body = |value: Value| json!({"appearance": value}).to_string();
+
+  let set = send(&app, Call::patch("/api/v2/vehicles/LOOK1").bearer(&token).merge(&body(json!({"model": "nissan-leaf-2018", "paint": "#1f5fd0", "wheels": "black"})))).await;
+  expect(&contract, &set, "vehicle.update", 200, None);
+  let one = send(&app, Call::patch("/api/v2/vehicles/LOOK1").bearer(&token).merge(&body(json!({"paint": "#e9ebea", "wheels": null})))).await;
+  let kept = json!({"model": "nissan-leaf-2018", "paint": "#e9ebea", "wheels": null});
+  assert_eq!(one.body["appearance"], kept, "{}", one.body);
+  for (value, pointer) in [
+    (json!({"model": "no spaces"}), "/appearance/model"),
+    (json!({"paint": "#E9EBEA"}), "/appearance/paint"),
+    (json!({"wheels": 4}), "/appearance/wheels"),
+    (json!({"roof": "black"}), "/appearance/roof"),
+    (json!("red"), "/appearance"),
+    ]
+    {
+    let bad = send(&app, Call::patch("/api/v2/vehicles/LOOK1").bearer(&token).merge(&body(value))).await;
+    assert_eq!(bad.status, 400, "{}", bad.body);
+    assert_eq!(bad.body["errors"][0]["pointer"], pointer, "{}", bad.body);
+    }
+  // A rename leaves the appearance alone, and every read shows it.
+  let renamed = send(&app, Call::patch("/api/v2/vehicles/LOOK1").bearer(&token).merge(&json!({"name": "Leaf"}).to_string())).await;
+  assert_eq!(renamed.body["appearance"], kept, "{}", renamed.body);
+  let got = send(&app, Call::get("/api/v2/vehicles/LOOK1").bearer(&token)).await;
+  expect(&contract, &got, "vehicle.get", 200, None);
+  assert_eq!(got.body["appearance"], kept, "{}", got.body);
+  let all = send(&app, Call::get("/api/v2/admin/vehicles").bearer(&token)).await;
+  expect(&contract, &all, "admin.vehicles.list", 200, None);
+  assert!(all.body["items"].as_array().is_some_and(|items| items.iter().any(|item| item["id"] == "LOOK1" && item["appearance"] == kept)), "{}", all.body);
+
+  let cleared = send(&app, Call::patch("/api/v2/vehicles/LOOK1").bearer(&token).merge(&body(Value::Null))).await;
+  assert_eq!(cleared.body["appearance"], none, "{}", cleared.body);
   drop(temp);
   }
 

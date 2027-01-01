@@ -112,7 +112,7 @@ const USER_SELECT: &str = "SELECT id, username, email, pending_email, email_veri
 /// The alias is `u` so a join can share it; the bare `list_users` does not
 /// use it.
 const USER_WHERE: &str = r"(? IS NULL OR LOWER(u.username) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.email, '')) LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM vehicles v WHERE v.owner_id = u.id AND (LOWER(v.vehicle_id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(v.name, '')) LIKE ? ESCAPE '!'))) AND (? = 0 OR u.is_admin <> 0) AND (? = 0 OR u.disabled <> 0) AND (? = 0 OR u.email IS NULL OR u.email = '')";
-const VEHICLE_SELECT: &str = "SELECT id, vehicle_id, owner_id, name, password_nonce, password_ciphertext, is_public, disabled, created_at, updated_at, ptoken, last_update, phone, disconnected_at FROM vehicles";
+const VEHICLE_SELECT: &str = "SELECT id, vehicle_id, owner_id, name, password_nonce, password_ciphertext, is_public, disabled, created_at, updated_at, ptoken, last_update, phone, disconnected_at, appearance_model, appearance_paint, appearance_wheels FROM vehicles";
 /// The `admin.vehicles.list` filter. `online` is the in-memory connection
 /// state, passed in as the vehicle ids a module is connected to.
 const VEHICLE_WHERE: &str = r"(? IS NULL OR v.owner_id = ?) AND (? IS NULL OR LOWER(v.vehicle_id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(v.name, '')) LIKE ? ESCAPE '!' OR LOWER(v.phone) LIKE ? ESCAPE '!' OR LOWER(u.username) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.email, '')) LIKE ? ESCAPE '!') AND (? = 0 OR v.disabled <> 0) AND (? = 0 OR v.disabled = 0)";
@@ -827,7 +827,7 @@ impl CoreStore
     let (order, dir) = vehicle_order(query.sort, query.order);
     let (online_sql, online) = online_clause(&query.online, query.status);
     let page_sql = format!(
-      "SELECT v.id, v.vehicle_id, v.owner_id, v.name, v.password_nonce, v.password_ciphertext, v.is_public, v.disabled, v.created_at, v.updated_at, v.ptoken, v.last_update, v.phone, v.disconnected_at FROM vehicles v JOIN users u ON u.id = v.owner_id WHERE {VEHICLE_WHERE}{online_sql} ORDER BY {order} {dir}, v.vehicle_key ASC LIMIT ? OFFSET ?",
+      "SELECT v.id, v.vehicle_id, v.owner_id, v.name, v.password_nonce, v.password_ciphertext, v.is_public, v.disabled, v.created_at, v.updated_at, v.ptoken, v.last_update, v.phone, v.disconnected_at, v.appearance_model, v.appearance_paint, v.appearance_wheels FROM vehicles v JOIN users u ON u.id = v.owner_id WHERE {VEHICLE_WHERE}{online_sql} ORDER BY {order} {dir}, v.vehicle_key ASC LIMIT ? OFFSET ?",
     );
     let count_sql = format!("SELECT CAST(COUNT(*) AS SIGNED) FROM vehicles v JOIN users u ON u.id = v.owner_id WHERE {VEHICLE_WHERE}{online_sql}");
     on_pool!(&self.db, pool,
@@ -854,7 +854,7 @@ impl CoreStore
     }
 
   /// Patches a vehicle's editable fields (owner, name, password pair,
-  /// public, disabled, phone) and returns the stored row. The write takes
+  /// public, disabled, phone, appearance) and returns the stored row. The write takes
   /// the vehicle's row lock first (see `vehicle_row_lock`).
   pub async fn update_vehicle(&self, vehicle_id: &str, patch: &VehicleUpdate) -> Result<Vehicle, StoreError>
     {
@@ -863,6 +863,10 @@ impl CoreStore
     let nonce = nonce_bytes(&patch.password_nonce)?;
     let secret = ciphertext(&patch.password_ciphertext)?;
     phone_ok(&patch.phone).then_some(()).ok_or_else(|| StoreError::Invalid("phone".to_string()))?;
+    if let Some(member) = patch.appearance.invalid()
+      {
+      return Err(StoreError::Invalid(format!("appearance {member}")));
+      }
     write_tx!(self, tx,
       {
       let previous: Option<i64> = sqlx::query_scalar(&format!("SELECT owner_id FROM vehicles WHERE vehicle_key = ?{}", vehicle_row_lock(&self.db))).bind(&key).fetch_optional(&mut *tx).await.map_err(map_db)?;
@@ -874,7 +878,7 @@ impl CoreStore
       // `vehicle_records` rows, `ptoken`, `last_update` and
       // `disconnected_at` stay; only the owner and the patch members are
       // written, moved owner or not (SPEC §7.1, §7.6, §9.1).
-      let result = sqlx::query("UPDATE vehicles SET owner_id = ?, name = ?, password_nonce = ?, password_ciphertext = ?, is_public = ?, disabled = ?, updated_at = ?, phone = ? WHERE vehicle_key = ?")
+      let result = sqlx::query("UPDATE vehicles SET owner_id = ?, name = ?, password_nonce = ?, password_ciphertext = ?, is_public = ?, disabled = ?, updated_at = ?, phone = ?, appearance_model = ?, appearance_paint = ?, appearance_wheels = ? WHERE vehicle_key = ?")
         .bind(patch.owner_id)
         .bind(&patch.name)
         .bind(nonce)
@@ -883,6 +887,9 @@ impl CoreStore
         .bind(bit(patch.disabled))
         .bind(patch.updated_at)
         .bind(&patch.phone)
+        .bind(&patch.appearance.model)
+        .bind(&patch.appearance.paint)
+        .bind(&patch.appearance.wheels)
         .bind(&key)
         .execute(&mut *tx)
         .await
@@ -3015,6 +3022,12 @@ fn vehicle_from(row: &impl ReadRow) -> Result<Vehicle, sqlx::Error>
     last_update: row.opt_i64("last_update")?,
     phone: row.opt_string("phone")?.unwrap_or_default(),
     disconnected_at: row.opt_i64("disconnected_at")?,
+    appearance: Appearance
+      {
+      model: row.opt_string("appearance_model")?,
+      paint: row.opt_string("appearance_paint")?,
+      wheels: row.opt_string("appearance_wheels")?,
+      },
     })
   }
 

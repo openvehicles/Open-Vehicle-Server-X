@@ -20,7 +20,7 @@ export type AccountTab = "profile" | "security" | "sessions" | "keys";
 // The site pages around My OVMS: the landing pages carried over from the
 // old Drupal site, the forum and support. Everyone sees them, signed in or
 // not; support needs a sign-in (the page itself says so).
-export type SitePage = "home" | "aboutus" | "buy" | "users" | "developers";
+export type SitePage = "home" | "aboutus" | "buy" | "users" | "developers" | "privacypolicy";
 
 const SITE_PATHS: Record<SitePage, string> =
   {
@@ -29,6 +29,7 @@ const SITE_PATHS: Record<SitePage, string> =
   buy: "/buy",
   users: "/users",
   developers: "/developers",
+  privacypolicy: "/privacypolicy",
   };
 
 // The forum's pages (SPEC 26.3, 26.12): everyone reads; posting needs a

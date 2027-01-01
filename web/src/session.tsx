@@ -10,6 +10,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { readCatalogueUrl } from "./lib/catalogue";
 import { uiPathOf } from "./lib/base";
 import { returnToTarget } from "./lib/return-to";
 import { setSsrVisitorSignedIn } from "./lib/ssr";
@@ -65,6 +66,9 @@ type SessionValue =
   // True once the first `api.get` has answered: until then an empty
   // `features` means unknown, not none.
   featuresKnown: boolean;
+  // `api.get` `catalogue_url` (SPEC §33.14): the list of the vehicle
+  // pictures. Null when the server has them off, and until it has answered.
+  catalogueUrl: string | null;
   // The raw `me.get` answer, for the members the account summary does
   // not carry (the forum's reply reasons read `email_verified`).
   meData: Json | null;
@@ -246,6 +250,7 @@ export function Session({ children }: { children: ReactNode })
   // and the root, `/home` and the unknown paths follow S2 (round x11).
   // Empty while the first `api.get` has not answered.
   const [features, setFeatures] = useState<string[]>([]);
+  const [catalogueUrl, setCatalogueUrl] = useState<string | null>(null);
   const [place, go, replace] = usePlace();
   // SPEC §33.3: the address the session started at carries the app's query
   // on the app sign-in page, so it is parsed whole.
@@ -285,6 +290,7 @@ export function Session({ children }: { children: ReactNode })
           {
           setAuth(authFlagsOf(body));
           setFeatures(featuresOf(body));
+          setCatalogueUrl(readCatalogueUrl(body));
           known = true;
           }
         }).catch(() =>
@@ -538,6 +544,7 @@ export function Session({ children }: { children: ReactNode })
       go,
       features,
       featuresKnown: auth !== null,
+      catalogueUrl,
       meData: me.data ?? null,
       ready,
       link,
@@ -603,7 +610,7 @@ export function Session({ children }: { children: ReactNode })
         go({ name: "sign-in" });
         },
       };
-    }, [account, auth, client, place, go, features, ready, link, unavailable, generation, me.data]);
+    }, [account, auth, client, place, go, features, catalogueUrl, ready, link, unavailable, generation, me.data]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
   }

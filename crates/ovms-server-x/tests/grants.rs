@@ -1038,6 +1038,7 @@ async fn grantee_vehicle_get_has_no_phone()
     disabled: row.disabled,
     updated_at: unix_ms(),
     phone: "+44 7700 900123".to_string(),
+    appearance: Default::default(),
     }).await.expect("phone");
   let (status, _, body) = api(world.http, "GET", "/api/v2/vehicles/CAR1", Some(&jwt(&world, "driver")), None).await;
   assert_eq!(status, 200);
@@ -1068,6 +1069,7 @@ async fn grantee_vehicle_get_has_no_phone()
     disabled: demo.disabled,
     updated_at: unix_ms(),
     phone: "+44 7700 900999".to_string(),
+    appearance: Default::default(),
     }).await.expect("demo phone");
   world.server.handle.set_config({ let mut config = config(&world.dir); config.democar.public = true; config });
   let (status, _, body) = api(world.http, "GET", "/api/v2/vehicles/DEMO", Some(&jwt(&world, "visitor")), None).await;

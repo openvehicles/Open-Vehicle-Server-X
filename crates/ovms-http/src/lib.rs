@@ -126,7 +126,9 @@ pub use v1::
   V1State,
   };
 
-/// `Content-Security-Policy` from SPEC §14, §25 decision 20. The location
+/// `Content-Security-Policy` from SPEC §14, §25 decision 20, §33.14. The
+/// catalogue's origin joins `img-src` and, because the page reads the list
+/// itself, `connect-src`; an empty `http.catalogue_url` adds neither. The location
 /// map's tile origin joins `img-src`; when the map is off
 /// (`http.map_tile_url` empty) the policy keeps `img-src 'self' data:`.
 /// No image host other than the tile origin is allowed: author avatars
@@ -134,13 +136,20 @@ pub use v1::
 /// gravatar.com host here.
 /// A reload that changes the tile URL changes the header for new responses.
 /// SEC0-11: the origin joins the policy only when it parses as a
-/// host-source ([`tile_host_origin`]); otherwise the map is off.
-pub fn content_security_policy(map_tile_url: &str) -> String
+/// host-source ([`url_host_origin`]); otherwise the map is off.
+pub fn content_security_policy(map_tile_url: &str, catalogue_url: &str) -> String
   {
   let mut policy = String::from("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
-  if let Some(origin) = tile_host_origin(map_tile_url)
+  let tiles = url_host_origin(map_tile_url);
+  let catalogue = url_host_origin(catalogue_url);
+  for origin in tiles.iter().chain(catalogue.iter().filter(|origin| Some(*origin) != tiles.as_ref()))
     {
     policy.push(' ');
+    policy.push_str(origin);
+    }
+  if let Some(origin) = catalogue
+    {
+    policy.push_str("; connect-src 'self' ");
     policy.push_str(&origin);
     }
   // SPEC §30 F2, §31 item 36: `base-uri 'self'`, not `'none'`, because the
@@ -149,13 +158,13 @@ pub fn content_security_policy(map_tile_url: &str) -> String
   policy
   }
 
-/// SEC0-11: the tile origin of a map tile URL, when it parses as a
+/// SEC0-11: the origin of a map tile or catalogue URL, when it parses as a
 /// host-source: `http(s)://host[:port]`, the host made of letters, digits,
 /// `-` and `.`. The value lands in the CSP `img-src` unchanged, so a
 /// config value that carries a directive separator (`;`), whitespace,
-/// userinfo or any other authority text is refused: `None` means the map
-/// is off and the policy keeps `img-src 'self' data:`.
-pub fn tile_host_origin(url: &str) -> Option<String>
+/// userinfo or any other authority text is refused: `None` means the
+/// feature is off and the policy keeps `img-src 'self' data:`.
+pub fn url_host_origin(url: &str) -> Option<String>
   {
   let (scheme, rest) = url.trim().split_once("://")?;
   if scheme != "http" && scheme != "https"
@@ -192,7 +201,7 @@ mod tests
   use super::
     {
     content_security_policy,
-    tile_host_origin,
+    url_host_origin,
     };
 
   /// SEC0-11: the map tile origin joins the CSP `img-src` only when it
@@ -202,14 +211,14 @@ mod tests
   fn map_tile_origin_must_be_host_source()
     {
     // The default tile URL: its origin joins the policy.
-    let policy = content_security_policy("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    let policy = content_security_policy("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "");
     assert!(policy.contains("img-src 'self' data: https://tile.openstreetmap.org"), "{policy}");
     assert!(!policy.contains("gravatar.com"), "{policy}");
     // A port is part of the host-source; the path is not.
-    assert_eq!(tile_host_origin("https://tiles.example.net:8443/{z}/{x}.png").as_deref(), Some("https://tiles.example.net:8443"));
-    assert_eq!(tile_host_origin("http://tiles.local/x.png").as_deref(), Some("http://tiles.local"));
+    assert_eq!(url_host_origin("https://tiles.example.net:8443/{z}/{x}.png").as_deref(), Some("https://tiles.example.net:8443"));
+    assert_eq!(url_host_origin("http://tiles.local/x.png").as_deref(), Some("http://tiles.local"));
     // An injection attempt never reaches the policy.
-    let policy = content_security_policy("https://a.example;script-src *");
+    let policy = content_security_policy("https://a.example;script-src *", "");
     assert!(!policy.contains("script-src"), "{policy}");
     assert!(!policy.contains("a.example"), "{policy}");
     assert!(policy.ends_with("img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"), "{policy}");
@@ -230,10 +239,25 @@ mod tests
       "   ",
       ]
       {
-      assert_eq!(tile_host_origin(url), None, "{url}");
+      assert_eq!(url_host_origin(url), None, "{url}");
       }
     // The policy of an empty (map off) URL is the base policy.
-    assert_eq!(content_security_policy(""), "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    assert_eq!(content_security_policy("", ""), "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    }
+
+  /// SPEC §33.14: the catalogue's origin is allowed for pictures and for
+  /// the list, and a URL that is not a host-source adds nothing.
+  #[test]
+  fn catalogue_origin_joins_pictures_and_requests()
+    {
+    let policy = content_security_policy("https://tiles.example/{z}.png", "https://catalogue.example/catalogue.json");
+    assert!(policy.contains("img-src 'self' data: https://tiles.example https://catalogue.example; connect-src 'self' https://catalogue.example; "), "{policy}");
+    let shared = content_security_policy("https://one.example/{z}.png", "https://one.example/catalogue.json");
+    assert!(shared.contains("img-src 'self' data: https://one.example; connect-src"), "{shared}");
+    for refused in ["", "https://a.example;script-src *", "catalogue.json"]
+      {
+      assert_eq!(content_security_policy("", refused), content_security_policy("", ""), "{refused}");
+      }
     }
 
   /// SPEC §30 F2, §31 item 36: the policy names `frame-ancestors 'none'`,
@@ -242,7 +266,7 @@ mod tests
   #[test]
   fn csp_has_frame_ancestors_base_uri_form_action()
     {
-    let policy = content_security_policy("");
+    let policy = content_security_policy("", "");
     assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
     assert!(policy.contains("base-uri 'self'"), "{policy}");
     assert!(!policy.contains("base-uri 'none'"), "{policy}");

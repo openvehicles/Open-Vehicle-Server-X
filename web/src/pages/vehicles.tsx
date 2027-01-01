@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CarPicture } from "@/components/car-picture";
 import { CopyButton } from "@/components/copy-button";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { EmptyState } from "@/components/empty-state";
@@ -27,6 +28,7 @@ import { PageHeader } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { Toolbar } from "@/components/toolbar";
 import { StatusBadge } from "@/components/status-badge";
+import { readAppearance, useCatalogue } from "@/lib/catalogue";
 import { useFilter } from "@/lib/use-filter";
 import { errorDetail, rest, type Json, type Row } from "../rpc";
 import { useSubscription } from "../use-subscription";
@@ -144,7 +146,8 @@ function uplinkText(view: ReturnType<typeof readUplink>): string
 // The signed-in user's vehicles list page, live over one subscription.
 export function Vehicles()
   {
-  const { client } = useSession();
+  const { client, catalogueUrl } = useSession();
+  const catalogue = useCatalogue(catalogueUrl);
   // The list subscription is live: a vehicle created, deleted or moved to
   // another owner while the page is open arrives as an `add`/`delete`
   // change on the open subscription (round a0), so no re-subscribe is
@@ -174,6 +177,14 @@ export function Vehicles()
       const id = String(row.id ?? "");
       const grant = grantInfoOf(row);
       return (
+        <span className="flex items-center gap-3">
+        <CarPicture
+          catalogue={catalogue}
+          appearance={readAppearance(row.appearance)}
+          type={typeof row.vehicle_type === "string" ? row.vehicle_type : null}
+          label={`Picture of ${id}`}
+          className="w-20 shrink-0"
+        />
         <span className="flex flex-col items-start gap-1">
           <span className="flex items-center gap-2">
             <EntityLink kind="vehicle" id={id} />
@@ -185,6 +196,7 @@ export function Vehicles()
               <RelativeTime at={grant.expiresAt} style="ago" empty="—" />
             </span>
             )}
+        </span>
         </span>
         );
       },

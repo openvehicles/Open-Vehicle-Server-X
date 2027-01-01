@@ -199,6 +199,9 @@ pub struct HttpSnapshot
   /// turns the map off; both reload.
   pub map_tile_url: String,
   pub map_attribution: String,
+  /// SPEC §33.14: the list of the vehicle pictures. Empty turns them off;
+  /// reloads.
+  pub catalogue_url: String,
   /// SPEC §12, §15: the path under which the web UI, its assets and its
   /// routes are served. Starts and ends with `/`; hot-reloadable.
   pub ui_path: String,
@@ -1042,7 +1045,7 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
   // A handler that set its own, stricter policy keeps it (`/files/{id}/{name}`
   // sends `sandbox`; the unsubscribe page sends `no-referrer`).
   if !headers.contains_key(header::CONTENT_SECURITY_POLICY)
-    && let Ok(value) = HeaderValue::from_str(&content_security_policy(&snap.map_tile_url))
+    && let Ok(value) = HeaderValue::from_str(&content_security_policy(&snap.map_tile_url, &snap.catalogue_url))
     {
     headers.insert(header::CONTENT_SECURITY_POLICY, value);
     }

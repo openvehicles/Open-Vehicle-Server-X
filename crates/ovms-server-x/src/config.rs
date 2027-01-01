@@ -147,6 +147,13 @@ pub struct Http
   /// SPEC §25 decision 20: the attribution the map shows behind its (i)
   /// control. Hot-reloads.
   pub map_attribution: String,
+  /// SPEC §33.14: the list of the vehicle pictures. Empty turns them off.
+  /// Hot-reloads.
+  pub catalogue_url: String,
+  /// Set when the loaded `catalogue_url` was not a host-source and the
+  /// loader cleared it, as `map_tile_refused`. Not a config key.
+  #[serde(skip)]
+  pub catalogue_refused: bool,
   /// SPEC §15, §12: the path under which the web UI, its assets and its
   /// routes are served. It starts and ends with `/`. Hot-reloads.
   #[serde(default = "default_ui_path")]
@@ -1488,6 +1495,8 @@ impl Default for Http
       map_tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".to_string(),
       map_tile_refused: false,
       map_attribution: "© OpenStreetMap contributors".to_string(),
+      catalogue_url: "https://catalogue.openvehicles.com/catalogue.json".to_string(),
+      catalogue_refused: false,
       ui_path: "/".to_string(),
       }
     }
@@ -1830,7 +1839,7 @@ impl Config
       }
     let mut config: Config = figment.extract().map_err(|err| one_line(&err.to_string()))?;
     config.validate()?;
-    config.apply_map_tile_rule();
+    config.apply_csp_url_rules();
     // Sections of a feature that is not built: accepted and ignored, with
     // one WARN (SPEC §12, §26.1). Startup and reload both come through here.
     for warning in feature_warnings
@@ -2040,11 +2049,18 @@ impl Config
   /// clears the URL (so `api.get` answers `map: null` and the policy keeps
   /// `img-src 'self' data:`) and flags it; the server logs one WARN at
   /// startup and on reload through `unsafe_value_warnings`. The loader
-  /// runs this on every load, so a reload applies it too.
-  pub fn apply_map_tile_rule(&mut self)
+  /// runs this on every load, so a reload applies it too. The catalogue
+  /// URL (SPEC §33.14) goes into the same policy under the same rule.
+  pub fn apply_csp_url_rules(&mut self)
     {
+    self.http.catalogue_refused = !self.http.catalogue_url.trim().is_empty()
+      && ovms_http::url_host_origin(&self.http.catalogue_url).is_none();
+    if self.http.catalogue_refused
+      {
+      self.http.catalogue_url.clear();
+      }
     self.http.map_tile_refused = !self.http.map_tile_url.trim().is_empty()
-      && ovms_http::tile_host_origin(&self.http.map_tile_url).is_none();
+      && ovms_http::url_host_origin(&self.http.map_tile_url).is_none();
     if self.http.map_tile_refused
       {
       self.http.map_tile_url.clear();
@@ -2117,6 +2133,10 @@ impl Config
     if self.http.map_tile_refused
       {
       warnings.push("http.map_tile_url is not a host-source (https://host[:port]): the location map is off".to_string());
+      }
+    if self.http.catalogue_refused
+      {
+      warnings.push("http.catalogue_url is not a host-source (https://host[:port]): the vehicle pictures are off".to_string());
       }
     warnings
     }
@@ -3085,13 +3105,13 @@ fn push_remove_days_must_exceed_reminder_days()
     {
     let mut config = Config::default();
     assert_eq!(config.http.map_tile_url, "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
-    config.apply_map_tile_rule();
+    config.apply_csp_url_rules();
     assert!(!config.http.map_tile_refused);
     assert_eq!(config.http.map_tile_url, "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
     assert!(config.unsafe_value_warnings().iter().all(|line| !line.contains("map_tile_url")));
     // The injection attempt from the review: cleared, flagged, one WARN.
     config.http.map_tile_url = "https://a.example;script-src *".to_string();
-    config.apply_map_tile_rule();
+    config.apply_csp_url_rules();
     assert!(config.http.map_tile_refused);
     assert!(config.http.map_tile_url.is_empty(), "the map is off: api.get answers map null");
     let warnings = config.unsafe_value_warnings();
@@ -3100,8 +3120,25 @@ fn push_remove_days_must_exceed_reminder_days()
     // An empty URL is the map off by config, not a refusal.
     let mut config = Config::default();
     config.http.map_tile_url.clear();
-    config.apply_map_tile_rule();
+    config.apply_csp_url_rules();
     assert!(!config.http.map_tile_refused);
+    }
+
+  /// SPEC §33.14: the catalogue URL follows the rule of the tile URL.
+  #[test]
+  fn catalogue_rule_turns_the_pictures_off_for_a_non_host_source()
+    {
+    let mut config = Config::default();
+    config.apply_csp_url_rules();
+    assert_eq!(config.http.catalogue_url, "https://catalogue.openvehicles.com/catalogue.json");
+    assert!(config.unsafe_value_warnings().iter().all(|line| !line.contains("catalogue_url")));
+    config.http.catalogue_url = "https://a.example;script-src *".to_string();
+    config.apply_csp_url_rules();
+    assert!(config.http.catalogue_url.is_empty());
+    assert_eq!(config.unsafe_value_warnings().iter().filter(|line| line.contains("catalogue_url")).count(), 1);
+    config.http.catalogue_url.clear();
+    config.apply_csp_url_rules();
+    assert!(!config.http.catalogue_refused);
     }
 
   /// SPEC §12, §26.1: a `[forum]` section in a build without the forum

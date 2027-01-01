@@ -435,3 +435,34 @@ async fn ws_vehicles_list_other_user_vehicle_not_sent()
   wait_silence(&mut socket, &sub, "BOB2", 1200).await;
   finish(world).await;
   }
+
+/// SPEC §33.14: a new appearance reaches the open list and the open vehicle
+/// page of another client at once, and not only when the module reports.
+#[tokio::test]
+async fn appearance_reaches_open_subscriptions()
+  {
+  let world = world().await;
+  let mut viewer = connect(world.http, Some(&world.driver)).await;
+  hello(&mut viewer, None).await;
+  let (list, snapshot) = subscribe(&mut viewer, 1).await;
+  let row = snapshot["items"].as_array().expect("items").iter().find(|item| item["id"] == "DEMO").expect("DEMO").clone();
+  assert_eq!(row["appearance"], json!({"model": null, "paint": null, "wheels": null}), "{row}");
+  let created = call(&mut viewer, 2, "subscription.create", json!({"method": "vehicle.get", "params": {"vehicle_id": "DEMO"}})).await;
+  let page = created["result"]["subscription"].as_str().expect("subscription").to_string();
+
+  let mut editor = connect(world.http, Some(&world.driver)).await;
+  hello(&mut editor, None).await;
+  let saved = call(&mut editor, 1, "vehicle.update", json!({"vehicle_id": "DEMO", "body": {"appearance": {"paint": "#1f5fd0"}}})).await;
+  assert_eq!(saved["result"]["appearance"]["paint"], "#1f5fd0", "{saved}");
+
+  let mut waiting = vec![list, page];
+  while !waiting.is_empty()
+    {
+    let update = next_json(&mut viewer).await;
+    if update["method"] == "subscription.update" && update["params"]["changes"].to_string().contains("#1f5fd0")
+      {
+      waiting.retain(|sub| update["params"]["subscription"] != **sub);
+      }
+    }
+  finish(world).await;
+  }

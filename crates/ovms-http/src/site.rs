@@ -85,12 +85,12 @@ fn sitemap_source() -> Option<&'static SitemapSource>
   SITEMAP_SOURCE.get()
   }
 
-/// The five landing pages of section 15.1 (SPEC §26.14): the sitemap
+/// The landing pages of section 15.1 (SPEC §26.14): the sitemap
 /// paths, and — with [`landing_head`] — the head of the pages themselves.
 /// Compiled only with `site`; without it the sitemap lists no landing
 /// page and the paths stay unknown UI paths.
 #[cfg(feature = "site")]
-const LANDING: [&str; 5] = ["/", "/aboutus", "/buy", "/developers", "/users"];
+const LANDING: [&str; 6] = ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"];
 
 /// A landing page's fixed English title and description (SPEC section
 /// 26.14). The texts are the headings of `web/src/site/pages/*.tsx`.
@@ -126,6 +126,11 @@ pub(crate) const LANDINGS: &[(&str, Landing)] =
     {
     title: "For Developers and Technicians",
     description: "OVMS includes a range of CAN tools including multiple logging formats, a configurable OBD2 translator, a DBC decoder, a reverse engineering toolkit and a CANopen client.",
+    }),
+  ("/privacypolicy", Landing
+    {
+    title: "Privacy Policy",
+    description: "What Open Vehicles stores about you and your vehicle, why, for how long, and how to delete it.",
     }),
   ("/users", Landing
     {
@@ -802,7 +807,7 @@ mod tests
   {
   use super::*;
 
-  /// The URLs of one sitemap: the five landing pages, then the forum part.
+  /// The URLs of one sitemap: the landing pages, then the forum part.
   /// The URL fixture: `n` forum topic paths.
   fn urls(count: usize) -> Vec<SitemapUrl>
     {

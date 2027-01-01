@@ -252,6 +252,7 @@ async fn registry_write_through_and_disabled_refusal()
     disabled: true,
     updated_at: T0 + 2,
     phone: String::new(),
+    appearance: Default::default(),
     }).await.expect("disable vehicle");
   assert!(lab.core.registry().vehicle("DEMO").expect("still cached").disabled);
   assert!(lab.core.apply(Change::Metric

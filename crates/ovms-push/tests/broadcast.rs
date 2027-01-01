@@ -436,6 +436,7 @@ async fn broadcast_skips_mail_disabled_and_inactive()
       disabled: true,
       updated_at: unix_ms(),
       phone: String::new(),
+      appearance: Default::default(),
       })
     .await
     .expect("disable car3");

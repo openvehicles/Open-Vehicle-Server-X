@@ -510,12 +510,12 @@ fn has_hash(text: &str) -> bool
     assert!(body.contains("<urlset"), "{body}");
     // The landing pages are listed only in a `site` build (round x11).
     #[cfg(feature = "site")]
-    for path in ["/", "/aboutus", "/buy", "/developers", "/users"]
+    for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
       {
       assert!(body.contains(&format!("<loc>{lab}{path}</loc>", lab = lab.public_url)), "{path}: {body}");
       }
     #[cfg(not(feature = "site"))]
-    for path in ["/", "/aboutus", "/buy", "/developers", "/users"]
+    for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
       {
       assert!(!body.contains(&format!("<loc>{}{path}</loc>", lab.public_url)), "{path}: {body}");
       }
@@ -551,12 +551,12 @@ fn has_hash(text: &str) -> bool
     let body = &hit.body;
     // Every landing URL carries the prefix, the home one keeping its
     // trailing slash.
-    for path in ["/app/", "/app/aboutus", "/app/buy", "/app/developers", "/app/users"]
+    for path in ["/app/", "/app/aboutus", "/app/buy", "/app/developers", "/app/privacypolicy", "/app/users"]
       {
       assert!(body.contains(&format!("<loc>http://feeds-subpath.test{path}</loc>")), "{path}: {body}");
       }
     // No bare landing path is left anywhere.
-    for path in ["/aboutus", "/buy", "/developers", "/users"]
+    for path in ["/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
       {
       assert!(!body.contains(&format!("<loc>http://feeds-subpath.test{path}</loc>")), "no bare landing path: {path}: {body}");
       }

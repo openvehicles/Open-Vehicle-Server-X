@@ -1769,7 +1769,7 @@ impl Session
       {
       tasks.push(task);
       }
-    if let Some(task) = self.watch_catalog(method, wake_tx, &sub_id)
+    if let Some(task) = self.watch_catalog(method, vehicle.as_deref(), wake_tx, &sub_id)
       {
       tasks.push(task);
       }
@@ -1816,16 +1816,19 @@ impl Session
 
   /// Spawns the catalog watcher for a list-type subscription whose rows
   /// change outside any vehicle hub (`me.get`, `vehicles.list`,
-  /// `server.get`, `me.grants.list`).
-  fn watch_catalog(&self, method: &str, wake_tx: &mpsc::Sender<Wake>, id: &str) -> Option<JoinHandle<()>>
+  /// `server.get`, `me.grants.list`), and for `vehicle.get`, whose name and
+  /// appearance are changed by an update and not by the module.
+  fn watch_catalog(&self, method: &str, vehicle: Option<&str>, wake_tx: &mpsc::Sender<Wake>, id: &str) -> Option<JoinHandle<()>>
     {
-    if !matches!(method, "me.get" | "vehicles.list" | "server.get" | "me.grants.list")
+    if !matches!(method, "me.get" | "vehicles.list" | "vehicle.get" | "server.get" | "me.grants.list")
       {
       return None;
       }
     let username = self.cred.caller().and_then(|caller| caller.principal.username().map(str::to_string)).unwrap_or_default();
     let self_id = if username.is_empty() { None } else { self.services.kernel.registry().user(&username).map(|user| user.id) };
     let mut rx = self.services.kernel.registry().subscribe_catalog();
+    let kernel = self.services.kernel.clone();
+    let vehicle = vehicle.map(str::to_string);
     let wake = wake_tx.clone();
     let id = id.to_string();
     let method = method.to_string();
@@ -1836,6 +1839,11 @@ impl Session
         let wake_it = match rx.recv().await
           {
           Ok(CatalogEvent::User(name)) => method == "server.get" || method == "me.get" && name.eq_ignore_ascii_case(&username) || method == "vehicles.list" && name.eq_ignore_ascii_case(&username),
+          Ok(CatalogEvent::Vehicle(name)) if method == "vehicle.get" =>
+            {
+            let row = vehicle.as_deref().and_then(|vehicle| kernel.registry().vehicle(vehicle));
+            row.is_some_and(|row| row.owner_username.eq_ignore_ascii_case(&name))
+            }
           Ok(CatalogEvent::Vehicle(name)) => method == "server.get" || method == "vehicles.list" && name.eq_ignore_ascii_case(&username),
           // SPEC §8.4 "Lists": a grant created, revoked or expired wakes the
           // grantee's `vehicles.list` and `me.grants.list`.

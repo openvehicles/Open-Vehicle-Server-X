@@ -189,6 +189,7 @@ async fn ensure(hooks: &Hooks, config: &Config) -> Result<(), String>
           disabled: row.disabled,
           updated_at: unix_ms(),
           phone: row.phone,
+          appearance: row.appearance,
           }).await.map_err(|err| format!("vehicle: {err}"))?;
         tracing::info!(target: "democar", "DEMO public = {}", config.democar.public);
         }

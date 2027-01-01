@@ -216,7 +216,7 @@ export function SiteFrame({ place, go, username, onSignOut, features, app = fals
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {app ? null : <footer className="border-t text-sm text-muted-foreground">
         {/* The owner's one-line footer (2026-12-20): the copyright on the
-        left, the four links on the right; on narrow screens the row
+        left, the links on the right; on narrow screens the row
         wraps to two lines, copyright first. The end year is the visitor's
         current year, so it rolls over on 1 January. */}
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-4 sm:flex-row sm:items-center sm:justify-between" data-footer>
@@ -226,6 +226,7 @@ export function SiteFrame({ place, go, username, onSignOut, features, app = fals
             <li><a className="hover:text-foreground" href="http://lists.openvehicles.com/mailman/listinfo/ovmsdev">Developers Mailing List</a></li>
             <li><a className="hover:text-foreground" href="https://docs.openvehicles.com/">Documentation</a></li>
             <li><a className="hover:text-foreground" href="https://status.openvehicles.com/">Service Status</a></li>
+            {hasSite(features) ? <li><a className="hover:text-foreground" href={href({ name: "site", page: "privacypolicy" })}>Privacy Policy</a></li> : null}
           </ul>
         </div>
       </footer>}

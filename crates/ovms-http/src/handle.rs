@@ -59,6 +59,7 @@ use ovms_store::
   AccessCursor,
   AccessLogRow,
   ApiKey,
+  Appearance,
   EmailPurpose,
   HistoryFilter,
   Identity,
@@ -386,6 +387,8 @@ fn api_get(ctx: &Ctx<'_>) -> Result<Answer, Problem>
     // SPEC §15, §25 decision 20: the location map's tile URL and
     // attribution, or `null` when `http.map_tile_url` is empty.
     "map": map_json(ctx),
+    // SPEC §33.14: the list of the vehicle pictures, or `null` when off.
+    "catalogue_url": Some(ctx.snap.catalogue_url.trim()).filter(|url| !url.is_empty()),
     // SPEC §17, §26.1: the built feature names, empty in a default build.
     "features": ctx.snap.features,
     // SPEC §33: what the OVMS-X app is offered, one member per feature. A
@@ -2714,7 +2717,7 @@ async fn vehicle_get(ctx: &Ctx<'_>, caller: &Caller, params: &Value) -> Result<A
 /// `vehicle.update`: merge-patch the vehicle's name, module login or flags.
 async fn vehicle_update(ctx: &Ctx<'_>, caller: &Caller, params: &Value, body: &Value) -> Result<Answer, Problem>
   {
-  let map = object(body, &["name", "username", "disabled", "phone"])?;
+  let map = object(body, &["name", "username", "disabled", "phone", "appearance"])?;
   if map.is_empty()
     {
     return Err(validation("", "The patch is empty."));
@@ -2791,6 +2794,7 @@ async fn vehicle_update(ctx: &Ctx<'_>, caller: &Caller, params: &Value, body: &V
       }
     Some(_) => return Err(validation("/phone", "Expected a string or null.")),
     };
+  let appearance = patched_appearance(map.get("appearance"), &row.appearance)?;
   let saved = ctx.services.kernel.registry().update_vehicle(&row.vehicle_id, &VehicleUpdate
     {
     owner_id,
@@ -2801,6 +2805,7 @@ async fn vehicle_update(ctx: &Ctx<'_>, caller: &Caller, params: &Value, body: &V
     disabled,
     updated_at: unix_ms(),
     phone,
+    appearance,
     })
     .await
     .map_err(core_problem)?;
@@ -2830,6 +2835,43 @@ async fn vehicle_update(ctx: &Ctx<'_>, caller: &Caller, params: &Value, body: &V
     write_admin_access(ctx, caller, &saved.vehicle_id, "vehicle.update").await;
     }
   Ok(ok(render_vehicle(ctx, caller, &saved).await?))
+  }
+
+/// The `appearance` of a `vehicle.update` (SPEC §33.14), a merge patch like
+/// the rest: an absent member stays, `null` clears one member, and `null`
+/// for the whole object clears all three.
+fn patched_appearance(patch: Option<&Value>, now: &Appearance) -> Result<Appearance, Problem>
+  {
+  let map = match patch
+    {
+    None => return Ok(now.clone()),
+    Some(Value::Null) => return Ok(Appearance::default()),
+    Some(Value::Object(map)) => map,
+    Some(_) => return Err(validation("/appearance", "Expected an object or null.")),
+    };
+  let mut next = now.clone();
+  for (key, value) in map
+    {
+    let slot = match key.as_str()
+      {
+      "model" => &mut next.model,
+      "paint" => &mut next.paint,
+      "wheels" => &mut next.wheels,
+      _ => return Err(validation(&format!("/appearance/{key}"), "Unknown member.")),
+      };
+    *slot = match value
+      {
+      Value::Null => None,
+      Value::String(text) => Some(text.clone()),
+      _ => return Err(validation(&format!("/appearance/{key}"), "Expected a string or null.")),
+      };
+    }
+  match next.invalid()
+    {
+    None => Ok(next),
+    Some("paint") => Err(validation("/appearance/paint", "The paint must be # and six hexadecimal digits in lower case.")),
+    Some(member) => Err(validation(&format!("/appearance/{member}"), "The value must be a catalogue id: at most 64 lower-case letters, digits and hyphens.")),
+    }
   }
 
 /// `vehicle.delete`: remove the vehicle from the registry (owner or admin).
@@ -5289,6 +5331,13 @@ async fn render_vehicle(ctx: &Ctx<'_>, caller: &Caller, row: &Vehicle) -> Result
   // SPEC §33.5: the car type, the value of the metric `v.type`, live or
   // persisted (SPEC §7.6). A metric that is missing or empty is `null`.
   body["vehicle_type"] = live_metric_json(ctx, &owner, &row.vehicle_id, "v.type");
+  // SPEC §33.14: everyone who sees the vehicle sees it as its owner drew it.
+  body["appearance"] = json!(
+    {
+    "model": row.appearance.model,
+    "paint": row.appearance.paint,
+    "wheels": row.appearance.wheels,
+    });
   // SPEC §9.1: `phone` is the module's SIM number. Only the owner and an
   // admin see it; a grantee and a public DEMO viewer do not (review L1).
   if show

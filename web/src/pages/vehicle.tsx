@@ -22,6 +22,7 @@ import { PageHeader } from "@/components/page-header";
 import { PageTabs, TabsContent, type PageTab } from "@/components/page-tabs";
 import { RelativeTime } from "@/components/relative-time";
 import { StatusBadge } from "@/components/status-badge";
+import { readAppearance } from "../lib/catalogue";
 import { chargeText, withUnit } from "../lib/metrics";
 import { errorDetail, rest, type Row } from "../rpc";
 import { asRow, rowsOf } from "../rows";
@@ -33,6 +34,7 @@ import { HistoryTab } from "./history-tab";
 import { ModulePasswordCard } from "./vehicle-password-card";
 import { useVehicleNotes } from "./notifications";
 import { NotificationsTab } from "./notifications-tab";
+import { AppearanceCard } from "./appearance-card";
 import { AppsTab, appsTile } from "./apps-tab";
 import { ConnectModule, ConnectSummary } from "./connect-module";
 import { lastSeenAt, readUplink, uplinkHeadline } from "./uplink";
@@ -146,6 +148,8 @@ export function Vehicle({ id, tab, summary }: { id: string; tab: Tab; summary?: 
   const view = readUplink(connection);
   const presence = doc ? online : null;
   const disabled = doc?.disabled === true;
+  const appearance = readAppearance(doc?.appearance);
+  const vehicleType = typeof doc?.vehicle_type === "string" ? doc.vehicle_type : null;
   const appCount = appsTile(peers);
   const showShell = allowed || (denied && tab === "shell");
   const tabSet = vehicleTabs({ access: access.access, canCommand: allowed });
@@ -286,7 +290,7 @@ export function Vehicle({ id, tab, summary }: { id: string; tab: Tab; summary?: 
         <TabsContent value="status" className="flex flex-col gap-4">
           {/* The status dashboard's own empty state (ui-plan §4) links to
               the connect card, so the tab needs no second one here. */}
-          <StatusTab id={id} rows={rows} connection={connection} owner={owner} allowed={allowed} notes={notes} />
+          <StatusTab id={id} rows={rows} connection={connection} owner={owner} allowed={allowed} notes={notes} appearance={appearance} type={vehicleType} />
         </TabsContent>
         <TabsContent value="metrics">
           <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
@@ -319,6 +323,7 @@ export function Vehicle({ id, tab, summary }: { id: string; tab: Tab; summary?: 
           ) : null}
         {allowed && doc ? (
           <TabsContent value="settings" className="flex flex-col gap-4">
+            <AppearanceCard key={`appearance-${id}`} id={id} appearance={appearance} type={vehicleType} />
             {/* The tab reads the vehicle once; a new vehicle remounts it. */}
             <SettingsTab
               key={id}

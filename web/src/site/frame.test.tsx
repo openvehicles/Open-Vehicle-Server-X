@@ -128,6 +128,7 @@ it("site paths parse to site pages and unknown paths to home", () =>
   expect(parsePath("/")).toEqual({ name: "site", page: "home" });
   expect(parsePath("/home")).toEqual({ name: "site", page: "home" });
   expect(parsePath("/aboutus")).toEqual({ name: "site", page: "aboutus" });
+  expect(parsePath("/privacypolicy")).toEqual({ name: "site", page: "privacypolicy" });
   expect(parsePath("/forum")).toEqual({ name: "forum", at: { view: "index", tab: "categories" } });
   expect(parsePath("/forum?view=latest")).toEqual({ name: "forum", at: { view: "index", tab: "latest" } });
   expect(parsePath("/forum/c/general")).toEqual({ name: "forum", at: { view: "category", slug: "general", tab: "latest" } });
@@ -290,9 +291,10 @@ it("footer copyright year rolls over on 1 January", async () =>
     }
   });
 
-// Owner, 2026-12-20: one row — the copyright on the left, the four links
-// on the right; the old prose lines are gone.
-it("footer is one row with copyright and four links", async () =>
+// Owner, 2026-12-20: one row — the copyright on the left, the links on the
+// right; the old prose lines are gone. The privacy policy is a page of this
+// site, so it needs a `site` build.
+it("footer is one row with copyright and links", async () =>
   {
   signedOut();
   render(<Session><Shell /></Session>);
@@ -310,6 +312,7 @@ it("footer is one row with copyright and four links", async () =>
     ["Developers Mailing List", "http://lists.openvehicles.com/mailman/listinfo/ovmsdev"],
     ["Documentation", "https://docs.openvehicles.com/"],
     ["Service Status", "https://status.openvehicles.com/"],
+    ["Privacy Policy", "/privacypolicy"],
     ]);
   // The owner's request drops the two prose lines.
   expect(row.textContent).not.toContain("Open source electric vehicle remote monitoring");
