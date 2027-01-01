@@ -438,21 +438,32 @@ async fn public_demo_viewer_gets_no_vin()
   let world = world("demo-vin", true).await;
   let _reader = user(&world, "reader", false).await;
   let _root = user(&world, "root", true).await;
-  set_metric(&world, "DEMO", "v.vin", DEMO_VIN);
-  set_metric(&world, "DEMO", "v.type", DEMO_TYPE);
   let reader = jwt(&world, "reader");
   let admin = jwt(&world, "root");
-  let (status, body) = api(world.http, "GET", "/api/v2/vehicles/DEMO", Some(&reader)).await;
-  assert_eq!(status, 200, "the public viewer reads the demo car: {body}");
-  let body = body_of(&body);
-  assert!(body.get("vin").is_none(), "the public viewer gets no vin member: {body}");
-  assert!(body.get("vehicle_type").is_some(), "the public viewer gets the type: {body}");
-  assert_eq!(body["vehicle_type"], json!(DEMO_TYPE), "{body}");
-  let (status, body) = api(world.http, "GET", "/api/v2/vehicles/DEMO", Some(&admin)).await;
-  assert_eq!(status, 200, "{body}");
-  let body = body_of(&body);
-  assert_eq!(body["vin"], json!(DEMO_VIN), "{body}");
-  assert_eq!(body["vehicle_type"], json!(DEMO_TYPE), "{body}");
+  // The demo car sends its own VIN and type at times, which can replace the
+  // ones set here. The test then sets them again.
+  let mut seen = false;
+  for _ in 0..50
+    {
+    set_metric(&world, "DEMO", "v.vin", DEMO_VIN);
+    set_metric(&world, "DEMO", "v.type", DEMO_TYPE);
+    let (status, body) = api(world.http, "GET", "/api/v2/vehicles/DEMO", Some(&reader)).await;
+    assert_eq!(status, 200, "the public viewer reads the demo car: {body}");
+    let public = body_of(&body);
+    assert!(public.get("vin").is_none(), "the public viewer gets no vin member: {public}");
+    assert!(public.get("vehicle_type").is_some(), "the public viewer gets the type: {public}");
+    let (status, body) = api(world.http, "GET", "/api/v2/vehicles/DEMO", Some(&admin)).await;
+    assert_eq!(status, 200, "{body}");
+    let full = body_of(&body);
+    assert!(full["vin"].is_string(), "the administrator gets the vin: {full}");
+    seen = public["vehicle_type"] == json!(DEMO_TYPE) && full["vehicle_type"] == json!(DEMO_TYPE) && full["vin"] == json!(DEMO_VIN);
+    if seen
+      {
+      break;
+      }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+  assert!(seen, "the VIN and the type set here are read back");
   finish(world).await;
   }
 
