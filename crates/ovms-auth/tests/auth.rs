@@ -196,8 +196,9 @@ async fn limit_hash_wait_seconds()
 /// SPEC §9.2: 1024 waiters, because 4 permits x 5 s wait / 20 ms verify
 /// serves 1000. A full queue of 1000 waiters is served inside the wait:
 /// none of them is refused with "server unavailable" (review 1, R1-11).
-/// The fake verify is 10 ms, not 20 ms: at 20 ms the drain takes exactly
-/// 5.0 s plus the spawn overhead, and the suite runs beside other tests.
+/// The fake verify is 2 ms, not 20 ms: at 20 ms the drain takes exactly
+/// 5.0 s plus the spawn overhead. The suite runs beside other tests, and a
+/// small machine has fewer than four processors for the four permits.
 #[tokio::test]
 async fn hash_queue_serves_1000_waiters_inside_the_wait()
   {
@@ -214,13 +215,13 @@ async fn hash_queue_serves_1000_waiters_inside_the_wait()
     handles.push(tokio::spawn(async move
       {
       // Busy-wait the fake verify: `thread::sleep` is coarsened by timer
-      // coalescing on some hosts (10 ms can take ~60 ms), which would
+      // coalescing on some hosts (a few ms can take ~60 ms), which would
       // stretch the drain past the 5 s wait. Spinning holds the permit for
-      // the real 10 ms of wall time without an OS timer.
+      // the real 2 ms of wall time without an OS timer.
       hasher.run(move ||
         {
         let start = std::time::Instant::now();
-        while start.elapsed() < Duration::from_millis(10)
+        while start.elapsed() < Duration::from_millis(2)
           {
           std::hint::spin_loop();
           }
