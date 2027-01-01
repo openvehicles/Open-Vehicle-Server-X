@@ -97,20 +97,26 @@ jobs:
           # cannot be swapped under us. The hash list carries every
           # 0.17.0.post0 wheel on PyPI, so any runner platform gets a
           # checked download (the Linux job pulls the manylinux x86_64 one).
-          python3 -m pip install --require-hashes \
-            ziglang==0.17.0.post0 \
-            --hash sha256:72bb975f5d23e526f3f2aa58ff0c35d6cad3572e5158b59357a9219cb34a8fca \
-            --hash sha256:f237b44f2c19dad54f1f6cb98dcc6f52c19d38384db16f744735f0db57cc2673 \
-            --hash sha256:b1e264fdebb9476c9cef4dbae4add5b027616b82e457cec6681e396e3ca6f97a \
-            --hash sha256:c9528d6a2cdf56a701bb8cafbc9967f59d88ecc8bb42b87ec2f9693418f69ce3 \
-            --hash sha256:0e0177dc1886e4b6bc48471353ffe539668d88ecc05dd7d7f928915dcdfe6232 \
-            --hash sha256:14b1d2304e99927391ac2cfae6e12bf713f59eefc005789876571b165f7d3290 \
-            --hash sha256:90275f66e18751c51e475defc49f820cd0dc369233ffbb3980323aa931403ac9 \
-            --hash sha256:b425d09488d884810b7430e4ea2044013c9197a8f789ca7790cd1c9ce3c17c29 \
-            --hash sha256:64fde2f2d50644a7011e3684a7049c3f5628883e4661f8e39e4a463ef0127923 \
-            --hash sha256:98fc865743c1c9724b317bfe89cdc2e796a2128ec50601f0d6d0ae32f82c29df \
-            --hash sha256:bb0eeecea548d8653a96ce4165a462962687e4f0dcea81cba8345ae97b635ee3 \
-            --hash sha256:e9ebec62ad37d93abe3ff69e1bc94bf9b8338ed289bf90497c1f58d5d93a6347
+          # pip takes hashes only from a requirements file.
+          cat > "$RUNNER_TEMP/zig.txt" <<'EOF'
+          ziglang==0.17.0.post0 \
+            --hash=sha256:72bb975f5d23e526f3f2aa58ff0c35d6cad3572e5158b59357a9219cb34a8fca \
+            --hash=sha256:f237b44f2c19dad54f1f6cb98dcc6f52c19d38384db16f744735f0db57cc2673 \
+            --hash=sha256:b1e264fdebb9476c9cef4dbae4add5b027616b82e457cec6681e396e3ca6f97a \
+            --hash=sha256:c9528d6a2cdf56a701bb8cafbc9967f59d88ecc8bb42b87ec2f9693418f69ce3 \
+            --hash=sha256:0e0177dc1886e4b6bc48471353ffe539668d88ecc05dd7d7f928915dcdfe6232 \
+            --hash=sha256:14b1d2304e99927391ac2cfae6e12bf713f59eefc005789876571b165f7d3290 \
+            --hash=sha256:90275f66e18751c51e475defc49f820cd0dc369233ffbb3980323aa931403ac9 \
+            --hash=sha256:b425d09488d884810b7430e4ea2044013c9197a8f789ca7790cd1c9ce3c17c29 \
+            --hash=sha256:64fde2f2d50644a7011e3684a7049c3f5628883e4661f8e39e4a463ef0127923 \
+            --hash=sha256:98fc865743c1c9724b317bfe89cdc2e796a2128ec50601f0d6d0ae32f82c29df \
+            --hash=sha256:bb0eeecea548d8653a96ce4165a462962687e4f0dcea81cba8345ae97b635ee3 \
+            --hash=sha256:e9ebec62ad37d93abe3ff69e1bc94bf9b8338ed289bf90497c1f58d5d93a6347
+          EOF
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r "$RUNNER_TEMP/zig.txt"
+          # cargo-zigbuild runs `python3 -m ziglang`.
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
           cargo install cargo-zigbuild --locked --version 0.25.0
       - name: Build
         run: cargo zigbuild --release --locked --target "$TARGET" -p ovms-server-x
