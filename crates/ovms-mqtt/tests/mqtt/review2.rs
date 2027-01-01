@@ -302,6 +302,34 @@ async fn r2_12_subscribe_stops_at_the_cap()
   }
 
 #[tokio::test]
+async fn retained_cap_counts_only_visible_matches()
+  {
+  let (lab, addr) = up().await;
+  let mut limits = lab.core.limits();
+  limits.retained_per_subscribe = 1;
+  lab.core.set_limits(limits);
+  for path in ["v2/S/1", "x/demo"]
+    {
+    lab.core.apply(ovms_core::Change::Metric
+      {
+      username: "alice".to_string(),
+      vehicle: "CAR1".to_string(),
+      path: path.to_string(),
+      value: "1".to_string(),
+      source: Source::Mp,
+      updated: 1,
+      }).expect("seed");
+    }
+  let mut alice = Client::login(addr, true, "visible", Some("alice"), Some(PASS)).await;
+  assert_eq!(alice.subscribe("ovms/alice/CAR1/metric/#").await, 0);
+  let msg = alice.next_publish(Duration::from_secs(2)).await.expect("visible metric");
+  assert!(msg.retain);
+  assert_eq!(msg.topic, "ovms/alice/CAR1/metric/x/demo");
+  assert!(alice.next_publish(Duration::from_millis(200)).await.is_none());
+  assert_eq!(lab.count("retained get truncated"), 0);
+  }
+
+#[tokio::test]
 async fn r2_13_oversize_connect_header_closes_at_once()
   {
   let (_lab, addr) = up().await;
