@@ -1582,12 +1582,13 @@ Cargo.toml  rust-toolchain.toml  deny.toml  .cargo/audit.toml
 ```
 
 - **Command line.** `ovms-server-x [--config <path>] [--version]` runs the server. One subcommand exists, `import-perl`. A build with the `forum` feature has a second, `import-drupal-forum` (section 26.11). Both can run while the server runs, in the modes below (live imports, owner, 2026-12-20).
-- **Version** (owner, 2026-12-19). `--version` prints:
-  - on a commit tagged `v5.0.<date>[-suffix]`, the tag without `v`, for example `5.0.20261218-rc1`;
-  - after a tag, the tag without `v` plus the `-<n>-g<hash>` of `git describe`, for example `5.0.20261218-rc1-42-g37ea0e7`;
-  - with no tag, or with no git (a copied tree), `5.0.<build date YYYYMMDD>-g<hash>`, or `5.0.<build date>-unknown` when the hash is not known.
+- **Version** (owner, 2027-01-01). Releases are numbered `5.0.1`, `5.0.2` and so on. The number is in `Cargo.toml`, and the commit has the annotated tag `v<number>`. `--version`, the log, `server.version` of the APIs and the MP `f` record give:
+  - on a tagged commit, the tag without `v`, for example `5.0.1`;
+  - after a tag, the tag without `v` plus the `-<n>-g<hash>` of `git describe`, for example `5.0.1-42-g37ea0e7`;
+  - with no tag in reach, or with no git (a copied tree), `5.0.<commit or build date YYYYMMDD>-g<hash>`, or `5.0.<build date>-unknown` when the hash is not known.
 
-  Then it appends one `+<feature>` for each built feature, in the order `site`, `forum`, `support` (`BUILT_FEATURES`, `crates/ovms-server-x/src/lib.rs:59-67, 71-80`), for example `5.0.20261218-rc1 +site +forum +support`. The old rule `5.0.<YYYYMMDD>-<git describe>` printed two dates, for example `5.0.20261219-v5.0.20261218-rc1-42-g37ea0e7`.
+  `--version` then appends one ` +<feature>` for each built feature, in the order `site`, `forum`, `support` (`BUILT_FEATURES`, `crates/ovms-server-x/src/lib.rs`), for example `5.0.1 +site +forum +support`.
+- **Releases.** Pushing the tag makes `.github/workflows/release.yml` test that commit and publish the default build for Linux x86_64 and aarch64, macOS aarch64 and Windows x86_64, with checksums and build provenance. `docs/deploy/RELEASE-NOTES.md` is the text of the release.
 - **Features.** The `ovms-server-x` crate has the Cargo features `site`, `forum` and `support`, all off by default. `site` turns on `ovms-http/site` and, with `forum` or `support`, `ovms-discuss/site`; `forum` and `support` each turn on `ovms-discuss` (section 26.1; `crates/ovms-server-x/Cargo.toml:11-13`). `tools/package.sh` builds the default artefacts; `FEATURES=site,forum,support tools/package.sh` builds the openvehicles.com variant (`tools/package.sh:11, 72-83`).
 - **Toolchain.** MSRV 1.94 (`Cargo.toml`); `rust-toolchain.toml` selects `stable`.
 - **CI** runs as described in section 14. MySQL runs as a service container on Linux. CI builds, lints and tests twice: with default features and with `--features site,forum,support`.

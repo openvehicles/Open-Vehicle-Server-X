@@ -10,7 +10,7 @@ An upgrade replaces the binary. The database migrates itself when the new server
    mkdir ovms-release-NEW && tar -xzf ovms-server-x-*.tar.gz -C ovms-release-NEW && cd ovms-release-NEW
    ```
 
-   Replace `NEW` with the version, for example `ovms-release-5.0.20261216`. Run the commands below from that directory.
+   Replace `NEW` with the version, for example `ovms-release-5.0.1`. Run the commands below from that directory.
 2. **Make a backup first.** Follow [backup.md](backup.md) (online backup, with the key files). Migrations only go forward. The backup is your way back.
 3. Keep the old binary, so you can go back:
 

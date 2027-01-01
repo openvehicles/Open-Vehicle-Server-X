@@ -1556,7 +1556,7 @@ where
     }
   if saw_f
     {
-    emit(shared, pipe, live, peer, b'f', crate::VERSION).await?;
+    emit(shared, pipe, live, peer, b'f', &crate::VERSION).await?;
     }
   emit(shared, pipe, live, peer, b'T', "0").await
   }
@@ -1974,7 +1974,7 @@ async fn handle_paranoid(shared: &Shared, live: &mut Live, body: &str) -> std::i
       shared.sessions.tell_clients(&live.vehicle, b'E', body);
       if code == b'F'
         {
-        shared.sessions.tell_clients(&live.vehicle, b'f', crate::VERSION);
+        shared.sessions.tell_clients(&live.vehicle, b'f', &crate::VERSION);
         }
       shared.sessions.tell_clients(&live.vehicle, b'T', "0");
       Ok(())

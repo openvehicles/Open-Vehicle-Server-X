@@ -1036,7 +1036,7 @@ components:
         description: Logical `MP-0 f` line.
         pattern: '^MP-0 f.+$'
         examples:
-          - "MP-0 f5.0.20261212-abcdef"
+          - "MP-0 f5.0.1"
     presenceZApp:
       name: presenceZApp
       title: Z module online, to an app

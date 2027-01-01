@@ -7325,7 +7325,7 @@ components:
               description: '`server.public_name`.'
             version:
               type: string
-              description: 'Build version, `5.0.<YYYYMMDD>-<git describe>` (SPEC §18).'
+              description: 'Server version, for example `5.0.1` (SPEC §18).'
         connect:
           type: object
           description: Where a module or app connects (SPEC §15, "Connect a module"). Public and not secret. The vehicle password is not here; read it with `vehicle.password.reveal`.
@@ -7409,7 +7409,7 @@ components:
         - api_version: "2"
           server:
             name: ovms.example.org
-            version: 5.0.20261212-g1a2b3c4
+            version: 5.0.1
           connect:
             host: ovms.example.org
             mp:
@@ -7607,7 +7607,7 @@ components:
               maximum: 65535
               description: The TLS MQTT listener port, or 0 when it is off.
       examples:
-        - version: 5.0.20261212-g1a2b3c4
+        - version: 5.0.1
           public_name: ovms.example.org
           boot: 01JD5Z8V2K9Q4T6W7X3Y1A0B2C
           started_at: "2026-12-10T02:00:00Z"
@@ -9074,7 +9074,7 @@ components:
           current: true
           address: 198.51.100.20
           client_name: OVMS web UI
-          client_version: 5.0.20261212-g1a2b3c4
+          client_version: 5.0.1
           connected_at: "2026-12-12T08:00:00Z"
           last_message_at: "2026-12-12T08:29:50Z"
     Notification:

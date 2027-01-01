@@ -25,7 +25,7 @@ const HELP: &str = "\
 ovms-server-x
 
   --config <path>   Configuration file (default ./ovms-server-x.toml)
-  --version         Print 5.0.<YYYYMMDD>-<git describe> plus one +<feature>
+  --version         Print the version, for example 5.0.1, plus one +<feature>
                     per built feature (SPEC section 18)
   --help            Show this help
 

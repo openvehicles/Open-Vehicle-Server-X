@@ -267,7 +267,7 @@ The v1 limits equal the Perl limits (owner decision). The Perl server reads them
 3. The host has no `.git`, so give the build the date and describe, as the dev script does: set `OVMS_GIT_DATE` (UTC commit date, `YYYYMMDD`) and `OVMS_GIT_DESCRIBE` (`git describe --always --dirty`).
 4. Build: `cargo build --release --locked -p ovms-server-x --features ovms-server-x/site,ovms-server-x/forum,ovms-server-x/support`. (The owner's line has no `-p`; the dev script has it. Both build the same binary.)
 5. The web UI is built by `build.rs`. A build that printed `UI build skipped` has no real UI. Check: `grep -q "UI build skipped" web/dist/index.html && echo PLACEHOLDER`. It must print nothing.
-6. Check the binary: `SRC_DIR/target/release/ovms-server-x --version`. You should see `5.0.` and the date, a hash, and `+site +forum +support`. Do not install it over a running service yet.
+6. Check the binary: `SRC_DIR/target/release/ovms-server-x --version`. You should see the version and `+site +forum +support`. Do not install it over a running service yet.
 7. Install it under the final name but not into service: `sudo install -m 0755 SRC_DIR/target/release/ovms-server-x /usr/local/bin/ovms-server-x`. Nothing runs it until C7.
 
 ### T-7 days: certificates (RSA)
@@ -689,7 +689,6 @@ This page and the SPEC are the reference. After the fixes of this change, what i
 - SPEC 18 (line 1519) and section 28 decision 28 say the cleanup is done "in the Perl database before the import". The owner decided it runs on a scratch restore of the fresh dump. Same effect on the import. The SPEC wording needs a note (orchestrator).
 - SPEC 27.5 says the cutover is "in the same maintenance window" for the new listen addresses; with a new host and two phases, the maintenance window is phase 1 only. The importers of phase 2 run live (section 2.6).
 - `ovms-server-x.sample.toml` line 99 says `ui_path` is `"/app/"` behind Apache. SPEC 27.1 and 27.3 say `"/"`. I may not edit the sample.
-- [RELEASE-NOTES.md](RELEASE-NOTES.md) lines 32 and 117 say real push is not available. It is a historical record of the release candidate and is not edited. Dev tested APNs and mail on 2026-12-20; FCM is pending.
 - [rocky-dev-host.md](rocky-dev-host.md) step 5 uses `httpd_can_network_connect` on the dev host. Production does not (owner decision). The dev host config is the short test form of the production config.
 
 ## 9. Open questions for the owner

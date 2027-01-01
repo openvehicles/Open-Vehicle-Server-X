@@ -13,7 +13,7 @@ The server writes every line to standard output, one event per line. Under syste
 A real example from a start-up:
 
 ```text
-2026-12-15T10:47:34.803Z INFO server - - version 5.0.20261215-6865129-dirty
+2026-12-15T10:47:34.803Z INFO server - - version 5.0.1
 ```
 
 | Field | What it holds |

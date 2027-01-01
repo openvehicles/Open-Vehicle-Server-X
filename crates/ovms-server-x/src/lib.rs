@@ -56,9 +56,9 @@ pub fn pin_clock(ms: i64)
   discuss::pin_clock(ms);
   }
 
-/// `5.0.<YYYYMMDD>-<git describe>`, rewritten by [`version_base`] (SPEC §18).
-/// The date is the UTC day of `HEAD`.
-pub const VERSION: &str = env!("OVMS_SERVER_VERSION");
+/// The server version (SPEC §18), for example `5.0.1`: what the API, the log
+/// and the MP clients get.
+pub static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| version_base(env!("OVMS_SERVER_VERSION")));
 
 /// The built feature names, in the order `--version` prints them (SPEC
 /// §18, §26.1). Empty in the default build.
@@ -77,11 +77,11 @@ const BUILT_FEATURES: &[&str] =
   "support",
   ];
 
-/// The `--version` line: [`version_base`] of the build string plus one
-/// ` +<name>` per built feature (SPEC §18).
+/// The `--version` line: [`VERSION`] plus one ` +<name>` per built feature
+/// (SPEC §18).
 pub fn version_line() -> String
   {
-  let mut line = version_base(VERSION);
+  let mut line = VERSION.clone();
   for name in BUILT_FEATURES
     {
     line.push_str(" +");
@@ -90,13 +90,12 @@ pub fn version_line() -> String
   line
   }
 
-/// SPEC §18 (owner 2026-12-19). `git describe` prints the tag with its `v`
+/// SPEC §18 (owner 2027-01-01). `git describe` prints the tag with its `v`
 /// and, past a tag, `-<n>-g<hash>`. The printed version drops that `v`:
 ///
-/// - a tagged commit is the tag without `v` (`v5.0.20261218-rc1` →
-///   `5.0.20261218-rc1`);
+/// - a tagged commit is the tag without `v` (`v5.0.1` → `5.0.1`);
 /// - commits after a tag keep the tag without `v` and the `-<n>-g<hash>`
-///   (`v5.0.20261218-rc1-42-g37ea0e7` → `5.0.20261218-rc1-42-g37ea0e7`);
+///   (`v5.0.1-42-g37ea0e7` → `5.0.1-42-g37ea0e7`);
 /// - no tag is `5.0.<build date>-g<hash>`;
 /// - no git is `5.0.<build date>-unknown`.
 ///
@@ -155,7 +154,7 @@ mod version_tests
   fn version_lists_built_features()
     {
     let line = version_line();
-    let base = version_base(VERSION);
+    let base = VERSION.clone();
     assert!(line.starts_with("5.0."), "{line}");
     assert!(line.starts_with(&base), "{line}");
     #[cfg(not(any(feature = "site", feature = "forum", feature = "support")))]
@@ -207,6 +206,7 @@ mod version_tests
   #[test]
   fn version_tagged_commit_drops_v()
     {
+    assert_eq!(version_base("5.0.20270101-v5.0.1"), "5.0.1");
     assert_eq!(version_base("5.0.20261219-v5.0.20261218-rc1"), "5.0.20261218-rc1");
     }
 
@@ -214,7 +214,7 @@ mod version_tests
   #[test]
   fn version_after_tag_keeps_distance_and_hash()
     {
-    assert_eq!(version_base("5.0.20261219-v5.0.20261218-rc1-42-g37ea0e7"), "5.0.20261218-rc1-42-g37ea0e7");
+    assert_eq!(version_base("5.0.20270102-v5.0.1-42-g37ea0e7"), "5.0.1-42-g37ea0e7");
     }
 
   /// SPEC §18: no tag prints `5.0.<build date>-g<hash>`.

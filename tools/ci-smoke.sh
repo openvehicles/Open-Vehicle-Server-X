@@ -30,9 +30,9 @@ if [[ "$windows" == 1 ]]
 
 version="$("$bin" --version)"
 printf '%s\n' "$version"
-if ! printf '%s\n' "$version" | grep -Eq '^5\.0\.([0-9]{8}|unknown)-'
+if ! printf '%s\n' "$version" | grep -Eq '^5\.0\.([0-9]+|unknown)(-|$)'
   then
-  printf '%s\n' "version does not match ^5.0.<YYYYMMDD>- or ^5.0.unknown-" >&2
+  printf '%s\n' "version is not 5.0.<number>, alone or followed by -" >&2
   exit 1
   fi
 

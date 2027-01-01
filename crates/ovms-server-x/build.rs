@@ -65,12 +65,13 @@ fn head_yyyymmdd() -> Option<String>
   Some(format!("{year:04}{month:02}{day:02}"))
   }
 
-/// `git describe --always --dirty` for the describe part of the version
-/// (SPEC §18), or `None` without a usable git tree.
+/// `git describe` for the describe part of the version (SPEC §18), or `None`
+/// without a usable git tree. `--tags`, because the checkout of a tag on a
+/// GitHub runner makes a lightweight tag of an annotated one.
 fn git_describe() -> Option<String>
   {
   let output = Command::new("git")
-    .args(["describe", "--always", "--dirty"])
+    .args(["describe", "--tags", "--match", "v[0-9]*", "--always", "--dirty"])
     .current_dir(repo_root()?)
     .output()
     .ok()?;
@@ -137,6 +138,12 @@ fn watch_head(git: &std::path::Path)
   let head = git.join("HEAD");
   println!("cargo:rerun-if-changed={}", head.display());
   println!("cargo:rerun-if-changed={}", git.join("index").display());
+  // A new tag changes the version without moving `HEAD`.
+  let tags = git.join("refs/tags");
+  if tags.is_dir()
+    {
+    println!("cargo:rerun-if-changed={}", tags.display());
+    }
   let Ok(text) = std::fs::read_to_string(&head)
   else
     {

@@ -120,7 +120,7 @@ if [ ! -x "$bin" ]
   exit 1
   fi
 
-# Step 2: the version, as SPEC 18 defines it: 5.0.<YYYYMMDD>-<git describe>.
+# Step 2: the version, as SPEC 18 defines it, for example 5.0.1.
 # --version skips running the binary, for cross builds the host cannot run.
 if [ -n "$version_override" ]
   then

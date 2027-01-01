@@ -631,7 +631,7 @@ components:
               api_version: 1
               server:
                 name: ovms-server-x
-                version: 5.0.20261212-g1a2b3c4
+                version: 5.0.1
               boot: 5f0c9a1e7b3d4c28
               limits:
                 concurrent_calls: 4

@@ -16,7 +16,7 @@ The unit runs the server with `/var/lib/ovms-server-x` as its working directory 
 
 ## Steps
 
-1. Download the tarball and its `.sha256` file. Check them:
+1. Download the tarball for your computer and its `.sha256` file from the [releases page](https://github.com/openvehicles/Open-Vehicle-Server-X/releases). Check them:
 
    ```sh
    sha256sum -c ovms-server-x-*.tar.gz.sha256
@@ -46,7 +46,7 @@ The unit runs the server with `/var/lib/ovms-server-x` as its working directory 
    ovms-server-x --version
    ```
 
-   You should see a version like `5.0.20261215-6865129`.
+   You should see the version you downloaded, for example `5.0.1`.
 
 5. Install the config:
 

@@ -1303,7 +1303,7 @@ async fn build(config: Config, path: Option<PathBuf>, shutdown_tx: watch::Sender
     sessions: shared.sessions.clone(),
     demo,
     }).await;
-  tracing::info!(target: "server", "version {VERSION}");
+  tracing::info!(target: "server", "version {}", VERSION.as_str());
   for warning in warnings
     {
     tracing::warn!(target: "config", "{warning}");

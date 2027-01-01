@@ -152,7 +152,7 @@ The shell fills in `${WWW_HOST}` and the other variables when you paste a comman
    ./target/release/ovms-server-x --version
    ```
 
-   You should see a line like `5.0.20261219-abc1234 +site +forum +support`. If `+site`, `+forum` or `+support` is missing, the `--features` option was wrong. Build again.
+   You should see a line like `5.0.1-3-gabc1234 +site +forum +support`. If `+site`, `+forum` or `+support` is missing, the `--features` option was wrong. Build again.
 
 ## Step 3: install the server
 

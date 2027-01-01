@@ -4,7 +4,7 @@ This guide is for one person running one server for a few cars. It assumes Linux
 
 Push notifications: APNs and mail push were tested live on the dev host on 2026-12-20. FCM is not confirmed yet: the owner is rechecking it. Set up the `[push_*]` keys as in [config.md](config.md), keep the secret files outside the deploy tree, and test each channel yourself before you rely on it.
 
-Docker and MySQL 8.0 are not covered yet. MariaDB is the supported MySQL-family database.
+Docker is not covered yet. MariaDB and MySQL 8.4 are supported.
 
 The APIs are described only in the YAML files in `docs/api/` of the source repository. The tarball does not ship them. This guide does not repeat them. [install.md](install.md) names the two calls you need for the first login.
 
@@ -28,7 +28,8 @@ The APIs are described only in the YAML files in `docs/api/` of the source repos
 | [import-drupal-forum.md](import-drupal-forum.md) | Copy a Drupal 7 forum in with `ovms-server-x import-drupal-forum`, after `import-perl`. |
 | [../user/mp-groups.md](../user/mp-groups.md) | For users: MP group messages are public to anyone who knows the group name. |
 | [cutover.md](cutover.md) | Production cutover from the Perl server and Drupal: T-minus checklist, dev rehearsal, steps with checks, rollback, after-cutover checks. |
-| [RELEASE-NOTES.md](RELEASE-NOTES.md) | What is in this release, what differs from the Perl server, known limits. |
+| [perl-differences.md](perl-differences.md) | What differs from the Perl server. |
+| [RELEASE-NOTES.md](RELEASE-NOTES.md) | What is in this release. |
 
 ## Quick start (a trial on one machine)
 
