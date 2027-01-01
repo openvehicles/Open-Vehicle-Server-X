@@ -613,8 +613,8 @@ Phase 2 reads the same `SCRATCH_DB` as phase 1 (already cleaned at C6). Keep it 
      --history-only [--batch-pause-ms 50] | tee CUT_DIR/import-history.txt
    ```
 
-   Progress goes to stderr. The run is idempotent and may be stopped and started again: a row is matched by vehicle, record type, record number and timestamp, and one already there is kept (`skipped_existing`). Perl rows are old and the live server writes the current time, so they do not collide.
-3. Check: exit code 0; the `history` line shows `imported`, `skipped_expired`, `skipped_existing`, `skipped_unknown_vehicle`; read the skip list. Dev imported 1,874,588 history rows from the 18 December snapshot; the cleanup makes production lower. The rows are also bounded by `max_lifetime_days` (365). A vehicle's History tab shows old rows. A second run (`--history-only --dry-run`) creates nothing.
+   Progress goes to stderr. The run is idempotent and may be stopped and started again: a row is matched by vehicle, record type, record number and timestamp, and one already there is kept (`skipped_existing`). The traffic counters (`*-OVM-Utilisation`) of the current UTC day are skipped and counted as `skipped_utilisation`, because the live server writes the same rows: the old server's share of that day's traffic is not in the totals.
+3. Check: exit code 0; the `history` line shows `imported`, `skipped_expired`, `skipped_existing`, `skipped_unknown_vehicle`, `skipped_utilisation`; read the skip list. Dev imported 1,874,588 history rows from the 18 December snapshot; the cleanup makes production lower. The rows are also bounded by `max_lifetime_days` (365). A vehicle's History tab shows old rows. A second run (`--history-only --dry-run`) creates nothing.
 
 After P2 to P4 pass: `sudo rm /etc/ovms-server-x/perl-db.pass`, close the read-only account `ovms_ro` and the firewall opening to `DB_HOST` (section 4.2).
 

@@ -2518,3 +2518,58 @@ async fn import_skips_location_records()
   drop(history);
   source.drop_db().await;
   }
+
+/// SPEC §26.14: `--history-only` skips the traffic counters of the current
+/// UTC day, which the running server writes under the same key, and counts
+/// them as `skipped_utilisation`. Another type of the same midnight and the
+/// counters of an earlier day are imported. A full run (the server is
+/// stopped) takes today's counters too.
+#[tokio::test]
+async fn history_only_skips_todays_utilisation()
+  {
+  const KIND: &str = "*-OVM-Utilisation";
+  // The source database fills in the dates, so the test holds on any day.
+  let at = |record_type: &str, number: i64, data: &str, day: &str|
+    hmsg(1, "VEH1", record_type, number, data, "DAY", "EXPIRES").replace("'DAY'", day).replace("'EXPIRES'", "UTC_DATE() + INTERVAL 30 DAY");
+  let seed = vec![
+  owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
+  car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
+  at(KIND, 0, "5000", "UTC_DATE()"),
+  at(KIND, 1, "6000", "UTC_DATE()"),
+  at(KIND, 2, "7000", "UTC_DATE() - INTERVAL 1 DAY"),
+  at("S", 3, "midnight", "UTC_DATE()"),
+  ];
+  let Some((source, mut args)) = setup_history_source("hutil", &seed, 365).await
+    else
+    {
+    if mysql_required()
+      {
+      panic!("OVMS_TEST_MYSQL_REQUIRED=1 but no MariaDB target");
+      }
+    eprintln!("import-perl: MariaDB tests skipped (no config/local-mariadb.toml and no OVMS_TEST_MYSQL_URL)");
+    return;
+    };
+  args.history_only = true;
+  args.batch_pause_ms = 0;
+  let dir = source_dir(&args);
+  seed_live_store(&dir, "alice", "VEH1").await;
+  let (code, text) = run_import(&args).await;
+  assert_eq!(code, 0, "{text}");
+  let summary = report(&text);
+  assert_eq!(history_count(&summary, "skipped_utilisation"), 2, "today's two counters: {text}");
+  assert_eq!(history_count(&summary, "imported"), 2, "yesterday's counter and the S row: {text}");
+  assert!(summary.skips.is_empty(), "the rows are counted, not listed: {text}");
+  let history = open_history(&dir).await;
+  let mut stored: Vec<String> = history_rows(&history, "VEH1").await.into_iter().map(|row| row.data).collect();
+  stored.sort();
+  assert_eq!(stored, ["7000", "midnight"]);
+  args.history_only = false;
+  args.history = true;
+  let (code, text) = run_import(&args).await;
+  assert_eq!(code, 0, "{text}");
+  let summary = report(&text);
+  assert_eq!(history_count(&summary, "skipped_utilisation"), 0, "{text}");
+  assert_eq!(history_count(&summary, "imported"), 2, "a full run takes today's counters: {text}");
+  drop(history);
+  source.drop_db().await;
+  }

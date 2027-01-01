@@ -55,7 +55,9 @@ use ovms_core::
   DEMO_VEHICLE,
   clamp_history_lifetime_days,
   username_ok,
+  utilisation_window,
   vehicle_id_ok,
+  UTILISATION_TYPE,
   };
 use ovms_store::
   {
@@ -1131,6 +1133,7 @@ struct HistoryCounts
   skipped_invalid_vehicle: u64,
   skipped_before_vehicle: u64,
   skipped_location: u64,
+  skipped_utilisation: u64,
   }
 
 struct Skip
@@ -2233,6 +2236,15 @@ impl RunState
       return Ok(None);
       }
     let timestamp = perl_ms(&row.h_timestamp);
+    // SPEC §26.14: the running server adds to the traffic counters of the
+    // current UTC day under the same key as Perl's row (midnight), so
+    // `--history-only` leaves that day's counters to it. Only counted, like
+    // the location rows.
+    if self.history_only && row.h_recordtype == UTILISATION_TYPE && timestamp >= utilisation_window(now).0
+      {
+      self.history.skipped_utilisation += 1;
+      return Ok(None);
+      }
     // §31 N2 B: `--history-only` accepts a row only when its timestamp is
     // at or after the store vehicle's `created_at`. A vehicle an earlier
     // full run imported has its oldest Perl row as the floor, so all of
@@ -2359,8 +2371,10 @@ impl RunState
 
   /// Whether the natural key is already stored (SPEC §18: the table has no
   /// unique key on the four columns, so the importer looks the row up
-  /// before each insert; this is safe because the server is stopped). An
-  /// unmigrated dry-run store has no rows to find.
+  /// before each insert). A full run is safe because the server is stopped;
+  /// `--history-only` because it skips the one record type whose key the
+  /// running server shares (§26.14). An unmigrated dry-run store has no
+  /// rows to find.
   async fn history_exists(&self, vehicle_id: &str, record_type: &str, record_number: i64, timestamp: i64) -> Result<bool, Stop>
     {
     if self.history_empty
@@ -2420,7 +2434,7 @@ impl RunState
       // skip list for history rows, not the core entities it never wrote.
       if self.history_store.is_some()
         {
-        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={} skipped_location={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle, self.history.skipped_location);
+        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={} skipped_location={} skipped_utilisation={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle, self.history.skipped_location, self.history.skipped_utilisation);
         }
       }
     else
@@ -2432,7 +2446,7 @@ impl RunState
       let _ = writeln!(out, "records: created={} kept={} skipped={}", self.records.created, self.records.kept, self.records.skipped);
       if self.history_store.is_some()
         {
-        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={} skipped_location={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle, self.history.skipped_location);
+        let _ = writeln!(out, "history: imported={} skipped_expired={} skipped_existing={} skipped_unknown_vehicle={} skipped_invalid_vehicle={} skipped_before_vehicle={} skipped_location={} skipped_utilisation={}", self.history.imported, self.history.skipped_expired, self.history.skipped_existing, self.history.skipped_unknown_vehicle, self.history.skipped_invalid_vehicle, self.history.skipped_before_vehicle, self.history.skipped_location, self.history.skipped_utilisation);
         }
       }
     if !self.skips.is_empty()
