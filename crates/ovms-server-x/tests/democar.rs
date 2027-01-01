@@ -9,6 +9,11 @@
 //! The owner cannot log in, and `vehicle.password.reveal` names who reads it.
 
 use std::net::SocketAddr;
+use std::sync::atomic::
+  {
+  AtomicU64,
+  Ordering,
+  };
 use std::time::Duration;
 
 use futures_util::
@@ -206,6 +211,44 @@ fn metric(server: &Running, name: &str) -> Option<(String, Source)>
   None
   }
 
+/// SPEC §8.1, §16: every viewer of the demo car signs in as DEMO and holds a
+/// seat of the one demo owner, so the account cap does not apply to them.
+#[tokio::test]
+async fn demo_car_viewers_have_no_account_cap()
+  {
+  set_test_ambient(Some(27));
+  let dir = std::env::temp_dir().join(format!("ovms-democar-cap-{}-{}", std::process::id(), unix_ms()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let mut config = Config::default();
+  config.server.data_dir = dir.display().to_string();
+  config.v2.listen = "127.0.0.1:0".to_string();
+  config.v2.tls_listen.clear();
+  config.mqtt.listen.clear();
+  config.mqtt.tls_listen.clear();
+  config.http.listen.clear();
+  config.http.tls_listen.clear();
+  config.tls.chain_file.clear();
+  config.tls.key_file.clear();
+  config.democar.enabled = true;
+  config.limits.connections_per_account = 1;
+  let server = test_start(config).await.expect("start");
+  let secret = server.handle.auth().vehicle_secret("DEMO").await.expect("secret").expect("password");
+  let mp = server.bound.mp.expect("mp");
+  let mut viewers = Vec::new();
+  for _ in 0..4
+    {
+    let mut link = scheme0(mp, &secret).await;
+    // A refused session ends with a busy line in place of the first record.
+    while link.frame().await.0 != b'T'
+      {
+      }
+    viewers.push(link);
+    }
+  drop(viewers);
+  assert_eq!(server.stop().await, 0);
+  let _ = std::fs::remove_dir_all(dir);
+  }
+
 /// The decrypted MP link to the demo vehicle.
 struct Link
   {
@@ -221,8 +264,10 @@ async fn scheme0(addr: SocketAddr, password: &str) -> Link
   stream.set_nodelay(true).unwrap();
   let (read, mut write) = stream.into_split();
   let mut read = BufReader::new(read);
-  let token = "t0001abcdefghijklmnop";
-  let digest = digest_b64(password, token).expect("digest");
+  // The server refuses a client token that it has seen before.
+  static NEXT: AtomicU64 = AtomicU64::new(1);
+  let token = format!("t{:04}abcdefghijklmnop", NEXT.fetch_add(1, Ordering::Relaxed));
+  let digest = digest_b64(password, &token).expect("digest");
   write.write_all(format!("MP-A 0 {token} {digest} DEMO\r\n").as_bytes()).await.expect("write");
   let mut line = String::new();
   timeout(Duration::from_secs(3), read.read_line(&mut line)).await.expect("time").expect("read");
@@ -230,7 +275,7 @@ async fn scheme0(addr: SocketAddr, password: &str) -> Link
   assert_eq!(parts.next(), Some("MP-S"), "{line}");
   assert_eq!(parts.next(), Some("0"), "{line}");
   let server_token = parts.next().expect("server token");
-  let channel = Channel::encrypted(password, server_token, token).expect("channel");
+  let channel = Channel::encrypted(password, server_token, &token).expect("channel");
   Link
     {
     read,

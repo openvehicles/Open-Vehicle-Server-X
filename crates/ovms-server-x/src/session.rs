@@ -712,9 +712,14 @@ where
     // (module) seat is per vehicle and does not count toward the owner's app
     // cap. Over the cap the new connection is refused the way a full server
     // is: the session ends before the seat is written, and the existing ones
-    // stay.
-    let cap = shared.config.load().limits.connections_per_account;
-    if cap > 0 && live.role != Role::Module && shared.sessions.account_seats(&live.username, live.role) >= usize::try_from(cap).unwrap_or(usize::MAX)
+    // stay. The public demo car is exempt: all its viewers sign in as DEMO
+    // and so hold seats of the one demo owner (SPEC §16).
+    let (cap, demo) =
+      {
+      let config = shared.config.load();
+      (config.limits.connections_per_account, config.democar.enabled && live.vehicle.eq_ignore_ascii_case(ovms_core::DEMO_VEHICLE))
+      };
+    if cap > 0 && !demo && live.role != Role::Module && shared.sessions.account_seats(&live.username, live.role) >= usize::try_from(cap).unwrap_or(usize::MAX)
       {
       tracing::info!(target: "v2", "connection refused: the account holds its cap");
       guard.reason.set("cap");

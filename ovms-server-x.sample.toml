@@ -391,7 +391,7 @@ exempt_cidrs = []
 # Open connections on the MP listeners. SPEC §14, decision D32 (was 6000).
 mp_connections = 12000
 
-# Connections one account may hold, per protocol (MP, MQTT, WebSocket). A device (module) connection is per vehicle and does not count toward the owner's app cap. Over the cap the new connection is refused the way a full server is. 0 means no cap. Hot-reloads. SPEC §14, decision E2.
+# Connections one account may hold, per protocol (MP, MQTT, WebSocket). A device (module) connection is per vehicle and does not count toward the owner's app cap, and app logins to the demo car have no cap. Over the cap the new connection is refused the way a full server is. 0 means no cap. Hot-reloads. SPEC §14, decision E2.
 connections_per_account = 32
 
 # Open connections on the MQTT listeners, including /mqtt WebSockets. SPEC §14, decisions D27, D32 (was 6000).
