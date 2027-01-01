@@ -383,7 +383,7 @@ async fn scratch_stores() -> Result<(CoreStore, DiscussStore), Stop>
 async fn check_schema(pool: &MySqlPool) -> Result<(), Stop>
   {
   let names = NEEDED.iter().map(|(table, _)| format!("'{table}'")).collect::<Vec<_>>().join(", ");
-  let rows = sqlx::query(&format!("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name IN ({names})")).fetch_all(pool).await.map_err(read_error)?;
+  let rows = sqlx::query(&format!("SELECT CAST(table_name AS CHAR), CAST(column_name AS CHAR) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name IN ({names})")).fetch_all(pool).await.map_err(read_error)?;
   let mut have = HashSet::new();
   for row in &rows
     {

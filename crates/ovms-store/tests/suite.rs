@@ -1950,7 +1950,7 @@ async fn assert_mysql_layout(pool: &sqlx::MySqlPool, core: &str, history: &str, 
 /// The table names of one MariaDB schema, sorted.
 async fn mysql_tables(pool: &sqlx::MySqlPool, schema: &str) -> Vec<String>
   {
-  let rows = sqlx::query("SELECT table_name FROM information_schema.tables WHERE table_schema = ?").bind(schema).fetch_all(pool).await.expect("tables");
+  let rows = sqlx::query("SELECT CAST(table_name AS CHAR) FROM information_schema.tables WHERE table_schema = ?").bind(schema).fetch_all(pool).await.expect("tables");
   rows.iter().map(|row| mysql_cell(row, 0)).collect()
   }
 
@@ -2129,7 +2129,7 @@ async fn drop_db(pool: &sqlx::MySqlPool, name: &str)
 /// The names of the `ovms_test_%` databases left on the server.
 async fn list_test_dbs(pool: &sqlx::MySqlPool) -> Vec<String>
   {
-  let rows = sqlx::query("SHOW DATABASES LIKE 'ovms_test\\_%'").fetch_all(pool).await.expect("show databases");
+  let rows = sqlx::query("SELECT CAST(schema_name AS CHAR) FROM information_schema.schemata WHERE schema_name LIKE 'ovms_test\\_%'").fetch_all(pool).await.expect("show databases");
   let mut names = Vec::new();
   for row in rows
     {
