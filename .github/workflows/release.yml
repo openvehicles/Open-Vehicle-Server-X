@@ -27,9 +27,8 @@
 #
 # The gate job calls build.yml (workflow_call) and the publish job needs it:
 # a release only goes out when the tests, clippy, cargo audit, cargo deny,
-# npm audit, smoke and msrv jobs passed on the same ref. A tag push
-# also triggers build.yml on its own; the nested call is what gates a
-# workflow_dispatch run. rust-cache is off in every release job, so no
+# npm audit, smoke and msrv jobs passed on the same ref. build.yml does not
+# start by itself for a tag. rust-cache is off in every release job, so no
 # cache written by another run can feed a release build.
 #
 # The publish job also runs actions/attest-build-provenance on the

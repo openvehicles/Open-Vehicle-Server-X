@@ -7,6 +7,8 @@ name: build
 
 on:
   push:
+    # Not for tags: release.yml calls this workflow for those.
+    branches: ['**']
   pull_request:
   # release.yml calls this workflow as its publish gate: a tag (or a manual
   # run) must not publish unless the tests, clippy, audit and deny jobs here
