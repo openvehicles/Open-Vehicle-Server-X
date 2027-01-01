@@ -24,7 +24,7 @@ const KEPT: [string, string][] =
   ["The network address you registered from", "90 days"],
   ["Sign-in sessions, with network address and browser or app name", "Until you sign out, or 30 days without use"],
   ["Web server logs, with network address and the page asked for", "About 5 weeks"],
-  ["Backups of all of the above", "30 days"],
+  ["Backups of our databases and settings", "30 days"],
   ];
 
 const SHARED: [string, string][] =
@@ -34,7 +34,7 @@ const SHARED: [string, string][] =
   ["OpenStreetMap", "supplies the map on this site. Your browser asks it for the area around your vehicle."],
   ["GitHub", "hosts our vehicle pictures. Your browser or app asks it for the picture of your car model."],
   ["Gravatar", "supplies forum pictures. Our server asks for them with a code made from the email address; your browser does not contact Gravatar."],
-  ["Map and charging services, and Sentry", "are used by the OVMS phone apps, for maps, charging points near the area shown, and crash reports."],
+  ["Map and charging services, and Sentry", "are used by the OVMS mobile apps, for maps, charging points near the area shown, and crash reports."],
   ["Akamai", "runs the data centre in Japan where our server is. Backups are also kept in Hong Kong."],
   ];
 
@@ -54,7 +54,7 @@ export function PrivacyPolicy()
     <div className="mx-auto w-full max-w-4xl px-4 py-12 sm:py-16">
       <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Privacy Policy</h1>
       <p className="mt-3 text-sm text-muted-foreground">Last changed on 1 January 2027</p>
-      <p className="mt-6 leading-relaxed text-muted-foreground">Open Vehicles is a community project. This policy covers the website www.openvehicles.com, the server api.openvehicles.com, and the OVMS phone apps and vehicle modules when they use that server. Open Vehicles Ltd runs them and is responsible for your data. If your module uses somebody else's server, ask the person who runs it.</p>
+      <p className="mt-6 leading-relaxed text-muted-foreground">Open Vehicles is a community project. This policy covers the website www.openvehicles.com, the server api.openvehicles.com, and the OVMS mobile apps and vehicle modules produced by Open Vehicles Limited when they use that server. Open Vehicles Limited runs them and is responsible for your data. If your module uses somebody else's server, ask the person who runs it.</p>
 
       <Section title="In short">
         <ul>
