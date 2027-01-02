@@ -3190,7 +3190,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "ovms-auth"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "arc-swap",
  "argon2 0.5.3",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-core"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "arc-swap",
  "governor",
@@ -3236,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-democar"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "ovms-core",
  "ovms-store",
@@ -3251,7 +3251,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-discuss"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "ammonia",
  "askama",
@@ -3286,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-http"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-loadgen"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "futures-util",
  "ovms-server-x",
@@ -3341,7 +3341,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-mail"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "arc-swap",
  "lettre",
@@ -3354,7 +3354,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-mockoidc"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "base64 0.22.1",
  "jsonwebtoken",
@@ -3367,7 +3367,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-mqtt"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "arc-swap",
  "argon2 0.5.3",
@@ -3394,7 +3394,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-push"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -3415,7 +3415,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-server-x"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "arc-swap",
  "axum",
@@ -3458,7 +3458,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-store"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "sqlx",
  "tokio",
@@ -3467,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "ovms-v2"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
