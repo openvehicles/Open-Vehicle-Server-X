@@ -2080,7 +2080,8 @@ impl RunState
       return Ok(());
       }
     let size = if self.history_only { HISTORY_WRITE_BATCH } else { batch.len() };
-    let mut written = false;
+    // A page boundary does not end the pause between consecutive writes.
+    let mut written = self.history.imported > 0;
     for chunk in batch.chunks(size.max(1))
       {
       if written && self.history_only && self.batch_pause_ms > 0
@@ -2519,4 +2520,76 @@ fn key_id() -> String
   let bytes = sha256(&random_bytes(16));
   let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
   hex[..16].to_string()
+  }
+
+#[tokio::test]
+async fn history_only_pauses_between_nonempty_pages()
+  {
+  use std::sync::Arc;
+  use std::sync::atomic::
+    {
+    AtomicU64,
+    Ordering,
+    };
+  use ovms_store::Engine;
+
+  let dir = std::env::temp_dir().join(format!("ovms-history-pages-{}-{}", std::process::id(), ovms_store::unix_ms()));
+  std::fs::create_dir(&dir).expect("temp directory");
+  let core = CoreStore::connect(Engine::Sqlite, &format!("sqlite:{}", dir.join("core.db").display()), "").await.expect("core").0;
+  let history = HistoryStore::connect(Engine::Sqlite, &format!("sqlite:{}", dir.join("history.db").display()), "").await.expect("history").0;
+  let pauses = Arc::new(AtomicU64::new(0));
+  let mut state = RunState
+    {
+    core,
+    history_store: Some(history),
+    history_empty: false,
+    history_would_migrate: false,
+    data_key: None,
+    dry_run: false,
+    store_empty: false,
+    would_migrate: false,
+    users: Counts::default(),
+    vehicles: Counts::default(),
+    tokens: Counts::default(),
+    push: Counts::default(),
+    records: Counts::default(),
+    history: HistoryCounts::default(),
+    max_lifetime_days: 30,
+    history_page_size: 2,
+    history_only: true,
+    batch_pause_ms: 1,
+    batch_pauses: Some(pauses.clone()),
+    skips: Vec::new(),
+    owner_names: HashMap::new(),
+    names_seen: HashSet::new(),
+    vehicles_seen: HashMap::new(),
+    push_seen: HashMap::new(),
+    records_existing: HashSet::new(),
+    records_seen: HashSet::new(),
+    records_loaded: false,
+    car_winners: HashMap::new(),
+    history_floor: HashMap::new(),
+    vehicle_created: HashMap::new(),
+    };
+  let mut row = NewHistory
+    {
+    vehicle_id: "CAR1".to_string(),
+    record_type: "S".to_string(),
+    record_number: 1,
+    timestamp: 1000,
+    lifetime: 60,
+    expires_at: 61000,
+    data: "test".to_string(),
+    subtype: None,
+    };
+  state.write_history_batches(std::slice::from_ref(&row)).await.expect("write page");
+  state.history.imported += 1;
+  state.write_history_batches(&[]).await.expect("write page");
+  assert_eq!(pauses.load(Ordering::Relaxed), 0);
+  row.record_number = 2;
+  state.write_history_batches(std::slice::from_ref(&row)).await.expect("write page");
+  assert_eq!(pauses.load(Ordering::Relaxed), 1);
+  state.history_store().close().await;
+  state.core.close().await;
+  std::fs::remove_dir_all(dir).expect("cleanup");
   }
