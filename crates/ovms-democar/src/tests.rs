@@ -133,6 +133,7 @@ fn stop_stops_and_start_starts()
   assert_eq!(sim.soc(), level, "a stopped charge stays stopped");
   assert_eq!(code(&mut sim, 12, ""), (1, "The car is not charging".to_string()));
   assert_eq!(say(&mut sim, "charge start"), "Charge has been started");
+  assert!(say(&mut sim, "stat").contains("/32.0A 44.2km/h"), "the charge speed shows at once");
   pass(&mut sim, MINUTE);
   assert!(sim.soc() > level);
   assert_eq!(say(&mut sim, "charge stop"), "Charge has been stopped");

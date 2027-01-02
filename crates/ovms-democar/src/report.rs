@@ -369,7 +369,7 @@ pub fn stat(sim: &Sim) -> String
       if sim.charging()
         {
         let (volts, amps, _) = sim.grid();
-        line(format!("{volts:.1}V/{amps:.1}A {:.1}km/h", -sim.battery / USUAL_USE));
+        line(format!("{volts:.1}V/{amps:.1}A {}km/h", num(-sim.battery / USUAL_USE, 1)));
         let full = sim.minutes_to(100.0);
         line(format!("Full: {}:{:02}h", full / 60, full % 60));
         let limit = sim.minutes_to(sim.limit());

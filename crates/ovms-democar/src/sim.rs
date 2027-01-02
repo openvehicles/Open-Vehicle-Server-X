@@ -425,6 +425,13 @@ impl Sim
     (GRID_VOLT, amps, GRID_VOLT * amps / 1000.0)
     }
 
+  /// Into the battery while it charges, in kW and negative. The grid runs the
+  /// comfort first.
+  fn charge_power(&self) -> f64
+    {
+    -(self.grid().2 * EFFICIENCY - self.comfort()).max(0.0)
+    }
+
   /// What the climate control and the battery cooling use, in kW.
   fn comfort(&self) -> f64
     {
@@ -696,8 +703,7 @@ impl Sim
     let (_, _, grid) = self.grid();
     if self.charging()
       {
-      // The grid runs the comfort first.
-      self.battery = -(grid * EFFICIENCY - self.comfort()).max(0.0);
+      self.battery = self.charge_power();
       self.session.seconds += 1.0;
       self.session.grid += grid / 3600.0;
       self.session.kwh -= self.battery / 3600.0;
@@ -882,6 +888,8 @@ impl Sim
       visitor,
       ..Session::default()
       };
+    // At once, for the text of the notification and the first reading.
+    self.battery = self.charge_power();
     self.charge_note("charge.started");
     }
 
