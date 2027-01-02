@@ -2591,5 +2591,6 @@ async fn history_only_pauses_between_nonempty_pages()
   assert_eq!(pauses.load(Ordering::Relaxed), 1);
   state.history_store().close().await;
   state.core.close().await;
-  std::fs::remove_dir_all(dir).expect("cleanup");
+  // Windows can still hold the SQLite files for a moment after the close.
+  let _ = std::fs::remove_dir_all(dir);
   }
