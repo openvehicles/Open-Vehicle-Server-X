@@ -920,6 +920,9 @@ pub struct Democar
   /// SPEC §16: commands a minute of the demo car, from all its users.
   #[serde(default = "default_demo_commands")]
   pub commands_per_minute: u64,
+  /// SPEC §16: notifications an hour that the demo car also pushes.
+  #[serde(default)]
+  pub pushes_per_hour: u64,
   }
 
 fn default_demo_commands() -> u64
@@ -1785,6 +1788,7 @@ impl Default for Democar
       owner: "demo".to_string(),
       public: false,
       commands_per_minute: default_demo_commands(),
+      pushes_per_hour: 0,
       }
     }
   }

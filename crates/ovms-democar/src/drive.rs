@@ -84,6 +84,8 @@ pub struct Options
   pub kernel: Core,
   pub vehicle: String,
   pub ambient: Ambient,
+  /// Notifications an hour that also go to the phones; 0 for none.
+  pub pushes_per_hour: u32,
   }
 
 /// A running demo car; dropping it aborts the drive task and detaches the
@@ -146,7 +148,7 @@ pub fn start(options: Options) -> Option<Demo>
       told_at: 0,
       fresh_at: now,
       alive: BTreeMap::new(),
-      pushed: Allowance::new(4, 900_000, now),
+      pushed: Allowance::per_hour(options.pushes_per_hour, now),
       }),
     kernel: kernel.clone(),
     owner,
@@ -223,6 +225,12 @@ impl Allowance
       left: most,
       since: now,
       }
+    }
+
+  fn per_hour(most: u32, now: i64) -> Self
+    {
+    let most = i64::from(most.min(3600));
+    Self::new(most, 3_600_000 / most.max(1), now)
     }
 
   fn take(&mut self, now: i64) -> bool
@@ -350,7 +358,8 @@ impl Link
 
   /// A notification to the connected apps, and with `push` also to the
   /// phones and the stored list. Every phone that ever looked at the demo
-  /// car gets a push, so only a few an hour are (SPEC §16).
+  /// car gets a push, so there are none unless the config allows some
+  /// (SPEC §16).
   fn send(&self, note: &Note, push: bool, at: i64)
     {
     let sent = if push
@@ -508,4 +517,24 @@ async fn pull(ambient: &Ambient) -> Result<i32, String>
 fn unix_ms() -> i64
   {
   SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as i64).unwrap_or(0)
+  }
+
+#[cfg(test)]
+mod allowance_tests
+  {
+  use super::Allowance;
+
+  const HOUR: i64 = 3_600_000;
+
+  #[test]
+  fn no_pushes_unless_allowed()
+    {
+    let mut none = Allowance::per_hour(0, 0);
+    assert!((0..100).all(|hour| !none.take(hour * HOUR)));
+    let mut four = Allowance::per_hour(4, 0);
+    assert_eq!((0..10).filter(|_| four.take(0)).count(), 4);
+    assert!(!four.take(HOUR / 4 - 1));
+    assert!(four.take(HOUR / 4));
+    assert_eq!((0..10).filter(|_| four.take(9 * HOUR)).count(), 4);
+    }
   }

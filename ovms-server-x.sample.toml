@@ -762,6 +762,9 @@ public = false
 # Commands per minute of the demo car from all its app users together. The apps of one address also share twice limits.commands_per_minute_per_principal. SPEC §16.
 commands_per_minute = 300
 
+# Notifications per hour of the demo car that are also pushed to phones and stored. 0: none; apps that are connected still get them. Old apps register for DEMO by themselves, so a push reaches everybody who ever looked at it. Read when the demo car starts. SPEC §16.
+pushes_per_hour = 0
+
 [metrics]
 
 # Seconds a vehicle may stay offline before its metrics are deleted (7 days). SPEC §7.1.

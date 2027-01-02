@@ -665,6 +665,7 @@ fn options(kernel: &Core) -> Options
     kernel: kernel.clone(),
     vehicle: "DEMO".to_string(),
     ambient: Ambient::Fixed(27),
+    pushes_per_hour: 0,
     }
   }
 
@@ -762,6 +763,7 @@ async fn a_failed_observatory_read_keeps_the_last_temperature()
     kernel: kernel.clone(),
     vehicle: "DEMO".to_string(),
     ambient: Ambient::Script(script.clone()),
+    pushes_per_hour: 0,
     }).expect("start");
   for _ in 0..500
     {

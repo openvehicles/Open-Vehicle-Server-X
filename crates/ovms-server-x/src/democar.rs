@@ -93,6 +93,7 @@ pub(crate) async fn apply(hooks: Hooks)
     kernel: hooks.kernel.clone(),
     vehicle: DEMO_VEHICLE.to_string(),
     ambient,
+    pushes_per_hour: u32::try_from(config.democar.pushes_per_hour).unwrap_or(u32::MAX),
     })
     {
     Some(demo) =>
