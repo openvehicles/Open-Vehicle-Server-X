@@ -56,14 +56,16 @@ const PERL_PASSWORD: &str = "test-secret-1";
 const TOKEN_1: &str = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 const TOKEN_2: &str = "ffff0000111122223333444455556666777788889999aaaabbbbccccddddeeee";
 const TOKEN_DUP: &str = "cafecafecafecafecafecafecafecafecafecafecafecafecafecafecafecafe";
-const CHANGED: &str = "2026-01-02 03:04:05";
-/// `2026-01-02 03:04:05` UTC in epoch milliseconds.
-const CHANGED_MS: i64 = 1_767_323_045_000;
-/// `2027-01-02 03:04:05` UTC, exactly 365 days after `CHANGED`.
-const H_EXPIRES: &str = "2027-01-02 03:04:05";
+/// Years ahead: a record that has expired is not imported, so a date of today
+/// would fail these tests a year later. TIMESTAMP columns end in 2038.
+const CHANGED: &str = "2035-01-02 03:04:05";
+/// `2035-01-02 03:04:05` UTC in epoch milliseconds.
+const CHANGED_MS: i64 = 2_051_319_845_000;
+/// `2036-01-02 03:04:05` UTC, exactly 365 days after `CHANGED`.
+const H_EXPIRES: &str = "2036-01-02 03:04:05";
 /// `H_EXPIRES` in epoch milliseconds; the lifetime `H_EXPIRES - CHANGED` is
 /// 31,536,000 seconds.
-const H_EXPIRES_MS: i64 = 1_798_859_045_000;
+const H_EXPIRES_MS: i64 = 2_082_855_845_000;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -967,7 +969,7 @@ async fn import_history_skips_expired_unknown_and_clamps()
   hmsg(2, "DUP", "D", 3, "dup", CHANGED, H_EXPIRES),
   // A 5-year lifetime clamps to 365 days; the row stays live and stores the
   // clamped lifetime.
-  hmsg(2, "VEH2", "D", 4, "clamp", "2026-06-01 00:00:00", "2031-06-01 00:00:00"),
+  hmsg(2, "VEH2", "D", 4, "clamp", "2026-06-01 00:00:00", "2037-06-01 00:00:00"),
   // The same 5-year lifetime on a 2-year-old row: the clamped expiry is
   // already past, so the row is skipped.
   hmsg(2, "VEH2", "D", 5, "clamp-old", "2024-06-01 00:00:00", "2029-06-01 00:00:00"),
@@ -2115,8 +2117,8 @@ async fn history_only_import_is_idempotent()
   let seed = vec![
     owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
     car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
-    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
-    hmsg(1, "VEH1", "S", 2, "13.0,70", "2026-01-02 03:05:05", "2027-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2036-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 2, "13.0,70", "2026-01-02 03:05:05", "2036-12-31 00:00:00"),
     ];
   let Some((source, mut args)) = setup_history_source("honly_idem", &seed, 3650).await
   else
@@ -2157,7 +2159,7 @@ async fn history_only_import_leaves_core_store_unchanged()
   let seed = vec![
     owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
     car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
-    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2036-12-31 00:00:00"),
     ];
   let Some((source, mut args)) = setup_history_source("honly_core", &seed, 3650).await
   else
@@ -2191,8 +2193,8 @@ async fn history_only_import_skips_unknown_vehicles()
     owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
     car(1, "VEH1", "Alice one", "abc123", "CAR", 0),
     car(1, "VEH9", "Unknown", "abc123", "CAR", 0),
-    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
-    hmsg(1, "VEH9", "S", 1, "9.0,40", "2026-01-02 03:04:05", "2027-12-31 00:00:00"),
+    hmsg(1, "VEH1", "S", 1, "12.5,80", "2026-01-02 03:04:05", "2036-12-31 00:00:00"),
+    hmsg(1, "VEH9", "S", 1, "9.0,40", "2026-01-02 03:04:05", "2036-12-31 00:00:00"),
     ];
   let Some((source, mut args)) = setup_history_source("honly_skip", &seed, 3650).await
   else
@@ -2301,7 +2303,7 @@ async fn imported_vehicle_created_at_is_oldest_history()
   car(1, "VEH3", "No history", "pw-three", "CAR", 0),
   hmsg(1, "VEH1", "D", 1, "old", "2025-06-01 00:00:00", "2026-06-01 00:00:00"),
   hmsg(1, "VEH1", "D", 2, "newer", "2025-12-01 00:00:00", "2026-12-01 00:00:00"),
-  hmsg(1, "VEH2", "D", 1, "new", "2026-06-01 00:00:00", "2027-06-01 00:00:00"),
+  hmsg(1, "VEH2", "D", 1, "new", "2035-06-01 00:00:00", "2036-06-01 00:00:00"),
   ];
   let Some((source, args)) = setup_source("floor", &seed).await
     else
@@ -2354,9 +2356,9 @@ async fn history_only_skips_rows_before_vehicle_created()
   owner(1, "alice", "alice@example.com", DRUPAL, 1, 0),
   car(1, "VEH1", "Re-registered", "pw-one", "CAR", 0),
   car(1, "VEH2", "Imported", "pw-two", "CAR", 0),
-  hmsg(1, "VEH1", "S", 1, "old", "2025-01-01 00:00:00", "2027-01-01 00:00:00"),
-  hmsg(1, "VEH1", "S", 2, "new", "2026-06-01 00:00:00", "2027-06-01 00:00:00"),
-  hmsg(1, "VEH2", "S", 1, "two", "2025-02-01 00:00:00", "2027-02-01 00:00:00"),
+  hmsg(1, "VEH1", "S", 1, "old", "2025-01-01 00:00:00", "2036-01-01 00:00:00"),
+  hmsg(1, "VEH1", "S", 2, "new", "2026-06-01 00:00:00", "2036-06-01 00:00:00"),
+  hmsg(1, "VEH2", "S", 1, "two", "2025-02-01 00:00:00", "2036-02-01 00:00:00"),
   ];
   let Some((source, mut args)) = setup_history_source("hfloor", &seed, 3650).await
     else
@@ -2405,8 +2407,8 @@ async fn history_only_skips_rows_of_another_owner()
   owner(2, "bob", "bob@example.com", DRUPAL, 1, 0),
   car(1, "VEH1", "Alice one", "pw-one", "CAR", 0),
   car(2, "VEHD", "Bob gone", "pw-two", "CAR", 1),
-  hmsg(2, "VEH1", "S", 1, "bobs", "2025-01-01 00:00:00", "2027-01-01 00:00:00"),
-  hmsg(2, "VEHD", "S", 1, "old", "2025-01-01 00:00:00", "2027-01-01 00:00:00"),
+  hmsg(2, "VEH1", "S", 1, "bobs", "2025-01-01 00:00:00", "2036-01-01 00:00:00"),
+  hmsg(2, "VEHD", "S", 1, "old", "2025-01-01 00:00:00", "2036-01-01 00:00:00"),
   ];
   let Some((source, mut args)) = setup_history_source("howner", &seed, 3650).await
     else
@@ -2571,5 +2573,38 @@ async fn history_only_skips_todays_utilisation()
   assert_eq!(history_count(&summary, "skipped_utilisation"), 0, "{text}");
   assert_eq!(history_count(&summary, "imported"), 2, "a full run takes today's counters: {text}");
   drop(history);
+  source.drop_db().await;
+  }
+
+/// SPEC §18: a dry run on a migrated store that holds no users yet counts
+/// what the real run creates. It stopped at the first vehicle before, because
+/// the vehicle's owner was not in the store.
+#[tokio::test]
+async fn import_dry_run_on_a_migrated_empty_store()
+  {
+  let Some((source, args)) = setup_source("drymig", &normal_seed()).await
+    else
+    {
+    if mysql_required()
+      {
+      panic!("OVMS_TEST_MYSQL_REQUIRED=1 but no MariaDB target");
+      }
+    eprintln!("import-perl: MariaDB tests skipped (no config/local-mariadb.toml and no OVMS_TEST_MYSQL_URL)");
+    return;
+    };
+  let core = open_store(&source_dir(&args)).await;
+  core.close().await;
+  let dry = ImportArgs
+    {
+    dry_run: true,
+    ..args.clone()
+    };
+  let (code, text) = run_import(&dry).await;
+  assert_eq!(code, 0, "{text}");
+  let first = report(&text);
+  assert!(!first.would_migrate, "the store is migrated: {text}");
+  let (code, text) = run_import(&args).await;
+  assert_eq!(code, 0, "{text}");
+  assert_eq!(report(&text).counts, first.counts, "the dry run printed the real counts");
   source.drop_db().await;
   }

@@ -1222,8 +1222,9 @@ impl RunState
     self.owner_names.get(&owner).cloned()
     }
 
-  /// The store id of a user this run imported or kept. A dry run without
-  /// tables has no ids; nothing is written there, so `0` is never used.
+  /// The store id of a user this run imported or kept. A dry run writes no
+  /// user, so one it would create has no id, in a store without tables and in
+  /// a migrated one alike; nothing is written there, so `0` is never used.
   async fn store_user_id(&self, username: &str) -> Result<i64, Stop>
     {
     if self.store_empty
@@ -1233,6 +1234,7 @@ impl RunState
     match self.core.get_user_by_username(username).await
       {
       Ok(user) => Ok(user.id),
+      Err(StoreError::NotFound) if self.dry_run => Ok(0),
       Err(StoreError::NotFound) => Err(Stop::Fail(format!("users: {username} vanished mid-import"))),
       Err(err) => Err(Stop::Fail(format!("users: {err}"))),
       }
