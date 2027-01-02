@@ -1300,7 +1300,6 @@ async fn build(config: Config, path: Option<PathBuf>, shutdown_tx: watch::Sender
     kernel: shared.kernel.clone(),
     auth: shared.auth.clone(),
     core: shared.core.clone(),
-    sessions: shared.sessions.clone(),
     demo,
     }).await;
   tracing::info!(target: "server", "version {}", VERSION.as_str());
@@ -1569,7 +1568,6 @@ fn reload_shared(shared: &Shared) -> Result<(), String>
     kernel: shared.kernel.clone(),
     auth: shared.auth.clone(),
     core: shared.core.clone(),
-    sessions: shared.sessions.clone(),
     demo: shared.demo.clone(),
     }, shared.local.clone());
   Ok(())

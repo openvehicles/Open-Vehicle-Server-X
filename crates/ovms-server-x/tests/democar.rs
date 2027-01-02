@@ -5,7 +5,7 @@
 
 //! Demo car over MP and the WebSocket metrics subscription. SPEC §16.
 //!
-//! The vehicle password comes from `Auth::vehicle_secret` (the data key).
+//! A new DEMO vehicle has the public password `DEMO`.
 //! The owner cannot log in, and `vehicle.password.reveal` names who reads it.
 
 use std::net::SocketAddr;
@@ -99,6 +99,7 @@ async fn demo_car_reaches_an_mp_app_and_a_metrics_subscription()
   config.limits.hash_wait_seconds = 30;
   let server = test_start(config.clone()).await.expect("start");
   let first = server.handle.auth().vehicle_secret("DEMO").await.expect("secret").expect("password");
+  assert!(first.as_str() == "DEMO", "every app signs in with this password");
   let mp = server.bound.mp.expect("mp");
   let http = server.bound.http.expect("http");
   let mut link = scheme0(mp, &first).await;
@@ -122,13 +123,13 @@ async fn demo_car_reaches_an_mp_app_and_a_metrics_subscription()
   let status = saw_s.expect("S record");
   let location = saw_l.expect("L record");
   assert_eq!(saw_z.as_deref(), Some("1"), "presence {saw_z:?}");
-  assert!(status.starts_with("30,K,"), "{status}");
-  assert!(location.starts_with("22.270553,114.186994,"), "{location}");
+  assert!(status.starts_with("60.0,K,230,32.0,charging,standard,"), "{status}");
+  assert!(location.starts_with("22.281020,114.158760,"), "{location}");
   eprintln!("mp Z {}", saw_z.unwrap_or_default());
   eprintln!("mp S {status}");
   eprintln!("mp L {location}");
   let (soc, source) = metric(&server, "v.b.soc").expect("soc");
-  assert_eq!(soc, "30");
+  assert_eq!(soc, "60.0");
   assert_eq!(source, Source::Democar);
   let reader = server.handle.kernel().registry().create_user(&NewUser
     {
@@ -151,7 +152,7 @@ async fn demo_car_reaches_an_mp_app_and_a_metrics_subscription()
   let metrics = http_call(http, "GET", "/api/v2/vehicles/DEMO/metrics", bearer, "").await;
   assert_eq!(status_of(&metrics), 200, "{metrics}");
   assert!(metrics.contains("\"name\":\"v.b.soc\""), "{metrics}");
-  assert!(metrics.contains("\"value\":\"30\""), "{metrics}");
+  assert!(metrics.contains("\"value\":\"60.0\""), "{metrics}");
   let refused = http_call(http, "POST", "/api/v2/vehicles/DEMO/commands", bearer, &json!({"text": "stat"}).to_string()).await;
   assert_eq!(status_of(&refused), 404, "{refused}");
   let listed = http_call(http, "GET", "/api/v2/vehicles/DEMO/commands", bearer, "").await;
@@ -167,16 +168,16 @@ async fn demo_car_reaches_an_mp_app_and_a_metrics_subscription()
     "min_interval_ms": 50,
     })).await;
   let snapshot = &created["result"]["snapshot"];
-  assert!(snapshot["items"].as_array().unwrap().iter().any(|item| item["name"] == "v.b.soc" && item["value"] == "30"), "{snapshot}");
-  assert!(snapshot["items"].as_array().unwrap().iter().any(|item| item["name"] == "v.e.temp" && item["value"] == "27"), "{snapshot}");
+  assert!(snapshot["items"].as_array().unwrap().iter().any(|item| item["name"] == "v.b.soc" && item["value"] == "60.0"), "{snapshot}");
+  assert!(snapshot["items"].as_array().unwrap().iter().any(|item| item["name"] == "v.e.temp" && item["value"] == "27.0"), "{snapshot}");
   let position = rpc(&mut socket, 3, "vehicle.metrics.list", json!({"vehicle_id": "DEMO", "prefix": "v.p."})).await;
   let rows = position["result"]["items"].as_array().unwrap();
-  assert!(rows.iter().any(|item| item["name"] == "v.p.latitude" && item["value"] == "22.270553"), "{position}");
-  assert!(rows.iter().any(|item| item["name"] == "v.p.longitude" && item["value"] == "114.186994"), "{position}");
-  eprintln!("ws v.b.soc 30");
+  assert!(rows.iter().any(|item| item["name"] == "v.p.latitude" && item["value"] == "22.281020"), "{position}");
+  assert!(rows.iter().any(|item| item["name"] == "v.p.longitude" && item["value"] == "114.158760"), "{position}");
+  eprintln!("ws v.b.soc 60.0");
   eprintln!("ws v.e.temp 27");
-  eprintln!("ws v.p.latitude 22.270553");
-  eprintln!("ws v.p.longitude 114.186994");
+  eprintln!("ws v.p.latitude 22.281020");
+  eprintln!("ws v.p.longitude 114.158760");
   let owner = server.handle.kernel().registry().user("demo").expect("owner");
   assert!(!owner.disabled);
   assert!(!owner.is_admin);
@@ -249,11 +250,92 @@ async fn demo_car_viewers_have_no_account_cap()
   let _ = std::fs::remove_dir_all(dir);
   }
 
+/// SPEC §16: an app drives the demo car over MP. Every command answers, the
+/// changed metric is there, a long answer is one MP line, a list has all its
+/// lines, and free text of an app reaches nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_mp_app_commands_the_demo_car()
+  {
+  set_test_ambient(Some(27));
+  let dir = std::env::temp_dir().join(format!("ovms-democar-app-{}-{}", std::process::id(), unix_ms()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let mut config = Config::default();
+  config.server.data_dir = dir.display().to_string();
+  config.v2.listen = "127.0.0.1:0".to_string();
+  config.v2.tls_listen.clear();
+  config.mqtt.listen.clear();
+  config.mqtt.tls_listen.clear();
+  config.http.listen.clear();
+  config.http.tls_listen.clear();
+  config.tls.chain_file.clear();
+  config.tls.key_file.clear();
+  config.democar.enabled = true;
+  let server = test_start(config).await.expect("start");
+  let secret = server.handle.auth().vehicle_secret("DEMO").await.expect("secret").expect("password");
+  let mp = server.bound.mp.expect("mp");
+  let mut app = scheme0(mp, &secret).await;
+  while app.frame().await.0 != b'T'
+    {
+    }
+  for (command, answer, metric, value) in
+    [
+    ("12", "12,0", "v.c.state", "stopped"), ("11", "11,0", "v.c.state", "charging"), ("10,1", "10,0", "v.c.mode", "storage"), ("15,16", "15,0", "v.c.climit", "16"),
+    ("16,3,20", "16,0", "v.c.climit", "20"), ("17,1,3600", "17,0", "v.c.timermode", "yes"), ("17,0,0", "17,0", "v.c.timermode", "no"), ("18", "18,0", "v.e.awake", "yes"),
+    ("22,1234", "22,0", "v.e.locked", "no"), ("20,1234", "20,0", "v.e.locked", "yes"), ("21,1234", "21,0", "v.e.valet", "yes"), ("23,1234", "23,0", "v.e.valet", "no"),
+    ("24,0", "24,0", "v.e.awake", "yes"), ("25", "25,0", "v.e.cooling", "yes"), ("26,1", "26,0", "v.e.hvac", "yes"), ("26,0", "26,0", "v.e.hvac", "no"),
+    ("15,99", "15,1,The current is 6 to 32 A", "v.c.climit", "20"), ("40", "40,2", "v.type", "DEMO"),
+    ]
+    {
+    assert_eq!(app.ask(command).await, answer, "{command}");
+    assert_eq!(self::metric(&server, metric).expect("metric").0, value, "{command}");
+    }
+  let listed = app.ask("7,metrics list v.b.c.voltage").await;
+  assert!(listed.starts_with("7,0,v.b.c.voltage ") && listed.contains('\r') && listed.contains(';'), "{listed}");
+  for (code, last) in [("1", "1,0,15,32,1"), ("3", "3,0,15,32,")]
+    {
+    app.send(code).await;
+    for index in 0..32
+      {
+      let line = app.answer().await;
+      assert!(line.starts_with(&format!("{code},0,{index},32,")), "{line}");
+      assert!(index != 15 || line == last, "{line}");
+      }
+    }
+  // An app of the demo car sends no notifications: every phone would get it.
+  let mut other = scheme0(mp, &secret).await;
+  while other.frame().await.0 != b'T'
+    {
+    }
+  app.put(b'P', "PAYour car is stolen").await;
+  app.send("18").await;
+  app.send("21,1").await;
+  let mut heard = Vec::new();
+  while heard.is_empty()
+    {
+    let (code, payload) = other.frame().await;
+    if code == b'P'
+      {
+      heard.push(payload);
+      }
+    }
+  assert_eq!(heard, ["IValet mode enabled"], "only what the car says");
+  // One address has sixty a minute. A refusal says so.
+  let mut refused = 0;
+  for _ in 0..45
+    {
+    refused += usize::from(other.ask("18").await == "18,1,Too many commands. Wait a minute.");
+    }
+  assert!((3..=20).contains(&refused), "{refused}");
+  drop((app, other));
+  assert_eq!(server.stop().await, 0);
+  let _ = std::fs::remove_dir_all(dir);
+  }
+
 /// The decrypted MP link to the demo vehicle.
 struct Link
   {
   read: BufReader<OwnedReadHalf>,
-  _write: OwnedWriteHalf,
+  write: OwnedWriteHalf,
   channel: Channel,
   }
 
@@ -279,13 +361,43 @@ async fn scheme0(addr: SocketAddr, password: &str) -> Link
   Link
     {
     read,
-    _write: write,
+    write,
     channel,
     }
   }
 
 impl Link
   {
+  async fn send(&mut self, command: &str)
+    {
+    self.put(b'C', command).await;
+    }
+
+  async fn put(&mut self, code: u8, payload: &str)
+    {
+    let line = self.channel.encode(code, payload.as_bytes()).expect("encode");
+    self.write.write_all(&line).await.expect("write");
+    }
+
+  /// The next answer to a command; other records pass by.
+  async fn answer(&mut self) -> String
+    {
+    loop
+      {
+      let (code, payload) = self.frame().await;
+      if code == b'c'
+        {
+        return payload;
+        }
+      }
+    }
+
+  async fn ask(&mut self, command: &str) -> String
+    {
+    self.send(command).await;
+    self.answer().await
+    }
+
   /// The next decrypted frame as its code and text payload.
   async fn frame(&mut self) -> (u8, String)
     {

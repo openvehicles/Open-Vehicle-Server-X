@@ -382,7 +382,8 @@ async fn command_fifo_multiline_error_and_queue_cap()
     panic!("the last line did not finish the head");
     };
   assert_eq!(done.done.state, CommandState::Completed);
-  assert_eq!(done.done.output, "line\nlast");
+  // The number and the count stay with each value, as on the MP wire.
+  assert_eq!(done.done.output, "0,3,line\n2,3,last");
   assert_eq!(sent.ids.lock().expect("ids").len(), 2);
   let _ = second;
   assert!(matches!(lab.core.command_reply("DEMO", CommandReply
@@ -572,6 +573,38 @@ async fn limit_commands_per_minute_per_vehicle()
   tokio::time::advance(Duration::from_secs(60)).await;
   tokio::time::resume();
   assert!(matches!(lab.core.submit_command(request(CommandBody::Text("d".to_string()))).await.unwrap().0, SubmitResult::Queued(_)));
+  }
+
+/// SPEC §16: the running demo car has a limit for each address and one for
+/// all of them, no audit rows, and changes nothing for other vehicles.
+#[tokio::test]
+async fn limit_commands_of_the_demo_car()
+  {
+  let lab = lab(CoreLimits
+    {
+    commands_per_minute_per_vehicle: 2,
+    commands_per_minute_per_principal: 2,
+    demo_commands_per_minute: 7,
+    ..limits()
+    }).await;
+  account(&lab).await;
+  let commands = lab.core.commands();
+  let taken = |source: &str| (0..10).filter(|_| commands.demo_source("demo", source)).count();
+  assert_eq!((taken("10.0.0.1"), taken("10.0.0.2")), (4, 4), "one address does not use up another");
+  assert!((0..10).all(|_| commands.demo_source("OTHER", "10.0.0.1")));
+  let charged = |vehicle: &str, key: &str| (0..10).filter(|_| commands.charge(vehicle, key)).count();
+  assert_eq!(charged("DEMO", "vehicle:DEMO"), 7, "all app users together");
+  assert_eq!(charged("OTHER", "user:bob"), 2);
+  let refused = lab.core.submit_command(request(CommandBody::Text("stat".to_string()))).await.expect("submit");
+  assert!(matches!(refused.0, SubmitResult::RateLimited));
+  assert!(lab.store.list_audit("DEMO").await.expect("audit").is_empty());
+  lab.core.set_limits(CoreLimits
+    {
+    demo_commands_per_minute: 0,
+    ..lab.core.limits()
+    });
+  assert!((0..10).all(|_| lab.core.commands().demo_source("DEMO", "10.0.0.1")), "without a demo car");
+  assert_eq!(charged("DEMO", "vehicle:DEMO"), 2);
   }
 
 #[tokio::test]

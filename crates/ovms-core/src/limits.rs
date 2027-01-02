@@ -23,6 +23,9 @@ pub struct CoreLimits
   pub command_timeout: Duration,
   pub commands_per_minute_per_vehicle: u32,
   pub commands_per_minute_per_principal: u32,
+  /// SPEC §16: the commands a minute of the demo car, whose users are all one
+  /// principal. `0`: no demo car runs, and `DEMO` is a vehicle like any other.
+  pub demo_commands_per_minute: u32,
   /// SPEC §33.4: how long a `client_ref` of `vehicle.commands.create` is
   /// held for a safe retry, in minutes. `0` accepts the member and ignores
   /// it. Read live on each use, so a reload applies at once.
@@ -92,6 +95,7 @@ impl Default for CoreLimits
       command_timeout: Duration::from_secs(30),
       commands_per_minute_per_vehicle: 30,
       commands_per_minute_per_principal: 30,
+      demo_commands_per_minute: 0,
       command_ref_minutes: 10,
       // SPEC §33.4: the default of `[limits] command_refs_per_user`.
       command_refs_per_user: 512,

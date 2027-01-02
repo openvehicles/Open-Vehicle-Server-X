@@ -354,6 +354,7 @@ pub(crate) fn core_limits(config: &Config) -> ovms_core::CoreLimits
     command_refs_per_user: config.limits.command_refs_per_user,
     commands_per_minute_per_vehicle: u32::try_from(config.limits.commands_per_minute_per_vehicle).unwrap_or(u32::MAX),
     commands_per_minute_per_principal: u32::try_from(config.limits.commands_per_minute_per_principal).unwrap_or(u32::MAX),
+    demo_commands_per_minute: if config.democar.enabled { u32::try_from(config.democar.commands_per_minute).unwrap_or(u32::MAX).max(1) } else { 0 },
     vehicles_per_user: config.limits.vehicles_per_user,
     push_queue: usize::try_from(config.limits.push_queue).unwrap_or(10_000),
     notification_sends_per_minute_per_vehicle: u32::try_from(config.limits.notification_sends_per_minute_per_vehicle).unwrap_or(u32::MAX),

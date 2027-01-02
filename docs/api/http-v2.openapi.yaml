@@ -2461,7 +2461,7 @@ paths:
       tags: [history]
       summary: "History of selected metrics"
       description: |
-        Returns the recorded history of up to 8 metrics as one series of `[time, value]` per name (SPEC §33.6). The server records a short list of slow metrics (`history.sample_metrics`, default state of charge, state of health, estimated range, battery temperature, 12 V voltage and odometer) every `history.sample_minutes` (default 15), as `*-OVM-Metrics` history records, and writes a metric only when its value changed. A series therefore has a point where the value changed; the client draws steps and holds the last value to the right edge of the chart. The values carry no unit; the unit of a metric is in `docs/api/metrics.json`, the file a client copies at build time (SPEC §33.10). The first point is not carried forward from before `from`. A name that was never recorded, any name when `history.backend = "none"`, and a name with no point in the range give an empty series. There is no location history: a position metric is never recorded.
+        Returns the recorded history of up to 8 metrics as one series of `[time, value]` per name (SPEC §33.6). The server records a short list of slow metrics (`history.sample_metrics`, default state of charge, state of health, estimated range, battery temperature, 12 V voltage, reference voltage and current, and odometer) every `history.sample_minutes` (default 15), as `*-OVM-Metrics` history records, and writes a metric only when its value changed. A series therefore has a point where the value changed; the client draws steps and holds the last value to the right edge of the chart. The values carry no unit; the unit of a metric is in `docs/api/metrics.json`, the file a client copies at build time (SPEC §33.10). The first point is not carried forward from before `from`. A name that was never recorded, any name when `history.backend = "none"`, and a name with no point in the range give an empty series. There is no location history: a position metric is never recorded.
 
         `names` is 1 to 8 exact metric names in ONE comma-separated string. `from` is inclusive and `to` exclusive; `to` defaults to now and `from` to 7 days before `to`. `max_points` (2 to 5000, default 500) is the most points of one series. A longer series is thinned on the server: the range is cut into `max_points` ÷ 2 buckets, and each bucket keeps its smallest and largest numeric value (its first and last point when the values are not numbers), so peaks survive. Points are in ascending time order, `time` is RFC 3339 UTC, and `value` is a JSON number when the stored value is a finite number and a string otherwise. Rows created before the `created_at` of the current vehicle row are not read (SPEC §7.5, §31 L13). A read by a grantee writes a `view` entry with detail `history` in the owner's access log. Allowed for the vehicle's user, any admin and a grantee with `read`; also for any signed-in user when the vehicle is the demo car and `democar.public = true` (SPEC §16). Not subscribable.
 
@@ -6201,7 +6201,7 @@ paths:
       tags: [meta]
       summary: "Sitemap of the site"
       description: |
-        The sitemap (`Content-Type: application/xml`): in a `site` build the landing pages `/`, `/aboutus`, `/buy`, `/developers`, `/privacypolicy` and `/users` (a build without `site` lists none of them), and in a forum build `/forum`, every category and every visible thread (`lastmod` = `last_post_at`, W3C datetime in UTC; a hidden thread, a deleted thread and a ticket are never listed). With more than 50,000 URLs the document is a sitemap index that points to `/sitemap-{n}.xml` files of at most 50,000 URLs each. Absolute URLs use `[http] public_url`; without it the route is `404`. The server caches it for 5 minutes and answers `Cache-Control: public, max-age=300`.
+        The sitemap (`Content-Type: application/xml`): in a `site` build the landing pages `/`, `/aboutus`, `/buy`, `/certificates`, `/developers`, `/privacypolicy` and `/users` (a build without `site` lists none of them), and in a forum build `/forum`, every category and every visible thread (`lastmod` = `last_post_at`, W3C datetime in UTC; a hidden thread, a deleted thread and a ticket are never listed). With more than 50,000 URLs the document is a sitemap index that points to `/sitemap-{n}.xml` files of at most 50,000 URLs each. Absolute URLs use `[http] public_url`; without it the route is `404`. The server caches it for 5 minutes and answers `Cache-Control: public, max-age=300`.
 
         Route outside `/api/v2` (SPEC §26.14). It answers `GET` and `HEAD`, needs no credential and ignores `Authorization` and the session cookie. It is built in every build and is not callable over WebSocket.
       x-websocket: false
@@ -9259,7 +9259,7 @@ components:
           description: The module's result code, once it answered (`0` ok, `1` failed, `2` unsupported, `3` unimplemented).
         output:
           type: string
-          description: The module's output, once it answered.
+          description: The module's output, once it answered. Each line of the feature list (code 1) and the parameter list (code 3) is `<number>,<count>,<value>`; the value can be empty.
         created_at:
           type: string
           format: date-time

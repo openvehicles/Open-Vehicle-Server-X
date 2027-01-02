@@ -339,7 +339,7 @@ fn default_queue_records_per_vehicle() -> u64
 /// SPEC §33.6: the default slow metrics the sampler records.
 fn default_sample_metrics() -> Vec<String>
   {
-  ["v.b.soc", "v.b.soh", "v.b.range.est", "v.b.temp", "v.b.12v.voltage", "v.p.odometer"].into_iter().map(str::to_string).collect()
+  ["v.b.soc", "v.b.soh", "v.b.range.est", "v.b.temp", "v.b.12v.voltage", "v.b.12v.voltage.ref", "v.b.12v.current", "v.p.odometer"].into_iter().map(str::to_string).collect()
   }
 
 /// SPEC §33.6: sample every 15 minutes.
@@ -917,6 +917,14 @@ pub struct Democar
   pub enabled: bool,
   pub owner: String,
   pub public: bool,
+  /// SPEC §16: commands a minute of the demo car, from all its users.
+  #[serde(default = "default_demo_commands")]
+  pub commands_per_minute: u64,
+  }
+
+fn default_demo_commands() -> u64
+  {
+  300
   }
 
 /// SPEC §32, §12: the MCP endpoint. The section is optional and every key
@@ -1776,6 +1784,7 @@ impl Default for Democar
       enabled: false,
       owner: "demo".to_string(),
       public: false,
+      commands_per_minute: default_demo_commands(),
       }
     }
   }
@@ -3413,7 +3422,7 @@ fn push_remove_days_must_exceed_reminder_days()
     {
     let parsed = Config::parse_with("[history]\nsample_metrics = [\"v.b.soc\"]\n", false).expect("a listed metric loads");
     assert_eq!(parsed.history.sample_metrics, vec!["v.b.soc".to_string()]);
-    assert_eq!(Config::default().history.sample_metrics, vec!["v.b.soc".to_string(), "v.b.soh".to_string(), "v.b.range.est".to_string(), "v.b.temp".to_string(), "v.b.12v.voltage".to_string(), "v.p.odometer".to_string()]);
+    assert_eq!(Config::default().history.sample_metrics, vec!["v.b.soc".to_string(), "v.b.soh".to_string(), "v.b.range.est".to_string(), "v.b.temp".to_string(), "v.b.12v.voltage".to_string(), "v.b.12v.voltage.ref".to_string(), "v.b.12v.current".to_string(), "v.p.odometer".to_string()]);
     assert_eq!(Config::default().history.sample_minutes, 15);
     assert_eq!(Config::default().history.sample_days, 90);
     let refused = [

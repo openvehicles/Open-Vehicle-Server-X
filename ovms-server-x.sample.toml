@@ -182,8 +182,8 @@ expiry_batch_rows = 5000
 # Pause between two batches of the expiry sweep, in milliseconds. Hot-reloads. SPEC §7.5, decision D30.
 expiry_batch_pause_ms = 100
 
-# The metrics the sampler records as *-OVM-Metrics history. Default the six names below. At most 32 names. A position metric (v.p.latitude, v.p.longitude, v.p.altitude, v.p.direction, v.p.location, v.p.gps*, v.p.valet.*), a v2. name or an invalid name is a config error that names the metric. SPEC §33.6. Hot-reloads (SPEC §12).
-sample_metrics = ["v.b.soc", "v.b.soh", "v.b.range.est", "v.b.temp", "v.b.12v.voltage", "v.p.odometer"]
+# The metrics the sampler records as *-OVM-Metrics history. Default the eight names below. At most 32 names. A position metric (v.p.latitude, v.p.longitude, v.p.altitude, v.p.direction, v.p.location, v.p.gps*, v.p.valet.*), a v2. name or an invalid name is a config error that names the metric. SPEC §33.6. Hot-reloads (SPEC §12).
+sample_metrics = ["v.b.soc", "v.b.soh", "v.b.range.est", "v.b.temp", "v.b.12v.voltage", "v.b.12v.voltage.ref", "v.b.12v.current", "v.p.odometer"]
 
 # The sampling interval in minutes. 0 turns sampling off. Default 15. SPEC §33.6. Hot-reloads (SPEC §12).
 sample_minutes = 15
@@ -758,6 +758,9 @@ owner = "demo"
 
 # false: DEMO is not world-viewable. true: any signed-in user can view it, and cannot command it. SPEC §16.
 public = false
+
+# Commands per minute of the demo car from all its app users together. The apps of one address also share twice limits.commands_per_minute_per_principal. SPEC §16.
+commands_per_minute = 300
 
 [metrics]
 

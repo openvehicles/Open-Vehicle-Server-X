@@ -21,7 +21,6 @@ use ovms_democar::
   Ambient,
   Demo,
   Options,
-  Replies,
   };
 use ovms_store::
   {
@@ -35,18 +34,21 @@ use ovms_store::
 use tokio::sync::Mutex;
 
 use crate::config::Config;
-use crate::session::Directory;
 use ovms_core::Core;
 
+/// The password of a new DEMO vehicle (SPEC §16). Every OVMS app signs in to
+/// the demo car with it, so it is public on purpose. An existing vehicle
+/// keeps its password.
+const DEMO_PASSWORD: &str = "DEMO";
+
 /// Wiring the demo car needs to reach the running server: config, kernel,
-/// auth, core store, the session directory for replies, and its own run slot.
+/// auth, core store, and its own run slot.
 pub(crate) struct Hooks
   {
   pub config: Arc<ArcSwap<Config>>,
   pub kernel: Core,
   pub auth: Auth,
   pub core: CoreStore,
-  pub sessions: Directory,
   pub demo: Arc<Mutex<Option<Demo>>>,
   }
 
@@ -86,18 +88,11 @@ pub(crate) async fn apply(hooks: Hooks)
     Some(temp) => Ambient::Fixed(temp),
     None => Ambient::Observatory,
     };
-  let sessions = hooks.sessions.clone();
-  let replies = Replies::new(Arc::new(move |id, line|
-    {
-    sessions.send_reply(id, line);
-    }));
   match start(Options
     {
     kernel: hooks.kernel.clone(),
     vehicle: DEMO_VEHICLE.to_string(),
-    seed: None,
     ambient,
-    replies,
     })
     {
     Some(demo) =>
@@ -196,8 +191,7 @@ async fn ensure(hooks: &Hooks, config: &Config) -> Result<(), String>
       }
     None =>
       {
-      let secret = Auth::generate_vehicle_password();
-      let (nonce, ciphertext) = hooks.auth.seal_vehicle_password(DEMO_VEHICLE, secret.expose()).map_err(|err| format!("vehicle password: {err}"))?;
+      let (nonce, ciphertext) = hooks.auth.seal_vehicle_password(DEMO_VEHICLE, DEMO_PASSWORD).map_err(|err| format!("vehicle password: {err}"))?;
       hooks.kernel.registry().create_vehicle(&NewVehicle
         {
         vehicle_id: DEMO_VEHICLE.to_string(),

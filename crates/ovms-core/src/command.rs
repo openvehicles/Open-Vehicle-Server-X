@@ -691,17 +691,18 @@ impl CommandRouter
       return ReplyFate::Dropped;
       }
     let head_id = head.id;
+    let text = numbered(&reply);
     if hold_head(&reply)
       {
       let head = lane.head.as_mut().expect("head");
-      push_output(&mut head.output, &reply.output);
+      push_output(&mut head.output, &text);
       return ReplyFate::Held
         {
         id: head_id,
         };
       }
     let mut pending = lane.head.take().expect("head");
-    push_output(&mut pending.output, &reply.output);
+    push_output(&mut pending.output, &text);
     let finished = finish(pending, &reply);
     let deliver = next_delivery(lane);
     drop(lanes);
@@ -811,6 +812,12 @@ impl CommandRouter
   /// Write one audit row. The caller does the caching and the waiter release.
   pub async fn record(&self, audit: &NewAudit) -> Result<(), CoreError>
     {
+    // SPEC §16: anybody can send commands to the demo car, all day long, and a
+    // row is kept for 90 days. They are in the log, and not in the audit.
+    if self.limits.load().demo_commands_per_minute > 0 && is_demo(&audit.vehicle_id)
+      {
+      return Ok(());
+      }
     self.store.append_audit(audit).await?;
     Ok(())
     }
@@ -871,9 +878,36 @@ impl CommandRouter
     let clock = rates.clock;
     let vehicle_rate = rates.vehicle_rate;
     let principal_rate = rates.principal_rate;
+    // SPEC §16: every app user of the demo car is the principal `vehicle:DEMO`.
+    // One bucket for all of them would let one user lock out the others, so
+    // each address has a charge of its own (`demo_source`).
+    // The rate is part of the key: a reload of it starts a new bucket.
+    if limits.demo_commands_per_minute > 0 && is_demo(vehicle_id)
+      {
+      let rate = limits.demo_commands_per_minute;
+      let shared = rate_key.eq_ignore_ascii_case("vehicle:DEMO");
+      return allow(&mut rates.vehicles, &format!("DEMO/{rate}"), rate, clock)
+        && (shared || allow(&mut rates.principals, rate_key, principal_rate, clock));
+      }
     let vehicle_ok = allow(&mut rates.vehicles, vehicle_id, vehicle_rate, clock);
     let principal_ok = allow(&mut rates.principals, rate_key, principal_rate, clock);
     vehicle_ok && principal_ok
+    }
+
+  /// SPEC §16: the apps of one address on the running demo car take twice
+  /// the principal's charge, because phones and tablets of one home share
+  /// it. `true` for every other vehicle.
+  pub fn demo_source(&self, vehicle_id: &str, source: &str) -> bool
+    {
+    let limits = self.limits.load();
+    if limits.demo_commands_per_minute == 0 || !is_demo(vehicle_id)
+      {
+      return true;
+      }
+    let rate = limits.commands_per_minute_per_principal.saturating_mul(2);
+    let mut rates = self.rates.lock();
+    let clock = rates.clock;
+    allow(&mut rates.principals, &format!("demo/{rate}/{source}"), rate, clock)
     }
 
   /// The submit-side charge: both limits, on one call.
@@ -1600,6 +1634,25 @@ fn hold_head(reply: &CommandReply) -> bool
     return false;
     };
   now < max.saturating_sub(1)
+  }
+
+/// The text that one reply line adds to the output. A line of the feature and
+/// parameter lists (codes 1 and 3) keeps its number and count, as on the MP
+/// wire: `<number>,<count>,<value>`. Without them an empty value would vanish
+/// and every later value would seem to belong to another number (SPEC §7.4).
+fn numbered(reply: &CommandReply) -> String
+  {
+  match reply.line
+    {
+    Some((now, max)) if matches!(reply.code, 1 | 3) && reply.result == 0 => format!("{now},{max},{}", reply.output),
+    _ => reply.output.clone(),
+    }
+  }
+
+/// Whether the vehicle id is the demo car's.
+fn is_demo(vehicle_id: &str) -> bool
+  {
+  vehicle_id.eq_ignore_ascii_case(crate::DEMO_VEHICLE)
   }
 
 /// Append one module line to the pending output, newline-separated.

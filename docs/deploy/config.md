@@ -11,7 +11,7 @@ The file you start from is `ovms-server-x.sample.toml` in the tarball. It lists 
 
 ## Features of the build
 
-The server has three Cargo features, all off by default: `site` (the home page `/` and the landing pages `/aboutus`, `/users`, `/developers`, `/buy` and `/privacypolicy`), `forum` and `support`. A feature that is built is on; there is no config key that switches it. The openvehicles.com build is `cargo build --release --locked --features ovms-server-x/site,ovms-server-x/forum,ovms-server-x/support`, or `FEATURES=site,forum,support tools/package.sh`. A build without `site` has no landing pages: `/`, `/home` and unknown paths go to `/forum` (a build with `forum`) or to My OVMS, and `/sitemap.xml` lists no landing page. `ovms-server-x --version` and `GET /api/v2` (`features`) show what was built (SPEC sections 15.1, 18 and 26.1).
+The server has three Cargo features, all off by default: `site` (the home page `/` and the landing pages `/aboutus`, `/users`, `/developers`, `/buy`, `/certificates` and `/privacypolicy`), `forum` and `support`. A feature that is built is on; there is no config key that switches it. The openvehicles.com build is `cargo build --release --locked --features ovms-server-x/site,ovms-server-x/forum,ovms-server-x/support`, or `FEATURES=site,forum,support tools/package.sh`. A build without `site` has no landing pages: `/`, `/home` and unknown paths go to `/forum` (a build with `forum`) or to My OVMS, and `/sitemap.xml` lists no landing page. `ovms-server-x --version` and `GET /api/v2` (`features`) show what was built (SPEC sections 15.1, 18 and 26.1).
 
 ## Reload or restart
 
@@ -161,6 +161,7 @@ All of `[log]` reloads.
 | `enabled` | `false` (the sample says `true`) | `true` runs the fake car `DEMO`. |
 | `owner` | `demo` | The user that owns `DEMO`. It is made with login off. Pick a name nobody uses. |
 | `public` | `false` | `true` lets every signed-in user see `DEMO`. They cannot command it. |
+| `commands_per_minute` | `300` | Commands a minute that `DEMO` takes from all app users together, at least 1. |
 
 Reloads.
 

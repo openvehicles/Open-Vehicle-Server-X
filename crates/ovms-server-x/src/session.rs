@@ -1139,10 +1139,16 @@ where
     tracing::warn!(target: "v2", "disabled");
     return None;
     }
-  if role == Role::Module && shared.config.load().democar.enabled && cached.vehicle_id.eq_ignore_ascii_case(ovms_core::DEMO_VEHICLE)
+  // The password of the demo car is public (SPEC §16), so no module may be
+  // it, also while the demo car is switched off.
+  if role == Role::Module && cached.vehicle_id.eq_ignore_ascii_case(ovms_core::DEMO_VEHICLE)
     {
-    tracing::warn!(target: "v2", "module login refused: the demo car owns DEMO");
-    return None;
+    let config = shared.config.load();
+    if config.democar.enabled || cached.owner_username.eq_ignore_ascii_case(config.democar.owner.trim())
+      {
+      tracing::warn!(target: "v2", "module login refused: the demo car owns DEMO");
+      return None;
+      }
     }
   let secret = match shared.auth.vehicle_secret(&cached.vehicle_id).await
     {
@@ -2276,7 +2282,13 @@ where
       text,
       } =>
       {
-      if let Some(name) = notify_type(kind)
+      // SPEC §16: anybody can sign in as DEMO, so its apps send no
+      // notifications: the text would go to every phone that registered.
+      if live.vehicle.eq_ignore_ascii_case(ovms_core::DEMO_VEHICLE)
+        {
+        tracing::debug!(target: "v2", "notification from an app of the demo car dropped");
+        }
+      else if let Some(name) = notify_type(kind)
         && let Some(kind) = kind_of(name)
         {
         let _ = shared.kernel.notify(&live.vehicle, kind, "", &text, unix_ms(), Source::Mp);
@@ -2381,6 +2393,10 @@ async fn command_from_client<IO>(shared: &Shared, pipe: &mut Pipe<IO>, live: &mu
 where
   IO: AsyncRead + AsyncWrite + Unpin,
   {
+  if !shared.kernel.commands().demo_source(&live.vehicle, &crate::limits::address_prefix(peer.ip()).to_string())
+    {
+    return emit(shared, pipe, live, peer, b'c', &format!("{code},1,Too many commands. Wait a minute.")).await;
+    }
   log_command(&CommandBody::Code
     {
     code,
@@ -2466,19 +2482,29 @@ where
                 && !forwarded
                 && let Some(down) = &down
                 {
-                let payload = if done.state == CommandState::Expired
+                // The output of a list (codes 1 and 3) has one line for each
+                // `c` line, with its number and count.
+                let list = matches!(code, 1 | 3) && done.output.starts_with("0,");
+                let payloads = if done.state == CommandState::Expired
                   {
-                  format!("{code},1,expired")
+                  vec![format!("{code},1,expired")]
+                  }
+                else if list
+                  {
+                  done.output.lines().map(|line| format!("{code},0,{line}")).collect()
                   }
                 else
                   {
-                  mp_result_line(code, done.result.unwrap_or(1), &done.output)
+                  vec![mp_result_line(code, done.result.unwrap_or(1), &done.output)]
                   };
-                let _ = down.send(Down::Out
+                for payload in payloads
                   {
-                  code: b'c',
-                  payload,
-                  }).await;
+                  let _ = down.send(Down::Out
+                    {
+                    code: b'c',
+                    payload,
+                    }).await;
+                  }
                 }
               break;
               }
@@ -2492,6 +2518,10 @@ where
       {
       let payload = mp_result_line(code, done.result.unwrap_or(1), &done.output);
       emit(shared, pipe, live, peer, b'c', &payload).await
+      }
+    SubmitResult::RateLimited if live.vehicle.eq_ignore_ascii_case(ovms_core::DEMO_VEHICLE) =>
+      {
+      emit(shared, pipe, live, peer, b'c', &format!("{code},1,The demo car is very busy. Wait a minute.")).await
       }
     SubmitResult::Offline | SubmitResult::QueueFull | SubmitResult::Rejected | SubmitResult::RateLimited =>
       {
