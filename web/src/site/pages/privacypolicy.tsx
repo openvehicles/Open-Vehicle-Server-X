@@ -34,7 +34,7 @@ const SHARED: [string, string][] =
   ["OpenStreetMap", "supplies the map on this site. Your browser asks it for the area around your vehicle."],
   ["GitHub", "hosts our vehicle pictures. Your browser or app asks it for the picture of your car model."],
   ["Gravatar", "supplies forum pictures. Our server asks for them with a code made from the email address; your browser does not contact Gravatar."],
-  ["Map and charging services, and Sentry", "are used by the OVMS mobile apps, for maps, charging points near the area shown, and crash reports."],
+  ["Map and charging services, and Sentry", "are used by the OVMS mobile apps. Apple or Google supplies the map and the address of your vehicle. Open Charge Map, and OpenStreetMap if you choose it, supply charging points near the area shown, which can be where you are. Sentry receives crash reports."],
   ["Akamai", "runs the data centre in Japan where our server is. Backups are also kept in Hong Kong."],
   ];
 
@@ -53,7 +53,7 @@ export function PrivacyPolicy()
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-12 sm:py-16">
       <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Privacy Policy</h1>
-      <p className="mt-3 text-sm text-muted-foreground">Last changed on 1 January 2027</p>
+      <p className="mt-3 text-sm text-muted-foreground">Last changed on 2 January 2027</p>
       <p className="mt-6 leading-relaxed text-muted-foreground">Open Vehicles is a community project. This policy covers the website www.openvehicles.com, the server api.openvehicles.com, and the OVMS mobile apps and vehicle modules produced by Open Vehicles Limited when they use that server. Open Vehicles Limited runs them and is responsible for your data. If your module uses somebody else's server, ask the person who runs it.</p>
 
       <Section title="In short">
@@ -73,6 +73,7 @@ export function PrivacyPolicy()
           <li><strong>What you write:</strong> forum posts, support requests and attached files. Forum posts are public, with your username. Support requests are seen only by you and our team. The developers' mailing list is separate, and its archive is public.</li>
           <li><strong>Technical records:</strong> network addresses, times, and the browser or app used.</li>
         </ul>
+        <p><strong>Kept on your phone only:</strong> OVMS-X can show how far away your vehicle is, if you switch that on. The phone works out the distance itself. We do not receive or store the position of your phone. Pictures of your vehicle that you choose in OVMS-X also stay on the phone.</p>
         <p>We use this to provide the service you asked for, to keep it secure, and to find faults. Without the vehicle data there is nothing to show, so please do not connect a module if you do not want us to hold it.</p>
       </Section>
 
@@ -95,6 +96,7 @@ export function PrivacyPolicy()
         <ul>
           {SHARED.map(([who, what]) => <li key={who}><strong>{who}</strong> {what}</li>)}
         </ul>
+        <p>In OVMS-X on Android you can let other apps on your phone read the state of your vehicle, such as its battery level and whether it is locked. This is off until you switch it on, and it leaves out the position and the VIN. Widgets and shortcuts that you add show the state of your vehicle outside the app, and some of them on a locked phone.</p>
         <p>These services are in several countries, so your data may leave your own. We hand over data to an authority only when the law requires it.</p>
       </Section>
 
@@ -113,7 +115,7 @@ export function PrivacyPolicy()
       </Section>
 
       <Section title="Security, children and changes">
-        <p>Use an encrypted connection (TLS) in your module and app where they offer it. Older modules and apps can connect without one, and then others on the network could read the data. No system is perfectly secure; if a breach puts you at risk, we will tell you.</p>
+        <p>We recommend, and by default use, TLS to protect communications. Without TLS, the OVMS protocol still encrypts its messages, but with an older and weaker method. No system is perfectly secure; if a breach puts you at risk, we will tell you.</p>
         <p>The service is not meant for children, and we do not knowingly store data about them.</p>
         <p>When this policy changes, the new text and its date appear on this page.</p>
       </Section>
