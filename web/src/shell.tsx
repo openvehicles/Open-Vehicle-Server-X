@@ -29,7 +29,7 @@ import { linkBanner } from "./rpc";
 import { href, isPublicPlace, navClick, parsePath, type AccountTab, type Place } from "./router";
 import { CleanFrame } from "./site/clean-frame";
 import { SiteFrame } from "./site/frame";
-import { SITE_TITLES, SitePageView } from "./site/pages";
+import { SitePageView, siteTitle } from "./site/pages";
 import { Forum } from "./site/forum";
 import { Support } from "./site/support";
 import { confirmPasswordReset, featureFallback, hasForum, hasSite, registerAccount, requestPasswordReset, useSession, verifyEmail, verifyPushTarget } from "./session";
@@ -325,7 +325,7 @@ export function Shell()
     {
     const at = session.place;
     document.title = at.name === "site"
-      ? (at.page === "home" ? "Open Vehicles" : `${SITE_TITLES[at.page]} · Open Vehicles`)
+      ? (at.page === "home" ? "Open Vehicles" : `${siteTitle(at)} · Open Vehicles`)
       : at.name === "forum" ? "Forums · Open Vehicles" : at.name === "support" ? "Support · Open Vehicles" : isPublicPlace(at.name) ? "Sign in · Open Vehicles" : "My OVMS · Open Vehicles";
     }, [session.place]);
   if (!session.ready)
@@ -345,7 +345,7 @@ export function Shell()
       }
     if (at.name === "site")
       {
-      return frame(<SitePane><SitePageView page={at.page} /></SitePane>);
+      return frame(<SitePane><SitePageView at={at} /></SitePane>);
       }
     if (at.name === "forum")
       {

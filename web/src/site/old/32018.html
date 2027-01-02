@@ -1,0 +1,21 @@
+<p>Firmware 3.2.018 has been released to all users. This should be the last 3.2.x version update as we finalilse the 3.3.x release.</p>
+
+<blockquote>
+<p>2021-11-22 MWJ  3.2.018  OTA release<br>
+- Vehicle: added optional automatic trip report generation<br>
+    Details: <a href="https://docs.openvehicles.com/en/latest/userguide/notifications.html">https://docs.openvehicles.com/en/latest/userguide/notifications.html</a><br>
+  New configs:<br>
+    [notify]  report.trip.enable        -- Send trip report on vehicle off (bool, default no)<br>
+    [notify]  report.trip.minlength     -- … minimum trip length in km, default 0.2 km<br>
+  New command:<br>
+    stat trip                           -- Output statistics for current/finished trip<br>
+- VW e-Up: added acceleration support; OBD by reading from ECU,<br>
+    T26 deriving from speed changes<br>
+- Fiat 500e: enhancements courtesy of Gunther Huck<br>
+- OTA: Add support for v3.3 hardware (ESP32 rev3)</p>
+</blockquote>
+
+<p>For full changelog, see:<br>
+<a href="https://github.com/openvehicles/Open-Vehicle-Monitoring-System-3/blob/master/vehicle/OVMS.V3/changes.txt">https://github.com/openvehicles/Open-Vehicle-Monitoring-System-3/blob/master/vehicle/OVMS.V3/changes.txt</a></p>
+
+<p>Thanks to all the open source developers who contributed to this.</p>

@@ -1,0 +1,36 @@
+<h2>SUMMARY</h2>
+<p>The Tesla Roadster instrumentation CAN bus (running at 1MHz) supports a CAN bus message to lock/unlock the car as well as enable/disable valet mode and change the PIN. Authentication on this message is via simple user PIN code which is typically 4 digits (but can be up to 8 digits).</p>
+<p>This PIN code is usually entered on the VDS by the user, and then transmitted in plain text on the instrumentation CAN bus to the VMS.</p>
+<h2>TECHNICAL DETAILS</h2>
+<p>The CAN bus message used to lock/unlock the car, and enable/disable valet mode is:</p>
+<pre>ID: 0x102
+B1: 0x0B
+B2: 0x00 = Activate Valet mode
+    0x01 = Deactivate Valet mode
+    0x02 = Lock car
+    0x03 = unlock car
+B3: 0x00
+B4: 0x00
+B5: PIN LSB
+B6: PIN
+B7: PIN (total 28 bits for PIN)
+B8: PIN MSB
+    4 bits = number of PIN characters (1-8)
+    4 LSB bits = PIN MSB</pre>
+<p>Note: Example PIN 1234 unlock is 0x0B, 0x03, 0x00, 0x00, 0xD2, 0X04, 0x00, 0x40<br>Note: Unlock/lock does not affect the immobilizer+alarm (fitted on vehicles outside North America)</p>
+<p>PIN code change is also available.</p>
+<p>Using a simple CAN bus tap, the 1MHz instrumentation CAN bus messages can be read. When the user enters the PIN code (for example to enable/disable valet mode), it is transmitted in plain text using the above message.</p>
+<h2>IMPACT</h2>
+<p>The instrumentation CAN bus is available at various points in the car, with the simplest being the engineering diagnostic connector in the passenger footwell of the vehicle.</p>
+<p>The PIN code permits the following functions:</p>
+<ol><li>Enable valet mode</li><li>Disable valet mode</li><li>Lock the vehicle</li><li>Unlock the vehicle</li><li>Cancel the alarm (via unlocking the vehicle) in North American vehicles</li><li>Change the PIN code</li>
+</ol>
+<p>On vehicles outside North America, a separate alarm system and immobiliser is used. That system is not affected by this PIN code, so functions 4 through 5 will have limited impact on these vehicles.</p>
+<p>There is a separate physical key used to start the vehicle, and unlock the steering wheel, that is not affected by this vulnerability.</p>
+<p>Once the PIN code has been discovered, the greatest concerns are:</p>
+<ul><li>Cancelling a sounding alarm on North American vehicles</li><li>Providing access to the trunk and glove compartment of a locked vehicle</li><li>Malicious prank to enable valet mode</li><li>Malicious prank to change the PIN code (possibly after enabling valet mode)</li>
+</ul>
+<p>The most likely exploit would come at a valet parking station where a vehicle key could be easily copied and with access to the vehicle, a CAN bus logger installed in the passenger footwell. When the user returns to retrieve their vehicle, they disable the valet mode (via entry of PIN code on the VDS screen). At this point, the valet has a copy of the physical key as well as the PIN code to arm/disarm the vehicle alarm on North American vehicles.</p>
+<h2>MITIGATION</h2>
+<p>There is no known mitigation for this issue (other than physical protection of access to the vehicle CAN bus).</p>
+<p>Reported: 3 May 2017<br>Classification: Sensitive Data Exposure &gt; Critically Sensitive Data &gt; Password Disclosure<br>Vendor Response: Declined to address, and no fix for more than 1 year, so public release<br>Public Release: 3 Dec 2018</p>

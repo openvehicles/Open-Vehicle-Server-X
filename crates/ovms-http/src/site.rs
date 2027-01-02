@@ -90,7 +90,7 @@ fn sitemap_source() -> Option<&'static SitemapSource>
 /// Compiled only with `site`; without it the sitemap lists no landing
 /// page and the paths stay unknown UI paths.
 #[cfg(feature = "site")]
-const LANDING: [&str; 6] = ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"];
+const LANDING: [&str; 7] = ["/", "/aboutus", "/buy", "/certificates", "/developers", "/privacypolicy", "/users"];
 
 /// A landing page's fixed English title and description (SPEC section
 /// 26.14). The texts are the headings of `web/src/site/pages/*.tsx`.
@@ -122,6 +122,11 @@ pub(crate) const LANDINGS: &[(&str, Landing)] =
     title: "Buy OVMS",
     description: "Where to buy OVMS vehicle modules?",
     }),
+  ("/certificates", Landing
+    {
+    title: "Certificates",
+    description: "CE Declaration of Conformity, RoHS report and FCC grant of the OVMS module.",
+    }),
   ("/developers", Landing
     {
     title: "For Developers and Technicians",
@@ -139,6 +144,25 @@ pub(crate) const LANDINGS: &[(&str, Landing)] =
     }),
   ];
 
+/// The articles of the old site at their old addresses (SPEC section 15.1):
+/// `web/src/site/old/pages.ts` has the same list. They get a title like a
+/// landing page, and are not in the sitemap.
+#[cfg(feature = "site")]
+const OLD_PAGES: &[(&str, &str)] =
+  &[
+  ("/310gettingstarted", "Getting Started with OVMS v3.1"),
+  ("/32016", "Firmware v3.2.016 released"),
+  ("/32016_eap", "Firmware v3.2.016 released to Early Access Program"),
+  ("/32017", "Firmware v3.2.017 released"),
+  ("/32018", "Firmware v3.2.018 released"),
+  ("/android322", "Android App v3.2.2 released to Google Play"),
+  ("/helpmev2", "Support FAQ"),
+  ("/ovmsv3-preannouncement", "OVMS v3 Pre-Launch Announcement"),
+  ("/tmcswitch", "OVMS TMC server change of address"),
+  ("/vuln-tr-20181203a", "Vulnerability Announcement: Tesla Roadster vulnerable to sniffing of security PIN code via CAN bus"),
+  ("/vuln-tr-20181203b", "Vulnerability Announcement: Tesla Roadster vulnerable to brute-force unlock via CAN bus"),
+  ];
+
 /// The head of a landing page (SPEC section 26.14): its `<title>` and the
 /// description meta, HTML-escaped, or `None` when the path is not a
 /// landing page. The discussion SSR and the site-only landing server both
@@ -146,6 +170,10 @@ pub(crate) const LANDINGS: &[(&str, Landing)] =
 #[cfg(feature = "site")]
 pub fn landing_head(path: &str) -> Option<String>
   {
+  if let Some((_, title)) = OLD_PAGES.iter().find(|(route, _)| *route == path)
+    {
+    return Some(format!("<title>{}</title>", escape(title)));
+    }
   let (_, landing) = LANDINGS.iter().find(|(route, _)| *route == path)?;
   Some(format!("<title>{}</title><meta name=\"description\" content=\"{}\">", escape(landing.title), escape(landing.description)))
   }

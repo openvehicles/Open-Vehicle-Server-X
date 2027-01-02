@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { appUrl, uiPathOf } from "./lib/base";
+import { isOldSlug, type OldSlug } from "./site/old/pages";
 
 export type Tab = "status" | "metrics" | "shell" | "summaries" | "history" | "apps" | "notifications" | "access" | "settings";
 
@@ -20,7 +21,7 @@ export type AccountTab = "profile" | "security" | "sessions" | "keys";
 // The site pages around My OVMS: the landing pages carried over from the
 // old Drupal site, the forum and support. Everyone sees them, signed in or
 // not; support needs a sign-in (the page itself says so).
-export type SitePage = "home" | "aboutus" | "buy" | "users" | "developers" | "privacypolicy";
+export type SitePage = "home" | "aboutus" | "buy" | "users" | "developers" | "privacypolicy" | "certificates";
 
 const SITE_PATHS: Record<SitePage, string> =
   {
@@ -30,6 +31,7 @@ const SITE_PATHS: Record<SitePage, string> =
   users: "/users",
   developers: "/developers",
   privacypolicy: "/privacypolicy",
+  certificates: "/certificates",
   };
 
 // The forum's pages (SPEC 26.3, 26.12): everyone reads; posting needs a
@@ -77,6 +79,8 @@ export type SupportView =
 
 export type Place =
   | { name: "site"; page: SitePage }
+  // An article of the old site at its old address (SPEC 15.1).
+  | { name: "site"; page: "old"; slug: OldSlug }
   | { name: "forum"; at: ForumView }
   | { name: "support"; at: SupportView }
   | { name: "sign-in" }
@@ -267,6 +271,11 @@ export function parsePath(path: string): Place
   if (site && parts.length === 1)
     {
     return { name: "site", page: site };
+    }
+  const old = parts[0];
+  if (old !== undefined && parts.length === 1 && isOldSlug(old))
+    {
+    return { name: "site", page: "old", slug: old };
     }
   return { name: "site", page: "home" };
   }
@@ -580,7 +589,7 @@ function placePath(place: Place): string
   {
   if (place.name === "site")
     {
-    return SITE_PATHS[place.page];
+    return place.page === "old" ? `/${place.slug}` : SITE_PATHS[place.page];
     }
   if (place.name === "forum")
     {

@@ -94,13 +94,13 @@ fn set_test_urls(public_url: &str, urls: Vec<SitemapUrl>)
   all.push((public_url.to_string(), urls));
   }
 
-/// The landing URLs the build itself adds to every sitemap: six with
+/// The landing URLs the build itself adds to every sitemap: seven with
 /// `site`, none without it.
 fn landing_url_count() -> usize
   {
   if cfg!(feature = "site")
     {
-    6
+    7
     }
   else
     {
@@ -254,7 +254,7 @@ async fn sitemap_lists_landing_pages_default_build()
   assert_eq!(cache_control, "public, max-age=300", "{cache_control}");
   assert!(body.starts_with("<?xml"), "{body}");
   assert!(body.contains("<urlset"), "{body}");
-  for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
+  for path in ["/", "/aboutus", "/buy", "/certificates", "/developers", "/privacypolicy", "/users"]
     {
     assert!(body.contains(&format!("<loc>http://site-landing.test{path}</loc>")), "{path}: {body}");
     }
@@ -280,7 +280,7 @@ async fn sitemap_has_no_landing_urls_without_site()
   assert_eq!(content_type, "application/xml", "{content_type}");
   assert!(body.starts_with("<?xml"), "{body}");
   assert!(body.contains("<urlset"), "{body}");
-  for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
+  for path in ["/", "/aboutus", "/buy", "/certificates", "/developers", "/privacypolicy", "/users"]
     {
     assert!(!body.contains(&format!("<loc>http://site-nolanding.test{path}</loc>")), "{path}: {body}");
     }
@@ -301,6 +301,10 @@ async fn aboutus_gets_the_landing_head_with_site()
   assert!(body.contains("<title>About Us</title>"), "{body}");
   assert!(body.contains("name=\"description\""), "{body}");
   assert_eq!(body.matches("<title>").count(), 1, "the landing title replaces the index's own: {body}");
+  // An article of the old site keeps its address and title.
+  let (status, _, _, body) = request(&lab, "GET", "/32018").await;
+  assert_eq!(status, 200, "{body}");
+  assert!(body.contains("<title>Firmware v3.2.018 released</title>"), "{body}");
   }
 
 /// Round x8 (SPEC §15, §26.14): with a sub-path `ui_path` the landing
@@ -336,7 +340,7 @@ async fn landing_pages_serve_under_subpath_ui_path()
   // The sitemap's landing entries follow the same prefix.
   let (status, _, _, body) = request(&lab, "GET", "/sitemap.xml").await;
   assert_eq!(status, 200, "{body}");
-  for path in ["/app/", "/app/aboutus", "/app/buy", "/app/developers", "/app/privacypolicy", "/app/users"]
+  for path in ["/app/", "/app/aboutus", "/app/buy", "/app/certificates", "/app/developers", "/app/privacypolicy", "/app/users"]
     {
     assert!(body.contains(&format!("<loc>http://site-subpath.test{path}</loc>")), "{path}: {body}");
     }

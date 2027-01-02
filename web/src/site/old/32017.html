@@ -1,0 +1,118 @@
+<p>Firmware 3.2.017 has been released to all users. This is a massive update with a large number of new features including:</p>
+
+<blockquote>
+<p>- Added VEHICLE_POLL_TYPE_ROUTINECONTROL to UDS (ISO 14229) service identifiers list<br>
+- MG ZS EV: <br>
+  - Moved to 2 car variants architecture: MG EV A (✔ Zombie mode | ❌ GWM authentication | ❌ Poll BCM) and MG EV B (❌ Zombie mode | ✔ GWM authentication | ✔ Poll BCM)<br>
+  - New commands:<br>
+      drl [on | off]            Turn on/off daytime running lights<br>
+      drlauth [on | off]        (Only for MG EV A) Do BCM authentication then turn on/off daytime running lights<br>
+      auth [all | gwm | bcm]    Authenticate with specified ECU<br>
+  - New metrics:<br>
+      v.e.headlights<br>
+      v.e.cooling<br>
+      xmg.v.bat.voltage.vcu<br>
+      xmg.v.bat.coolant.temp<br>
+      xmg.v.bat.resistance<br>
+      xmg.v.bms.cell.voltage.max<br>
+      xmg.v.bms.cell.voltage.min<br>
+      xmg.v.bms.mainrelay.b<br>
+      xmg.v.bms.mainrelay.g<br>
+      xmg.v.bms.mainrelay.p<br>
+      xmg.v.bms.time<br>
+      xmg.v.bat.error<br>
+      xmg.v.radiator.fan<br>
+      xmg.v.dcdc.load<br>
+      xmg.v.vcu.dcdc.mode<br>
+      xmg.v.vcu.dcdc.input.current<br>
+      xmg.v.vcu.dcdc.input.voltage<br>
+      xmg.v.vcu.dcdc.output.current<br>
+      xmg.v.vcu.dcdc.output.voltage<br>
+      xmg.v.vcu.dcdc.temp<br>
+      xmg.v.m.coolant.temp<br>
+      xmg.v.m.torque<br>
+      xmg.v.ignition.state<br>
+  - Modified metrics calculation:<br>
+      v.e.charging12v<br>
+      v.e.on<br>
+      v.m.rpm<br>
+      v.m.temp<br>
+      v.b.temp<br>
+  - Decreased poll intervals for some PIDs for better performance<br>
+  - Fixed issue where Features page shows unchecked check box but value is actually true<br>
+  - Added notifications when reaching SOC &amp; Range Limit.<br>
+  - Display charge time to reach Full/SOC/Range limit.<br>
+  - Display CCS Charging on App.<br>
+  - Add new features page to select car's BMS firmware release to adjust SOC display.<br>
+- Zoe: add Kangoo to Renault Zoe vehicle module.<br>
+- New vehicle: Maxus eDeliver 3 via OBD-II Port (MED3)<br>
+  <a href="https://docs.openvehicles.com/en/latest/components/vehicle_maxus_edeliver3/docs/index.html">https://docs.openvehicles.com/en/latest/components/vehicle_maxus_edeliver3/docs/index.html</a><br>
+- Maxus eDeliver3: cell volts and temps added to metrics and polling update.<br>
+- Maxus eDeliver3: Web interface page added for charging and cell metrics<br>
+- Vehicle: emit standard events on changing v.c.timermode<br>
+  New events:<br>
+    vehicle.charge.timermode.off   -- Vehicle charge timer mode has been switched off<br>
+    vehicle.charge.timermode.on    -- Vehicle charge timer mode has been switched on<br>
+- VW e-Up/OBD: detect charge timer mode<br>
+  New metrics:<br>
+    xvu.c.limit.soc.max            -- Charge schedule maximum SOC [%]<br>
+    xvu.c.limit.soc.min            -- Charge schedule minimum SOC [%]<br>
+    xvu.c.timermode.def            -- Charge timer defined &amp; default [bool]<br>
+- VW e-Up/OBD: optional BMS auto statistics reset between driving &amp; charging<br>
+  New config:<br>
+    [xvu] bms.autoreset            -- yes = enable statistics reset, default no<br>
+- VW e-Up/OBD: add MFD range estimation as SOH source, add config option for SOH source<br>
+  New metrics:<br>
+    xvu.b.soh.charge               -- SOH based on charge energy sum [%]<br>
+    xvu.b.soh.range                -- SOH based on MFD range estimation [%]<br>
+  New configs:<br>
+    [xvu] bat.soh.source           -- 'charge' (default) or 'range' [string]<br>
+- VW e-Up/OBD: charge time prediction while not charging &amp; full charge with limit<br>
+  New configs:<br>
+    [xvu] ctp.maxpower             -- in kW, 0 = unlimited except by car, used when not charging<br>
+    [xvu] ctp.soclimit             -- in %, used as informative limit w/o OBD connection<br>
+- VW e-Up/OBD: charge start notification delay configuration to accomodate current ramp-up<br>
+  New configs:<br>
+    [xvu] notify.charge.start.delay       -- in seconds, default 24<br>
+- VW e-Up/OBD: polling control for diagnostic/adaptation sessions<br>
+  New command:<br>
+    xvu polling &lt;status|pause|continue&gt;   -- temporarily pause OBD2 polling<br>
+- VW e-Up: added SOC monitoring log<br>
+  New configs:<br>
+    [xvu] log.socmon.storetime            -- days, 0=off<br>
+- VW e-Up: add topping off charge phase support &amp; timer mode change notification<br>
+- VW e-Up/OBD: read ignition state from ECU, support v.e.gear &amp; v.e.drivemode<br>
+    (v.e.gear only on 2020 model)<br>
+- New vehicle: Hyundai Ioniq vFL (HIONVFL)<br>
+  <a href="https://docs.openvehicles.com/en/latest/components/vehicle_hyundai_ioniqvfl/docs/index.html">https://docs.openvehicles.com/en/latest/components/vehicle_hyundai_ioniqvfl/docs/index.html</a><br>
+- Webserver: support TLS (https, wss) using self-signed certificates<br>
+- New vehicle: Jaguar Ipace (JLRI)<br>
+- New commands:<br>
+    echo [&lt;text&gt;] […] -- output text<br>
+    sleep &lt;seconds&gt; -- pause script execution<br>
+- Scripting API: added OvmsVehicle.ObdRequest()<br>
+- Vehicle: provide momentary ideal range gain/loss speed as a metric,<br>
+    add charge speed to "stat" output, output "stat" charge ETRs in hh:mm format<br>
+  New metric:<br>
+    v.b.range.speed                -- Momentary ideal range gain/loss (charge/discharge) speed [kph]<br>
+- Vehicle: emit standard events on changing v.e.gear &amp; v.e.drivemode<br>
+  New events:<br>
+    vehicle.drivemode.&lt;n&gt;          -- Vehicle drivemode has been set to profile &lt;n&gt; (vehicle specific)<br>
+    vehicle.gear.forward           -- Vehicle has been put in forward gear<br>
+    vehicle.gear.neutral           -- Vehicle has been put in neutral gear<br>
+    vehicle.gear.reverse           -- Vehicle has been put in reverse gear<br>
+- Scripting/Duktape: new heap memory management using fixed amount of system RAM<br>
+  New config:<br>
+    [module] duktape.heapsize    -- in KB, default 512, max 1024<br>
+  New commands:<br>
+    script meminfo               -- output heap memory status (JSON)<br>
+  New API calls:<br>
+    meminfo()                    -- return heap memory status<br>
+- TLS: removed expired DST root certificate, added new ISRG root certificate<br>
+    for Let's Encrypt</p>
+</blockquote>
+
+<p>For full changelog, see:<br>
+<a href="https://github.com/openvehicles/Open-Vehicle-Monitoring-System-3/blob/master/vehicle/OVMS.V3/changes.txt">https://github.com/openvehicles/Open-Vehicle-Monitoring-System-3/blob/master/vehicle/OVMS.V3/changes.txt</a></p>
+
+<p>Thanks to all the open source developers who contributed to this.</p>

@@ -129,6 +129,10 @@ it("site paths parse to site pages and unknown paths to home", () =>
   expect(parsePath("/home")).toEqual({ name: "site", page: "home" });
   expect(parsePath("/aboutus")).toEqual({ name: "site", page: "aboutus" });
   expect(parsePath("/privacypolicy")).toEqual({ name: "site", page: "privacypolicy" });
+  expect(parsePath("/certificates")).toEqual({ name: "site", page: "certificates" });
+  expect(parsePath("/32018")).toEqual({ name: "site", page: "old", slug: "32018" });
+  // Not an address of the old site, though every object has the name.
+  expect(parsePath("/constructor")).toEqual({ name: "site", page: "home" });
   expect(parsePath("/forum")).toEqual({ name: "forum", at: { view: "index", tab: "categories" } });
   expect(parsePath("/forum?view=latest")).toEqual({ name: "forum", at: { view: "index", tab: "latest" } });
   expect(parsePath("/forum/c/general")).toEqual({ name: "forum", at: { view: "category", slug: "general", tab: "latest" } });

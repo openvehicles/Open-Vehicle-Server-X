@@ -447,6 +447,7 @@ RewriteMap ovmsmap txt:/etc/httpd/ovms-forum-redirects.map
   ProxyPassMatch ^/(rss\.xml|search/node)(/|$) !
   ProxyPassMatch ^/forum/(active|[0-9]+)/?$ !
   ProxyPassMatch ^/sites/default/files/ !
+  ProxyPassMatch ^/(ce|cert|certs|certificate|certification|certifications|fcc|rohs|news|newpartitions)/?$ !
 
   RewriteEngine On
   RewriteRule ^/user/register/?$ /register [R=301,L]
@@ -454,6 +455,9 @@ RewriteMap ovmsmap txt:/etc/httpd/ovms-forum-redirects.map
   RewriteRule ^/user/password/?$ /reset [R=301,L]
   RewriteRule ^/user/.+ /vehicles [R=301,L]
   RewriteRule ^/(node|rss\.xml)/?$ / [R=301,L]
+  RewriteRule ^/(ce|cert|certs|certificate|certification|certifications|fcc|rohs)/?$ /certificates [R=301,L]
+  RewriteRule ^/news/?$ / [R=301,L]
+  RewriteRule ^/newpartitions/?$ /forum/t/782/partitioning-scheme [R=301,L]
   RewriteRule ^/forum/active/?$ /forum/latest [R=301,L]
   RewriteRule ^/search/node(/.*)?$ /forum/search [R=301,QSD,L]
   # The map of import-drupal-forum: /node/NID, /comment/CID, /forum/TID, files

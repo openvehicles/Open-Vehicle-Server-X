@@ -1,0 +1,14 @@
+<p><strong>Short story:</strong></p>
+<p>So long as your vehicle is online and connected, you don't need to do anything. But please expect a short outage of OVMS services around 13:00GMT on 9th September 2014.</p>
+<p><strong>Long story:</strong></p>
+<p>For the past few years, TMC (Tesla Motors Club) have kindly sponsored OVMS use of a server hosted in the USA. They have recently moved this server to a new address, which means that we must also migrate OVMS users over to the new address.</p>
+<p>The old address is 64.111.70.40 and the new address is 54.243.136.230.</p>
+<p>This address is used in two main places:</p>
+<ol><li>In the Apps (via DNS name 'tmc.openvehicles.com' which resolves to 64.111.70.40).</li><li>In the cars (via parameter #4 PARAM_SERVERIP, expressed directly as the IP address 64.111.70.40).</li></ol>
+<p>On 9th September 2014, around 13:00GMT, the OVMS team will make the following changes:</p>
+<ul><li>The new TMC OVMS server will be brought up running live.</li><li>The DNS record for tmc.openvehicles.com will be changed to 54.243.136.230.</li><li>The old TMC OVMS server code will refuse app connections and start redirecting vehicles connecting to it to instead go to 54.243.136.230. It will do this by sending a configuration command to the vehicle module to change parameter #4 to 54.243.136.230, and then disconnect the link.</li></ul>
+<p>After the switch, we plan to leave the old TMC server up for 24 hours to allow time for stragglers to connect in. After that time, vehicle modules will not be redirected and will have to change their server IP address via SMS reconfiguration.</p>
+<p>We do expect some service unavailability during this switch time. In particular, the DNS record for tmc.openvehicles.com has a 4 hour TTL (that we cannot easily change), so DNS caching may impact your service availability. We have created a temporary DNS record (tmc2.openvehicles.com) that you can use in your Apps if you want to minimise disruption. Alternatively, just don't use OVMS apps in the four hours leading up to 13:00GMT.</p>
+<p><strong>Conclusion</strong></p>
+<p>As a final note, we would like to thank the TMC community for their past and continued support of the OVMS project.</p>
+<p>Regards,<br>Open Vehicles</p>

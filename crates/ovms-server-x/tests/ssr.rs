@@ -597,7 +597,7 @@ mod forum
     let forum = request(&lab, "GET", "/forum", None, false, "", b"").await;
     assert_eq!(forum.status, 200, "the normal path first: {}", forum.body);
     assert!(forum.body.contains("id=\"ovms-ssr\""), "the forum index renders: {}", forum.body);
-    for path in ["/", "/aboutus", "/buy", "/developers", "/privacypolicy", "/users"]
+    for path in ["/", "/aboutus", "/buy", "/certificates", "/developers", "/privacypolicy", "/users"]
       {
       let page = request(&lab, "GET", path, None, false, "", b"").await;
       assert_eq!(page.status, 200, "{path}: {}", page.body);
