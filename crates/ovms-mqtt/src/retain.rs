@@ -160,13 +160,15 @@ impl RetainStorage for LiveStoreRetain
       };
     let user = parsed.username().to_string();
     let cap = self.kernel.limits().retained_per_subscribe;
-    let Ok((mut items, truncated)) = self.kernel.live().scan_was_truncated(&filter, cap)
+    // Internal v2 metrics (§7.1) take no replay slots and cannot cause a warning.
+    let Ok((items, truncated)) = self.kernel.live().scan_visible(&filter, cap, |item|
+      {
+      own_topic(&user, &item.topic) && !(matches!(item.entry, LiveWrite::Metric(_)) && crate::project::v2_metric_topic(&item.topic))
+      })
     else
       {
       return Ok(Vec::new());
       };
-    // The `v2.*` metrics are not MQTT data (SPEC §7.1): not replayed either.
-    items.retain(|item| own_topic(&user, &item.topic) && !(matches!(item.entry, LiveWrite::Metric(_)) && crate::project::v2_metric_topic(&item.topic)));
     if truncated
       {
       self.warn(&format!("retained get truncated {filter}"));

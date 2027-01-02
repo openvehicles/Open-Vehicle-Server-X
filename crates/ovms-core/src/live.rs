@@ -244,26 +244,40 @@ impl LiveStore
     self.scan_limit(filter, usize::MAX)
     }
 
-  /// Stop once `cap` matches are collected. `truncated` is set when another
-  /// match existed past the cap, so the caller does not clone the rest.
+  /// Stop once `cap` matches are collected.
   pub fn scan_limit(&self, filter: &str, cap: usize) -> Result<Vec<LiveItem>, LiveError>
     {
-    let parsed = parse_filter(filter).map_err(LiveError::Invalid)?;
-    let guard = self.inner.read();
-    let mut items = Vec::new();
-    let mut truncated = false;
-    collect(&guard, &parsed, &mut items, cap, &mut truncated);
-    Ok(items)
+    self.scan_was_truncated(filter, cap).map(|(items, _)| items)
     }
 
-  /// Every match, with no subscribe cap, and whether the cap cut it.
+  /// Up to `cap` matches and whether another match was dropped.
   pub fn scan_was_truncated(&self, filter: &str, cap: usize) -> Result<(Vec<LiveItem>, bool), LiveError>
+    {
+    self.scan_visible(filter, cap, |_| true)
+    }
+
+  /// Count only visible matches towards the cap. The predicate runs under
+  /// the read lock and must not call back into the store.
+  pub fn scan_visible(&self, filter: &str, cap: usize, visible: impl Fn(&LiveItem) -> bool) -> Result<(Vec<LiveItem>, bool), LiveError>
     {
     let parsed = parse_filter(filter).map_err(LiveError::Invalid)?;
     let guard = self.inner.read();
     let mut items = Vec::new();
     let mut truncated = false;
-    collect(&guard, &parsed, &mut items, cap, &mut truncated);
+    collect(&guard, &parsed, &mut |item|
+      {
+      if !visible(&item)
+        {
+        return true;
+        }
+      if items.len() >= cap
+        {
+        truncated = true;
+        return false;
+        }
+      items.push(item);
+      true
+      });
     Ok((items, truncated))
     }
 
@@ -852,9 +866,8 @@ fn log_metric_limit(inner: &mut Inner, username: &str, vehicle: &str)
     }
   }
 
-/// Walk the filter's user, then the matching vehicle node or the user's
-/// topics, collecting up to `cap` items and marking the cut.
-fn collect(inner: &Inner, filter: &TopicFilter, out: &mut Vec<LiveItem>, cap: usize, truncated: &mut bool)
+/// Visit matching items until the caller returns false.
+fn collect(inner: &Inner, filter: &TopicFilter, push: &mut impl FnMut(LiveItem) -> bool)
   {
   let Some(user) = inner.users.get(filter.username())
   else
@@ -865,56 +878,38 @@ fn collect(inner: &Inner, filter: &TopicFilter, out: &mut Vec<LiveItem>, cap: us
     {
     if let Some(node) = user.vehicles.get(vehicle)
       {
-      push_vehicle(filter.username(), vehicle, node, filter, out, cap, truncated);
+      push_vehicle(filter.username(), vehicle, node, filter, push);
       }
     return;
     }
   for (name, entry) in &user.topics
     {
-    if out.len() >= cap
-      {
-      *truncated = true;
-      return;
-      }
     let topic = Topic::User
       {
       username: filter.username().to_string(),
       name: name.clone(),
       };
     if filter.matches(&topic)
-      {
-      out.push(LiveItem
+      && !push(LiveItem
         {
         topic: topic.render(),
         entry: LiveWrite::Retained(entry.clone()),
-        });
+        })
+      {
+      return;
       }
     }
   for (vehicle, node) in &user.vehicles
     {
-    if *truncated || out.len() >= cap
+    if !push_vehicle(filter.username(), vehicle, node, filter, push)
       {
-      *truncated = true;
       return;
       }
-    push_vehicle(filter.username(), vehicle, node, filter, out, cap, truncated);
     }
   }
 
-/// Push one item; `false` when the cap stopped it.
-fn push_one(out: &mut Vec<LiveItem>, cap: usize, truncated: &mut bool, item: LiveItem) -> bool
-  {
-  if out.len() >= cap
-    {
-    *truncated = true;
-    return false;
-    }
-  out.push(item);
-  true
-  }
-
-/// The metric and retained matches of one vehicle node, capped.
-fn push_vehicle(username: &str, vehicle: &str, node: &VehicleNode, filter: &TopicFilter, out: &mut Vec<LiveItem>, cap: usize, truncated: &mut bool)
+/// Return false when the caller stops the scan within this vehicle.
+fn push_vehicle(username: &str, vehicle: &str, node: &VehicleNode, filter: &TopicFilter, push: &mut impl FnMut(LiveItem) -> bool) -> bool
   {
   for (path, entry) in &node.metrics
     {
@@ -925,13 +920,13 @@ fn push_vehicle(username: &str, vehicle: &str, node: &VehicleNode, filter: &Topi
       path: path.clone(),
       };
     if filter.matches(&topic)
-      && !push_one(out, cap, truncated, LiveItem
+      && !push(LiveItem
         {
         topic: topic.render(),
         entry: LiveWrite::Metric(entry.clone()),
         })
       {
-      return;
+      return false;
       }
     }
   for (suffix, entry) in &node.topics
@@ -943,15 +938,16 @@ fn push_vehicle(username: &str, vehicle: &str, node: &VehicleNode, filter: &Topi
       suffix: suffix.clone(),
       };
     if filter.matches(&topic)
-      && !push_one(out, cap, truncated, LiveItem
+      && !push(LiveItem
         {
         topic: topic.render(),
         entry: LiveWrite::Retained(entry.clone()),
         })
       {
-      return;
+      return false;
       }
     }
+  true
   }
 
 #[cfg(test)]
@@ -991,6 +987,24 @@ mod tests
   fn store_metric(store: &LiveStore, topic: &str, value: &str, limits: &CoreLimits) -> Result<SetEffect, LiveError>
     {
     store.set(topic, Some(metric(value)), limits)
+    }
+
+  #[test]
+  fn scan_truncates_only_on_an_extra_visible_match()
+    {
+    let store = LiveStore::new();
+    let limits = CoreLimits::default();
+    store_metric(&store, "ovms/Alice/DEMO/metric/a/b", "1", &limits).unwrap();
+    store_metric(&store, "ovms/Alice/DEMO/metric/a/c", "2", &limits).unwrap();
+    store_metric(&store, "ovms/Alice/OTHER/metric/b/a", "3", &limits).unwrap();
+    let filter = "ovms/Alice/+/metric/a/#";
+    let (items, truncated) = store.scan_visible(filter, 1, |item| !item.topic.ends_with("/c")).unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(!truncated);
+    let (_, truncated) = store.scan_was_truncated(filter, 1).unwrap();
+    assert!(truncated);
+    let (_, truncated) = store.scan_was_truncated(filter, 2).unwrap();
+    assert!(!truncated);
     }
 
   #[test]
