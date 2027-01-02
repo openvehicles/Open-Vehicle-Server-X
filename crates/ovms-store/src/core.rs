@@ -2014,7 +2014,9 @@ impl CoreStore
           sqlx::query("UPDATE push_registrations SET push_type = ?, key_type = ?, token = ?, active = 1, updated_at = ?, verified = ?, sid = ?, api_key_id = ?, types = ?, name = ?, via = ?, reminded_at = NULL WHERE user_id = ? AND vehicle_id = ? AND app_id = ?").bind(&push.push_type).bind(&push.key_type).bind(&push.token).bind(push.at).bind(bit(push.verified)).bind(&push.sid).bind(&push.api_key_id).bind(&push.types).bind(&push.name).bind(&push.via).bind(user_id).bind(vehicle_row).bind(&push.app_id).execute(pool).await.map_err(map_db)?;
           }
         }
-      let row = sqlx::query(&format!("{PUSH_SELECT} WHERE p.user_id = ? AND p.vehicle_id = ? AND p.app_id = ?")).bind(user_id).bind(vehicle_row).bind(&push.app_id).fetch_one(pool).await.map_err(map_db)?;
+      // The end of the session can delete the row before it is read again.
+      let row = sqlx::query(&format!("{PUSH_SELECT} WHERE p.user_id = ? AND p.vehicle_id = ? AND p.app_id = ?")).bind(user_id).bind(vehicle_row).bind(&push.app_id).fetch_optional(pool).await.map_err(map_db)?;
+      let row = row.ok_or(StoreError::NotFound)?;
       push_from(&row).map_err(map_db)
       })
     }

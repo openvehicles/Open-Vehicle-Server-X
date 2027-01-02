@@ -3954,8 +3954,7 @@ async fn vehicle_push_create_expo(ctx: &Ctx<'_>, caller: &Caller, cached: &ovms_
     name: name.clone(),
     via: Some("http-v2".to_string()),
     })
-    .await
-    .map_err(core_problem)?;
+    .await;
   // SPEC §33.1: the authentication passed before the session was revoked or
   // the key deleted, so the row can be saved after the delete. The check
   // runs again after the save; a registration of a revoked session or a
@@ -3970,9 +3969,14 @@ async fn vehicle_push_create_expo(ctx: &Ctx<'_>, caller: &Caller, cached: &ovms_
     };
   if revoked
     {
-    let _ = ctx.services.store.delete_push(saved.id).await;
+    // Without a saved row, the end of the session has removed it already.
+    if let Ok(saved) = &saved
+      {
+      let _ = ctx.services.store.delete_push(saved.id).await;
+      }
     return Err(unauthorized("invalid_token", "The credential that made the registration is gone.", true));
     }
+  let saved = saved.map_err(core_problem)?;
   let id = push_public_id(saved.id);
   let mut answer_body = json!(
     {

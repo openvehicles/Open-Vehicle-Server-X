@@ -4116,3 +4116,48 @@ async fn vehicle_counts_cover_only_the_named_users()
   let _ = std::fs::remove_dir_all(&dir);
   both_mysql("vcount", run).await;
   }
+
+/// SPEC §33.1: the end of a session can delete a registration between its
+/// save and the read after it. That is "not found" and not a broken store.
+#[tokio::test]
+async fn push_deleted_right_after_its_save_is_not_found()
+  {
+  let dir = std::env::temp_dir().join(format!("ovms-push-gone-{}-{}", std::process::id(), stamp()));
+  std::fs::create_dir_all(&dir).expect("temp");
+  let path = dir.join("core.db");
+  let (core, _) = CoreStore::connect(Engine::Sqlite, &sqlite_url(&path), "").await.expect("sqlite");
+  let owner = core.create_user(&user("Gone", true)).await.expect("user");
+  core.create_vehicle(&NewVehicle
+    {
+    vehicle_id: "Car1".to_string(),
+    owner_id: owner.id,
+    name: None,
+    password_nonce: nonce(),
+    password_ciphertext: cipher(),
+    is_public: false,
+    disabled: false,
+    created_at: T0,
+    phone: String::new(),
+    }).await.expect("vehicle");
+  let pool = sqlx::sqlite::SqlitePool::connect(&sqlite_url(&path)).await.expect("second pool");
+  sqlx::query("CREATE TRIGGER gone AFTER INSERT ON push_registrations BEGIN DELETE FROM push_registrations WHERE id = NEW.id; END").execute(&pool).await.expect("trigger");
+  let saved = core.upsert_push(&NewPush
+    {
+    vehicle_id: "Car1".to_string(),
+    app_id: "phone".to_string(),
+    push_type: "expo".to_string(),
+    key_type: "expo".to_string(),
+    token: "x".to_string(),
+    at: T0,
+    verified: true,
+    sid: None,
+    api_key_id: None,
+    types: None,
+    name: None,
+    via: None,
+    }).await;
+  assert!(matches!(saved, Err(StoreError::NotFound)), "{saved:?}");
+  pool.close().await;
+  core.close().await;
+  let _ = std::fs::remove_dir_all(dir);
+  }

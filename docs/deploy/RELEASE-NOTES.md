@@ -18,6 +18,7 @@ A complete demo car, and fixes. Upgrading from 5.0.1 changes nothing in the data
 - MQTT: hidden metrics no longer use up the limit of retained metrics that a client receives when it subscribes. Thanks to Timothy Anderson.
 - `import-perl --history-only` pauses between all batches, also from one page to the next. Thanks to Timothy Anderson.
 - `import-perl --dry-run` works on a database that is set up but has no users yet.
+- A phone that registers for notifications at the moment its session ends gets the answer that it is signed out, and no longer "The store is unavailable".
 - Release files are published only when a version tag is pushed, never by a manual run. Thanks to Timothy Anderson.
 
 ## For developers of clients
