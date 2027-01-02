@@ -256,7 +256,7 @@ jobs:
     needs: [gate, linux, macos, windows]
     # A manual run may build artifacts but never publishes; only a v* tag
     # does.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Only this job may write; everything above is read-only. The
     # attestation action signs with the run's OIDC token and needs
